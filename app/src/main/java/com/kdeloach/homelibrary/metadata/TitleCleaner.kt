@@ -3,7 +3,9 @@ package com.kdeloach.homelibrary.metadata
 data class CleanTitle(val title: String, val year: Int?)
 
 private val bracketedYear = Regex("""[(\[]\s*((?:19|20)\d{2})\s*[)\]]""")
-private val bracketed = Regex("""\([^)]*\)|\[[^]]*]|\{[^}]*}""")
+// Brackets and braces are escaped everywhere: Android's regex engine (ICU) rejects
+// unescaped "]" and "}" that desktop Java accepts.
+private val bracketed = Regex("""\([^)]*\)|\[[^\]]*\]|\{[^\}]*\}""")
 
 // Retail packaging words that are not part of the work's title.
 private val packagingWords = Regex(

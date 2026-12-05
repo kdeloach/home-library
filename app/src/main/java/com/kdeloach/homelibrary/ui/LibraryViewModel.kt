@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.ItemDao
+import com.kdeloach.homelibrary.debug.DebugLog
 import com.kdeloach.homelibrary.metadata.CoverStore
 import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.MetadataResult
@@ -159,6 +160,7 @@ class LibraryViewModel(
     }
 
     fun onScanResult(result: ScanResult) {
+        DebugLog.d("Scan result: $result")
         when (result) {
             is ScanResult.Success -> viewModelScope.launch { saveAndLookUp(result) }
             is ScanResult.Failure -> _status.value = ScanStatus.Failed(result.message)
@@ -178,6 +180,12 @@ class LibraryViewModel(
     }
 
     fun setLookupOn(on: Boolean) = settingsStore.update { it.copy(lookupOn = on) }
+
+    fun setDebugLog(on: Boolean) {
+        settingsStore.update { it.copy(debugLog = on) }
+        DebugLog.enabled = on
+        DebugLog.d("Debug log turned ${if (on) "on" else "off"}")
+    }
 
     fun setTmdbKey(key: String) {
         settingsStore.update { it.copy(tmdbKey = key.trim()) }
@@ -224,7 +232,15 @@ class LibraryViewModel(
     }
 
     private suspend fun lookUp(item: Item, isNew: Boolean, tmdbKey: String) {
-        val (updatedItem, lookup) = when (val found = metadataLookup.lookup(item.barcode, tmdbKey)) {
+        DebugLog.d("Looking up item ${item.id}, barcode ${item.barcode}")
+        val result = try {
+            metadataLookup.lookup(item.barcode, tmdbKey)
+        } catch (e: Exception) {
+            DebugLog.e("Lookup crashed", e)
+            MetadataResult.Error("Lookup failed: ${e.localizedMessage ?: e::class.simpleName}")
+        }
+        DebugLog.d("Lookup result: $result")
+        val (updatedItem, lookup) = when (val found = result) {
             is MetadataResult.Found -> {
                 val boxArt = saveFirstBoxArt(item.id, found.boxArtUrls)
                 val updated = item.copy(
@@ -237,10 +253,12 @@ class LibraryViewModel(
                     tmdbId = found.tmdbId,
                     tmdbType = found.tmdbType,
                 )
+                DebugLog.d("Saved poster: ${updated.coverPath}, box art: ${updated.boxArtUrl} -> ${updated.boxArtPath}")
                 try {
                     dao.update(updated)
                     updated to LookupState.Done(found.query, found.alternatives)
                 } catch (e: Exception) {
+                    DebugLog.e("Couldn't save lookup result", e)
                     item to LookupState.Failed("Found a title but couldn't save it: ${e.localizedMessage}")
                 }
             }

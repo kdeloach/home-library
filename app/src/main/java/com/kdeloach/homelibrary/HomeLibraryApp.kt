@@ -2,16 +2,28 @@ package com.kdeloach.homelibrary
 
 import android.app.Application
 import com.kdeloach.homelibrary.data.AppDatabase
+import com.kdeloach.homelibrary.debug.CrashReporter
+import com.kdeloach.homelibrary.debug.DebugLog
+import com.kdeloach.homelibrary.debug.LoggingHttpGet
 import com.kdeloach.homelibrary.metadata.CoverStore
 import com.kdeloach.homelibrary.metadata.FileCoverStore
 import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.OnlineMetadataLookup
+import com.kdeloach.homelibrary.metadata.UrlConnectionHttpGet
 import com.kdeloach.homelibrary.settings.SettingsStore
 import com.kdeloach.homelibrary.settings.SharedPrefsSettingsStore
 
 class HomeLibraryApp : Application() {
+    val crashReporter: CrashReporter by lazy { CrashReporter(filesDir) }
     val database: AppDatabase by lazy { AppDatabase.create(this) }
     val settingsStore: SettingsStore by lazy { SharedPrefsSettingsStore(this) }
-    val metadataLookup: MetadataLookup by lazy { OnlineMetadataLookup() }
+    val metadataLookup: MetadataLookup by lazy { OnlineMetadataLookup(LoggingHttpGet(UrlConnectionHttpGet)) }
     val coverStore: CoverStore by lazy { FileCoverStore(filesDir.resolve("covers")) }
+
+    override fun onCreate() {
+        super.onCreate()
+        crashReporter.install()
+        DebugLog.init(filesDir, enabled = settingsStore.settings.value.debugLog)
+        DebugLog.d("App started, version ${BuildConfig.VERSION_NAME}")
+    }
 }

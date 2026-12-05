@@ -44,6 +44,9 @@ fun SettingsContent(
     onLookupOnChange: (Boolean) -> Unit,
     onTmdbKeyChange: (String) -> Unit,
     onCheckKey: () -> Unit,
+    onDebugLogChange: (Boolean) -> Unit,
+    onShareDebugLog: () -> Unit,
+    onClearDebugLog: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -135,6 +138,29 @@ fun SettingsContent(
                 "then the name is searched on TMDB for the title, year and poster.",
             style = MaterialTheme.typography.bodyMedium,
         )
+        HorizontalDivider()
+
+        Text("Troubleshooting", style = MaterialTheme.typography.titleSmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Debug log", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Records scans and lookups (keys are hidden) so you can share them when reporting a bug. " +
+                        "Crash reports are always saved.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(checked = settings.debugLog, onCheckedChange = onDebugLogChange)
+        }
+        Row {
+            OutlinedButton(onClick = onShareDebugLog) { Text("Share debug log") }
+            Spacer(Modifier.width(12.dp))
+            TextButton(onClick = onClearDebugLog) { Text("Clear") }
+        }
+
+        HorizontalDivider()
+
         Text(
             "This product uses the TMDB API but is not endorsed or certified by TMDB. " +
                 "Barcode data from UPCitemdb.",
@@ -153,6 +179,9 @@ private fun SettingsPreview() {
             onLookupOnChange = {},
             onTmdbKeyChange = {},
             onCheckKey = {},
+            onDebugLogChange = {},
+            onShareDebugLog = {},
+            onClearDebugLog = {},
             onBack = {},
         )
     }

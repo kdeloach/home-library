@@ -11,6 +11,18 @@
 - Kotlin compiler warnings are errors (`allWarningsAsErrors`); fix warnings rather than suppressing them.
 - Debug builds are signed with the committed `app/debug.keystore` (password `android`) so new builds install over old ones. Do not replace it, or installed copies must be uninstalled first. Never use it for release builds.
 
+## UI changes: mockups first
+- Before building a new screen or a visible layout change, show the user quick mockups and get their choice.
+- Make each mockup a static HTML page styled like Material 3. Screenshot it with the preinstalled Playwright/Chromium at a phone viewport (about 412x915 at deviceScaleFactor 2). Put the files in the session scratchpad, not the repo, and send the PNGs to the user.
+- Offer 2-3 variants when there's a real design choice. Iterate on the mockups, then implement the approved one in Compose (with an `@Preview`).
+- Mockups approximate Material 3. Don't treat them as pixel-exact.
+
+## Debugging and bug reports
+- Uncaught crashes are saved by `CrashReporter` and offered for sharing on the next launch.
+- Settings > Troubleshooting > Debug log records scans, lookups and HTTP requests (API keys redacted) to a file the user can share. Logs also go to logcat under the tag `HomeLibrary`.
+- Use `DebugLog.d/e` for new diagnostic logging. Never log API keys or tokens.
+- Android's regex engine (ICU) is stricter than desktop Java's. Escape `[`, `]`, `{` and `}` in patterns; JVM unit tests won't catch this.
+
 ## Project conventions
 - Kotlin + Jetpack Compose + Material 3; dependency versions live in `gradle/libs.versions.toml`.
 - Package: `com.kdeloach.homelibrary`.
