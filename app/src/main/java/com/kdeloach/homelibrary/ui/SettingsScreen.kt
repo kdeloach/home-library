@@ -13,24 +13,30 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.kdeloach.homelibrary.settings.MetadataSettings
+import kotlinx.coroutines.flow.drop
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsContent(
     settings: MetadataSettings,
@@ -42,6 +48,13 @@ fun SettingsContent(
     modifier: Modifier = Modifier,
 ) {
     var showKey by rememberSaveable { mutableStateOf(false) }
+    val keyState = rememberTextFieldState(initialText = settings.tmdbKey)
+    val currentOnTmdbKeyChange by rememberUpdatedState(onTmdbKeyChange)
+    LaunchedEffect(keyState) {
+        snapshotFlow { keyState.text.toString() }
+            .drop(1) // Skip the initial value; only react to edits.
+            .collect { currentOnTmdbKeyChange(it) }
+    }
 
     Column(
         modifier = modifier
@@ -67,12 +80,10 @@ fun SettingsContent(
             Switch(checked = settings.lookupOn, onCheckedChange = onLookupOnChange)
         }
 
-        OutlinedTextField(
-            value = settings.tmdbKey,
-            onValueChange = onTmdbKeyChange,
+        OutlinedSecureTextField(
+            state = keyState,
             label = { Text("TMDB API key or read access token") },
-            singleLine = true,
-            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            textObfuscationMode = if (showKey) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
             trailingIcon = {
                 TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") }
             },
