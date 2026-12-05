@@ -94,7 +94,7 @@ class LibraryViewModel(
     /** Opens the match picker for [item], reusing the scan card's search results when they're for it. */
     fun openMatchPicker(item: Item) {
         val scanned = _status.value as? ScanStatus.Scanned
-        val done = (scanned?.lookup as? LookupState.Done)?.takeIf { scanned?.item?.id == item.id }
+        val done = (scanned?.lookup as? LookupState.Done)?.takeIf { scanned.item.id == item.id }
         val alternatives = done?.alternatives.orEmpty()
         val query = done?.query ?: item.title.orEmpty()
         _matchPicker.value = MatchPicker(item, query, alternatives)
