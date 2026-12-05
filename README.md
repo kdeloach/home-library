@@ -14,6 +14,8 @@ Barebones scaffold: a single Jetpack Compose screen. No features yet.
 
 ## Build
 
+CI (GitHub Actions) builds the debug APK and runs unit tests on every push to `main` and on pull requests. Debug APKs are kept as workflow artifacts for 3 days.
+
 Requires JDK 17+ and the Android SDK (API 37). Open the project in Android Studio, or:
 
 ```sh
