@@ -9,6 +9,7 @@
 - CI (`.github/workflows/ci.yml`) runs `./gradlew assembleDebug testDebugUnitTest` and uploads the debug APK (3-day retention).
 - Cloud sessions may be unable to reach Google's Maven/SDK hosts, so local builds can fail; push and check the CI run instead.
 - Kotlin compiler warnings are errors (`allWarningsAsErrors`); fix warnings rather than suppressing them.
+- Debug builds are signed with the committed `app/debug.keystore` (password `android`) so new builds install over old ones. Do not replace it, or installed copies must be uninstalled first. Never use it for release builds.
 
 ## Project conventions
 - Kotlin + Jetpack Compose + Material 3; dependency versions live in `gradle/libs.versions.toml`.
