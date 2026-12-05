@@ -44,6 +44,8 @@ fun HomeContent(
     onScanClick: () -> Unit,
     onDelete: (Item) -> Unit,
     onOpenSettings: () -> Unit,
+    canPickMatch: Boolean,
+    onPickMatch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -65,7 +67,7 @@ fun HomeContent(
             Button(onClick = onScanClick, modifier = Modifier.fillMaxWidth()) { Text("Scan barcode") }
         }
         if (status != null) {
-            item { StatusCard(status, onOpenSettings) }
+            item { StatusCard(status, onOpenSettings, canPickMatch, onPickMatch) }
         }
         item {
             Text(
@@ -82,7 +84,12 @@ fun HomeContent(
 }
 
 @Composable
-private fun StatusCard(status: ScanStatus, onOpenSettings: () -> Unit) {
+private fun StatusCard(
+    status: ScanStatus,
+    onOpenSettings: () -> Unit,
+    canPickMatch: Boolean,
+    onPickMatch: () -> Unit,
+) {
     val isError = status is ScanStatus.Failed
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -97,7 +104,7 @@ private fun StatusCard(status: ScanStatus, onOpenSettings: () -> Unit) {
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (status) {
-                is ScanStatus.Scanned -> ScannedDetails(status, onOpenSettings)
+                is ScanStatus.Scanned -> ScannedDetails(status, onOpenSettings, canPickMatch, onPickMatch)
                 is ScanStatus.Failed -> {
                     Text("Scan failed", style = MaterialTheme.typography.titleMedium)
                     Text(status.message, style = MaterialTheme.typography.bodyMedium)
@@ -109,7 +116,12 @@ private fun StatusCard(status: ScanStatus, onOpenSettings: () -> Unit) {
 }
 
 @Composable
-private fun ScannedDetails(status: ScanStatus.Scanned, onOpenSettings: () -> Unit) {
+private fun ScannedDetails(
+    status: ScanStatus.Scanned,
+    onOpenSettings: () -> Unit,
+    canPickMatch: Boolean,
+    onPickMatch: () -> Unit,
+) {
     val item = status.item
     Text(
         if (status.isNew) "Saved" else "Already in your library",
@@ -143,7 +155,11 @@ private fun ScannedDetails(status: ScanStatus.Scanned, onOpenSettings: () -> Uni
             Spacer(Modifier.width(8.dp))
             Text("Looking up title…", style = MaterialTheme.typography.bodyMedium)
         }
-        LookupState.Done -> Unit
+        is LookupState.Done -> if (canPickMatch) {
+            TextButton(onClick = onPickMatch) {
+                Text(if (item.tmdbId != null) "Wrong match? Choose another" else "Find on TMDB")
+            }
+        }
         is LookupState.NotFound -> Text(lookup.message, style = MaterialTheme.typography.bodyMedium)
         is LookupState.Failed -> Text(
             lookup.message,
@@ -218,6 +234,8 @@ private fun HomePreview() {
             onScanClick = {},
             onDelete = {},
             onOpenSettings = {},
+            canPickMatch = true,
+            onPickMatch = {},
         )
     }
 }

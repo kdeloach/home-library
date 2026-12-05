@@ -39,8 +39,15 @@ class OnlineMetadataLookupTest {
 
         val result = lookup.lookup("883929140855", "v3key")
 
+        val reloaded = TmdbMatch(604, "movie", "The Matrix Reloaded", 2003, "https://image.tmdb.org/t/p/w342/r.jpg")
+        val matrix = TmdbMatch(603, "movie", "The Matrix", 1999, "https://image.tmdb.org/t/p/w342/m.jpg")
         assertEquals(
-            MetadataResult.Found("The Matrix", 1999, "https://image.tmdb.org/t/p/w342/m.jpg", 603, "movie"),
+            MetadataResult.Found(
+                "The Matrix", 1999, "https://image.tmdb.org/t/p/w342/m.jpg", 603, "movie",
+                query = "The Matrix",
+                // TMDB's order, people filtered out.
+                alternatives = listOf(reloaded, matrix),
+            ),
             result,
         )
     }
@@ -85,7 +92,7 @@ class OnlineMetadataLookupTest {
     fun noTmdbMatch_keepsCleanedProductName() = runTest {
         val (lookup, _) = lookupWith(upcFound, HttpResponse(200, """{"page":1,"results":[]}"""))
         assertEquals(
-            MetadataResult.Found("The Matrix", 1999, null, null, null),
+            MetadataResult.Found("The Matrix", 1999, null, null, null, query = "The Matrix"),
             lookup.lookup("883929140855", "k"),
         )
     }
@@ -108,5 +115,19 @@ class OnlineMetadataLookupTest {
     fun checkTmdbKey() = runTest {
         assertNull(OnlineMetadataLookup { _, _ -> HttpResponse(200, "{}") }.checkTmdbKey("k"))
         assertEquals("TMDB rejected this key.", OnlineMetadataLookup { _, _ -> HttpResponse(401, "{}") }.checkTmdbKey("k"))
+    }
+
+    @Test
+    fun searchTmdb_returnsMoviesAndShows() = runTest {
+        val (lookup, http) = lookupWith(upcFound)
+        val result = lookup.searchTmdb("matrix", "k") as TmdbSearchResult.Matches
+        assertEquals(listOf(604L, 603L), result.matches.map { it.tmdbId })
+        assertTrue(http.requests.single().first.contains("query=matrix"))
+    }
+
+    @Test
+    fun searchTmdb_networkFailureIsError() = runTest {
+        val lookup = OnlineMetadataLookup { _, _ -> throw java.io.IOException("offline") }
+        assertTrue(lookup.searchTmdb("matrix", "k") is TmdbSearchResult.Error)
     }
 }

@@ -5,6 +5,16 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.net.URLEncoder
 
+/** A movie or TV show on TMDB. */
+data class TmdbMatch(
+    val tmdbId: Long,
+    /** "movie" or "tv". */
+    val tmdbType: String,
+    val title: String,
+    val year: Int?,
+    val posterUrl: String?,
+)
+
 sealed interface MetadataResult {
     data class Found(
         val title: String,
@@ -12,15 +22,27 @@ sealed interface MetadataResult {
         val coverUrl: String?,
         val tmdbId: Long?,
         val tmdbType: String?,
+        /** The title that was searched on TMDB. */
+        val query: String,
+        /** All TMDB results for [query], in TMDB's order, for picking a different match. */
+        val alternatives: List<TmdbMatch> = emptyList(),
     ) : MetadataResult
 
     data class NotFound(val message: String) : MetadataResult
     data class Error(val message: String) : MetadataResult
 }
 
+sealed interface TmdbSearchResult {
+    data class Matches(val matches: List<TmdbMatch>) : TmdbSearchResult
+    data class Error(val message: String) : TmdbSearchResult
+}
+
 interface MetadataLookup {
     /** Finds a title and cover for a product barcode. */
     suspend fun lookup(barcode: String, tmdbKey: String): MetadataResult
+
+    /** Searches TMDB for movies and TV shows matching [query]. */
+    suspend fun searchTmdb(query: String, tmdbKey: String): TmdbSearchResult
 
     /** Returns null if the TMDB key works, otherwise a reason it doesn't. */
     suspend fun checkTmdbKey(tmdbKey: String): String?
@@ -47,10 +69,16 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
 
         val clean = cleanProductTitle(productName)
         return try {
-            searchTmdb(clean, tmdbKey)
+            matchOnTmdb(clean, tmdbKey)
         } catch (e: Exception) {
             MetadataResult.Error("Couldn't reach TMDB: ${e.describe()}")
         }
+    }
+
+    override suspend fun searchTmdb(query: String, tmdbKey: String): TmdbSearchResult = try {
+        searchTmdbMatches(query, tmdbKey)
+    } catch (e: Exception) {
+        TmdbSearchResult.Error("Couldn't reach TMDB: ${e.describe()}")
     }
 
     override suspend fun checkTmdbKey(tmdbKey: String): String? {
@@ -91,29 +119,47 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         }
     }
 
-    private suspend fun searchTmdb(clean: CleanTitle, tmdbKey: String): MetadataResult {
-        val query = URLEncoder.encode(clean.title, "UTF-8")
-        val response = tmdbGet("$TMDB_API/search/multi?query=$query&include_adult=false&page=1", tmdbKey)
-        when (response.code) {
-            in 200..299 -> Unit
-            401 -> return MetadataResult.Error("TMDB rejected your key. Check it in Settings.")
-            else -> return MetadataResult.Error("TMDB returned an error (HTTP ${response.code}).")
+    private suspend fun matchOnTmdb(clean: CleanTitle, tmdbKey: String): MetadataResult {
+        val candidates = when (val search = searchTmdbMatches(clean.title, tmdbKey)) {
+            is TmdbSearchResult.Matches -> search.matches
+            is TmdbSearchResult.Error -> return MetadataResult.Error(search.message)
         }
-
-        val candidates = json.decodeFromString<TmdbSearchResponse>(response.body)
-            .results.filter { it.mediaType == "movie" || it.mediaType == "tv" }
+        // Prefer a result from the year on the packaging, else TMDB's top result.
         val match = candidates.firstOrNull { clean.year != null && it.year == clean.year }
             ?: candidates.firstOrNull()
             // No TMDB match: still keep the product name as the title.
-            ?: return MetadataResult.Found(clean.title, clean.year, null, null, null)
+            ?: return MetadataResult.Found(clean.title, clean.year, null, null, null, query = clean.title)
 
         return MetadataResult.Found(
-            title = match.displayTitle ?: clean.title,
+            title = match.title,
             year = match.year ?: clean.year,
-            coverUrl = match.posterPath?.let { "$TMDB_IMAGES$it" },
-            tmdbId = match.id,
-            tmdbType = match.mediaType,
+            coverUrl = match.posterUrl,
+            tmdbId = match.tmdbId,
+            tmdbType = match.tmdbType,
+            query = clean.title,
+            alternatives = candidates,
         )
+    }
+
+    private suspend fun searchTmdbMatches(query: String, tmdbKey: String): TmdbSearchResult {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val response = tmdbGet("$TMDB_API/search/multi?query=$encoded&include_adult=false&page=1", tmdbKey)
+        return when (response.code) {
+            in 200..299 -> TmdbSearchResult.Matches(
+                json.decodeFromString<TmdbSearchResponse>(response.body).results.mapNotNull { result ->
+                    val type = result.mediaType?.takeIf { it == "movie" || it == "tv" } ?: return@mapNotNull null
+                    TmdbMatch(
+                        tmdbId = result.id,
+                        tmdbType = type,
+                        title = result.displayTitle ?: return@mapNotNull null,
+                        year = result.year,
+                        posterUrl = result.posterPath?.let { "$TMDB_IMAGES$it" },
+                    )
+                },
+            )
+            401 -> TmdbSearchResult.Error("TMDB rejected your key. Check it in Settings.")
+            else -> TmdbSearchResult.Error("TMDB returned an error (HTTP ${response.code}).")
+        }
     }
 
     private suspend fun tmdbGet(url: String, tmdbKey: String): HttpResponse {

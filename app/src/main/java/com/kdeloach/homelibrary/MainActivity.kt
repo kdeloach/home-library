@@ -22,6 +22,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.kdeloach.homelibrary.scan.startBarcodeScan
 import com.kdeloach.homelibrary.ui.HomeContent
 import com.kdeloach.homelibrary.ui.LibraryViewModel
+import com.kdeloach.homelibrary.ui.MatchPickerContent
 import com.kdeloach.homelibrary.ui.SettingsContent
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 
@@ -50,10 +51,12 @@ class MainActivity : ComponentActivity() {
 private fun App(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    val matchPicker by viewModel.matchPicker.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val picker = matchPicker
 
     if (showSettings) {
         BackHandler { showSettings = false }
-        val settings by viewModel.settings.collectAsStateWithLifecycle()
         val keyCheck by viewModel.keyCheck.collectAsStateWithLifecycle()
         SettingsContent(
             settings = settings,
@@ -62,6 +65,15 @@ private fun App(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
             onTmdbKeyChange = viewModel::setTmdbKey,
             onCheckKey = viewModel::checkTmdbKey,
             onBack = { showSettings = false },
+            modifier = modifier,
+        )
+    } else if (picker != null) {
+        BackHandler(onBack = viewModel::closeMatchPicker)
+        MatchPickerContent(
+            picker = picker,
+            onSearch = viewModel::searchMatches,
+            onChoose = viewModel::chooseMatch,
+            onCancel = viewModel::closeMatchPicker,
             modifier = modifier,
         )
     } else {
@@ -73,6 +85,8 @@ private fun App(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
             onScanClick = { startBarcodeScan(context, viewModel::onScanResult) },
             onDelete = viewModel::delete,
             onOpenSettings = { showSettings = true },
+            canPickMatch = settings.lookupEnabled,
+            onPickMatch = viewModel::openMatchPicker,
             modifier = modifier,
         )
     }

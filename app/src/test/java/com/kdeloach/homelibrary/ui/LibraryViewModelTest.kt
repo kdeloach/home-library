@@ -5,6 +5,8 @@ import com.kdeloach.homelibrary.data.ItemDao
 import com.kdeloach.homelibrary.metadata.CoverStore
 import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.MetadataResult
+import com.kdeloach.homelibrary.metadata.TmdbMatch
+import com.kdeloach.homelibrary.metadata.TmdbSearchResult
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.settings.MetadataSettings
 import com.kdeloach.homelibrary.settings.SettingsStore
@@ -56,6 +58,12 @@ private class FakeLookup(var result: MetadataResult) : MetadataLookup {
         lookedUp += barcode
         return result
     }
+    var searchResult: TmdbSearchResult = TmdbSearchResult.Matches(emptyList())
+    val searches = mutableListOf<String>()
+    override suspend fun searchTmdb(query: String, tmdbKey: String): TmdbSearchResult {
+        searches += query
+        return searchResult
+    }
     override suspend fun checkTmdbKey(tmdbKey: String): String? = if (tmdbKey == "good") null else "bad key"
 }
 
@@ -74,7 +82,11 @@ private class FakeCoverStore : CoverStore {
 class LibraryViewModelTest {
     private val dao = FakeItemDao()
     private val settings = FakeSettingsStore(MetadataSettings())
-    private val lookup = FakeLookup(MetadataResult.Found("The Matrix", 1999, "https://img/x.jpg", 603, "movie"))
+    private val matrix = TmdbMatch(603, "movie", "The Matrix", 1999, "https://img/x.jpg")
+    private val reloaded = TmdbMatch(604, "movie", "The Matrix Reloaded", 2003, "https://img/r.jpg")
+    private val lookup = FakeLookup(
+        MetadataResult.Found("The Matrix", 1999, "https://img/x.jpg", 603, "movie", "The Matrix", listOf(matrix, reloaded)),
+    )
     private val covers = FakeCoverStore()
     private lateinit var viewModel: LibraryViewModel
 
@@ -125,7 +137,7 @@ class LibraryViewModelTest {
         assertEquals("/covers/1.jpg", saved.coverPath)
         assertTrue("/covers/1.jpg" in covers.files)
         assertEquals(603L, saved.tmdbId)
-        assertEquals(LookupState.Done, scanned().lookup)
+        assertTrue(scanned().lookup is LookupState.Done)
         assertEquals(saved, scanned().item)
     }
 
@@ -160,7 +172,7 @@ class LibraryViewModelTest {
         viewModel.onScanResult(scan)
 
         assertEquals(1, lookup.lookedUp.size)
-        assertEquals(LookupState.Done, scanned().lookup)
+        assertTrue(scanned().lookup is LookupState.Done)
     }
 
     @Test
@@ -223,5 +235,75 @@ class LibraryViewModelTest {
         LibraryViewModel(dao, settings, lookup, covers, clock = { 1_000L })
 
         assertEquals(listOf("/covers/7.jpg", "/covers/8.jpg"), dao.items.value.map { it.coverPath })
+    }
+
+    private fun scanWithLookup() {
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        viewModel.onScanResult(scan)
+    }
+
+    @Test
+    fun matchPicker_opensWithAlternativesFromLookup() {
+        scanWithLookup()
+        viewModel.openMatchPicker()
+
+        val picker = viewModel.matchPicker.value!!
+        assertEquals("The Matrix", picker.query)
+        assertEquals(listOf(matrix, reloaded), picker.results)
+        assertTrue(lookup.searches.isEmpty())
+    }
+
+    @Test
+    fun choosingAlternative_updatesItemAndCover() {
+        scanWithLookup()
+        viewModel.openMatchPicker()
+        viewModel.chooseMatch(reloaded)
+
+        val saved = dao.items.value.single()
+        assertEquals("The Matrix Reloaded", saved.title)
+        assertEquals(2003, saved.year)
+        assertEquals(604L, saved.tmdbId)
+        assertEquals("https://img/r.jpg", saved.coverUrl)
+        assertEquals("/covers/1.jpg", saved.coverPath)
+        assertEquals(saved, scanned().item)
+        assertNull(viewModel.matchPicker.value)
+    }
+
+    @Test
+    fun choosingCurrentMatch_changesNothing() {
+        scanWithLookup()
+        val before = dao.items.value.single()
+        viewModel.openMatchPicker()
+        viewModel.chooseMatch(matrix)
+
+        assertEquals(before, dao.items.value.single())
+        assertNull(viewModel.matchPicker.value)
+    }
+
+    @Test
+    fun matchPicker_searchesWhenNoAlternativesKnown() {
+        scanWithLookup()
+        // Re-scan: item already has a title, so no lookup ran and alternatives are unknown.
+        viewModel.onScanResult(scan)
+        lookup.searchResult = TmdbSearchResult.Matches(listOf(reloaded))
+        viewModel.openMatchPicker()
+
+        assertEquals(listOf("The Matrix"), lookup.searches)
+        assertEquals(listOf(reloaded), viewModel.matchPicker.value!!.results)
+    }
+
+    @Test
+    fun matchPicker_customSearchAndErrors() {
+        scanWithLookup()
+        viewModel.openMatchPicker()
+
+        lookup.searchResult = TmdbSearchResult.Error("offline")
+        viewModel.searchMatches("Matrix Resurrections")
+
+        val picker = viewModel.matchPicker.value!!
+        assertEquals("Matrix Resurrections", picker.query)
+        assertEquals("offline", picker.error)
+        assertTrue(!picker.searching)
     }
 }

@@ -7,6 +7,8 @@ import com.kdeloach.homelibrary.data.ItemDao
 import com.kdeloach.homelibrary.metadata.CoverStore
 import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.MetadataResult
+import com.kdeloach.homelibrary.metadata.TmdbMatch
+import com.kdeloach.homelibrary.metadata.TmdbSearchResult
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.settings.MetadataSettings
 import com.kdeloach.homelibrary.settings.SettingsStore
@@ -23,8 +25,11 @@ sealed interface LookupState {
     /** Lookup is turned off in Settings (or no key yet). */
     data object Disabled : LookupState
     data object InProgress : LookupState
-    /** Item already has metadata, or the lookup just found it. */
-    data object Done : LookupState
+    /**
+     * Item already has metadata, or the lookup just found it. [query] and
+     * [alternatives] are the TMDB search behind the match, when known.
+     */
+    data class Done(val query: String? = null, val alternatives: List<TmdbMatch> = emptyList()) : LookupState
     data class NotFound(val message: String) : LookupState
     data class Failed(val message: String) : LookupState
 }
@@ -35,6 +40,15 @@ sealed interface ScanStatus {
     data class Failed(val message: String) : ScanStatus
     data object Cancelled : ScanStatus
 }
+
+/** State of the "choose the right match" screen. */
+data class MatchPicker(
+    val item: Item,
+    val query: String,
+    val results: List<TmdbMatch>,
+    val searching: Boolean = false,
+    val error: String? = null,
+)
 
 /** Result of the "Test key" button in Settings. */
 sealed interface KeyCheck {
@@ -62,8 +76,77 @@ class LibraryViewModel(
     private val _keyCheck = MutableStateFlow<KeyCheck?>(null)
     val keyCheck: StateFlow<KeyCheck?> = _keyCheck.asStateFlow()
 
+    private val _matchPicker = MutableStateFlow<MatchPicker?>(null)
+    val matchPicker: StateFlow<MatchPicker?> = _matchPicker.asStateFlow()
+
     init {
         viewModelScope.launch { downloadMissingCovers() }
+    }
+
+    /** Opens the match picker for the item on the scan card. */
+    fun openMatchPicker() {
+        val scanned = _status.value as? ScanStatus.Scanned ?: return
+        val done = scanned.lookup as? LookupState.Done ?: return
+        val query = done.query ?: scanned.item.title.orEmpty()
+        _matchPicker.value = MatchPicker(scanned.item, query, done.alternatives)
+        if (done.alternatives.isEmpty() && query.isNotBlank()) searchMatches(query)
+    }
+
+    fun closeMatchPicker() {
+        _matchPicker.value = null
+    }
+
+    fun searchMatches(query: String) {
+        val picker = _matchPicker.value ?: return
+        if (query.isBlank()) return
+        _matchPicker.value = picker.copy(query = query, searching = true, error = null)
+        viewModelScope.launch {
+            val result = metadataLookup.searchTmdb(query, settings.value.tmdbKey)
+            _matchPicker.update { current ->
+                if (current?.item?.id != picker.item.id) {
+                    current
+                } else {
+                    when (result) {
+                        is TmdbSearchResult.Matches -> current.copy(results = result.matches, searching = false)
+                        is TmdbSearchResult.Error -> current.copy(searching = false, error = result.message)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Replaces the item's title, year and cover with [match]. */
+    fun chooseMatch(match: TmdbMatch) {
+        val picker = _matchPicker.value ?: return
+        _matchPicker.value = null
+        val item = picker.item
+        if (match.tmdbId == item.tmdbId && match.tmdbType == item.tmdbType) return
+
+        viewModelScope.launch {
+            val newPath = match.posterUrl?.let { coverStore.save(item.id, it) }
+            val updated = item.copy(
+                title = match.title,
+                year = match.year,
+                coverUrl = match.posterUrl,
+                coverPath = newPath,
+                tmdbId = match.tmdbId,
+                tmdbType = match.tmdbType,
+            )
+            val newLookup: LookupState = try {
+                dao.update(updated)
+                if (item.coverPath != null && item.coverPath != newPath) coverStore.delete(item.coverPath)
+                LookupState.Done(query = picker.query, alternatives = picker.results)
+            } catch (e: Exception) {
+                LookupState.Failed("Couldn't save the new match: ${e.localizedMessage}")
+            }
+            _status.update { status ->
+                if (status is ScanStatus.Scanned && status.item.id == item.id) {
+                    status.copy(item = if (newLookup is LookupState.Done) updated else status.item, lookup = newLookup)
+                } else {
+                    status
+                }
+            }
+        }
     }
 
     fun onScanResult(result: ScanResult) {
@@ -121,7 +204,7 @@ class LibraryViewModel(
 
         val current = settings.value
         when {
-            item.title != null -> _status.value = ScanStatus.Scanned(item, isNew, LookupState.Done)
+            item.title != null -> _status.value = ScanStatus.Scanned(item, isNew, LookupState.Done())
             !current.lookupEnabled -> _status.value = ScanStatus.Scanned(item, isNew, LookupState.Disabled)
             else -> {
                 _status.value = ScanStatus.Scanned(item, isNew, LookupState.InProgress)
@@ -143,7 +226,7 @@ class LibraryViewModel(
                 )
                 try {
                     dao.update(updated)
-                    updated to LookupState.Done
+                    updated to LookupState.Done(found.query, found.alternatives)
                 } catch (e: Exception) {
                     item to LookupState.Failed("Found a title but couldn't save it: ${e.localizedMessage}")
                 }
