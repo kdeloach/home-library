@@ -4,11 +4,14 @@ import android.content.Context
 import androidx.room3.Database
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
+import androidx.room3.migration.Migration
+import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.AndroidSQLiteDriver
+import androidx.sqlite.execSQL
 
-// Schema export is off until the first migration is needed; enable it then with
-// the Room Gradle plugin's schemaDirectory so schemas are checked in.
-@Database(entities = [Item::class], version = 1, exportSchema = false)
+// Schema export is off for now; enable it with the Room Gradle plugin's
+// schemaDirectory (and check schemas in) before the first public release.
+@Database(entities = [Item::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
 
@@ -17,6 +20,18 @@ abstract class AppDatabase : RoomDatabase() {
             Room.databaseBuilder<AppDatabase>(context.applicationContext, "home-library.db")
                 // Use the platform's SQLite rather than bundling a copy.
                 .setDriver(AndroidSQLiteDriver())
+                .addMigrations(MIGRATION_1_2)
                 .build()
+    }
+}
+
+/** Version 2 adds online-lookup metadata columns. */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE items ADD COLUMN title TEXT")
+        connection.execSQL("ALTER TABLE items ADD COLUMN year INTEGER")
+        connection.execSQL("ALTER TABLE items ADD COLUMN coverUrl TEXT")
+        connection.execSQL("ALTER TABLE items ADD COLUMN tmdbId INTEGER")
+        connection.execSQL("ALTER TABLE items ADD COLUMN tmdbType TEXT")
     }
 }

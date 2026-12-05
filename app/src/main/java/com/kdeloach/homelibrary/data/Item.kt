@@ -18,4 +18,13 @@ data class Item(
     val barcodeType: String,
     /** Epoch milliseconds when the item was added. */
     val addedAt: Long,
+    /** Display title, from online lookup. Null until looked up. */
+    val title: String? = null,
+    /** Release year, if known. */
+    val year: Int? = null,
+    /** Full URL of the cover/poster image, if known. */
+    val coverUrl: String? = null,
+    /** TMDB id and type ("movie" or "tv") when matched on TMDB. */
+    val tmdbId: Long? = null,
+    val tmdbType: String? = null,
 )

@@ -4,36 +4,65 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.ItemDao
+import com.kdeloach.homelibrary.metadata.MetadataLookup
+import com.kdeloach.homelibrary.metadata.MetadataResult
 import com.kdeloach.homelibrary.scan.ScanResult
+import com.kdeloach.homelibrary.settings.MetadataSettings
+import com.kdeloach.homelibrary.settings.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Progress of the online title/cover lookup for a scanned item. */
+sealed interface LookupState {
+    /** Lookup is turned off in Settings (or no key yet). */
+    data object Disabled : LookupState
+    data object InProgress : LookupState
+    /** Item already has metadata, or the lookup just found it. */
+    data object Done : LookupState
+    data class NotFound(val message: String) : LookupState
+    data class Failed(val message: String) : LookupState
+}
 
 /** What happened with the most recent scan. */
 sealed interface ScanStatus {
-    data class Saved(val item: Item) : ScanStatus
-    data class AlreadySaved(val item: Item) : ScanStatus
+    data class Scanned(val item: Item, val isNew: Boolean, val lookup: LookupState) : ScanStatus
     data class Failed(val message: String) : ScanStatus
     data object Cancelled : ScanStatus
 }
 
+/** Result of the "Test key" button in Settings. */
+sealed interface KeyCheck {
+    data object Checking : KeyCheck
+    data object Valid : KeyCheck
+    data class Invalid(val message: String) : KeyCheck
+}
+
 class LibraryViewModel(
     private val dao: ItemDao,
+    private val settingsStore: SettingsStore,
+    private val metadataLookup: MetadataLookup,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     val items: StateFlow<List<Item>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val settings: StateFlow<MetadataSettings> = settingsStore.settings
+
     private val _status = MutableStateFlow<ScanStatus?>(null)
     val status: StateFlow<ScanStatus?> = _status.asStateFlow()
 
+    private val _keyCheck = MutableStateFlow<KeyCheck?>(null)
+    val keyCheck: StateFlow<KeyCheck?> = _keyCheck.asStateFlow()
+
     fun onScanResult(result: ScanResult) {
         when (result) {
-            is ScanResult.Success -> save(result)
+            is ScanResult.Success -> viewModelScope.launch { saveAndLookUp(result) }
             is ScanResult.Failure -> _status.value = ScanStatus.Failed(result.message)
             ScanResult.Cancelled -> _status.value = ScanStatus.Cancelled
         }
@@ -42,29 +71,84 @@ class LibraryViewModel(
     fun delete(item: Item) {
         viewModelScope.launch {
             dao.deleteById(item.id)
-            if (_status.value.let { it is ScanStatus.Saved && it.item.id == item.id }) {
+            if ((_status.value as? ScanStatus.Scanned)?.item?.id == item.id) {
                 _status.value = null
             }
         }
     }
 
-    private fun save(result: ScanResult.Success) {
+    fun setLookupOn(on: Boolean) = settingsStore.update { it.copy(lookupOn = on) }
+
+    fun setTmdbKey(key: String) {
+        settingsStore.update { it.copy(tmdbKey = key.trim()) }
+        _keyCheck.value = null
+    }
+
+    fun checkTmdbKey() {
+        val key = settings.value.tmdbKey
+        _keyCheck.value = KeyCheck.Checking
         viewModelScope.launch {
-            _status.value = try {
-                val existing = dao.findByBarcode(result.rawValue)
-                if (existing != null) {
-                    ScanStatus.AlreadySaved(existing)
-                } else {
-                    val item = Item(
-                        barcode = result.rawValue,
-                        barcodeFormat = result.format,
-                        barcodeType = result.valueType,
-                        addedAt = clock(),
-                    )
-                    ScanStatus.Saved(item.copy(id = dao.insert(item)))
+            val problem = metadataLookup.checkTmdbKey(key)
+            _keyCheck.value = if (problem == null) KeyCheck.Valid else KeyCheck.Invalid(problem)
+        }
+    }
+
+    private suspend fun saveAndLookUp(result: ScanResult.Success) {
+        val (item, isNew) = try {
+            val existing = dao.findByBarcode(result.rawValue)
+            if (existing != null) {
+                existing to false
+            } else {
+                val item = Item(
+                    barcode = result.rawValue,
+                    barcodeFormat = result.format,
+                    barcodeType = result.valueType,
+                    addedAt = clock(),
+                )
+                item.copy(id = dao.insert(item)) to true
+            }
+        } catch (e: Exception) {
+            _status.value = ScanStatus.Failed("Couldn't save the item: ${e.localizedMessage ?: e::class.simpleName}")
+            return
+        }
+
+        val current = settings.value
+        when {
+            item.title != null -> _status.value = ScanStatus.Scanned(item, isNew, LookupState.Done)
+            !current.lookupEnabled -> _status.value = ScanStatus.Scanned(item, isNew, LookupState.Disabled)
+            else -> {
+                _status.value = ScanStatus.Scanned(item, isNew, LookupState.InProgress)
+                lookUp(item, isNew, current.tmdbKey)
+            }
+        }
+    }
+
+    private suspend fun lookUp(item: Item, isNew: Boolean, tmdbKey: String) {
+        val (updatedItem, lookup) = when (val found = metadataLookup.lookup(item.barcode, tmdbKey)) {
+            is MetadataResult.Found -> {
+                val updated = item.copy(
+                    title = found.title,
+                    year = found.year,
+                    coverUrl = found.coverUrl,
+                    tmdbId = found.tmdbId,
+                    tmdbType = found.tmdbType,
+                )
+                try {
+                    dao.update(updated)
+                    updated to LookupState.Done
+                } catch (e: Exception) {
+                    item to LookupState.Failed("Found a title but couldn't save it: ${e.localizedMessage}")
                 }
-            } catch (e: Exception) {
-                ScanStatus.Failed("Couldn't save the item: ${e.localizedMessage ?: e::class.simpleName}")
+            }
+            is MetadataResult.NotFound -> item to LookupState.NotFound(found.message)
+            is MetadataResult.Error -> item to LookupState.Failed(found.message)
+        }
+        // Only update the card if it's still showing this item.
+        _status.update { status ->
+            if (status is ScanStatus.Scanned && status.item.id == item.id) {
+                ScanStatus.Scanned(updatedItem, isNew, lookup)
+            } else {
+                status
             }
         }
     }

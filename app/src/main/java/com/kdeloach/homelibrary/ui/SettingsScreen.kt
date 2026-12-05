@@ -1,0 +1,148 @@
+package com.kdeloach.homelibrary.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.kdeloach.homelibrary.settings.MetadataSettings
+import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
+
+@Composable
+fun SettingsContent(
+    settings: MetadataSettings,
+    keyCheck: KeyCheck?,
+    onLookupOnChange: (Boolean) -> Unit,
+    onTmdbKeyChange: (String) -> Unit,
+    onCheckKey: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showKey by rememberSaveable { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = onBack) { Text("Done") }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Look up title and cover art", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Uses TMDB to fill in the title, year and poster after a scan.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(checked = settings.lookupOn, onCheckedChange = onLookupOnChange)
+        }
+
+        OutlinedTextField(
+            value = settings.tmdbKey,
+            onValueChange = onTmdbKeyChange,
+            label = { Text("TMDB API key or read access token") },
+            singleLine = true,
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (settings.lookupOn && settings.tmdbKey.isBlank()) {
+            Text(
+                "Add a TMDB key to start looking up titles.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = onCheckKey, enabled = settings.tmdbKey.isNotBlank() && keyCheck != KeyCheck.Checking) {
+                Text("Test key")
+            }
+            Spacer(Modifier.width(12.dp))
+            when (keyCheck) {
+                null -> Unit
+                KeyCheck.Checking -> Text("Checking…", style = MaterialTheme.typography.bodyMedium)
+                KeyCheck.Valid -> Text("Key works", style = MaterialTheme.typography.bodyMedium)
+                is KeyCheck.Invalid -> Text(
+                    keyCheck.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+
+        Text("How to get a key", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "1. Create a free account at themoviedb.org.\n" +
+                "2. Open your account Settings, then API, and request a developer key.\n" +
+                "3. Copy the \"API Read Access Token\" (or the shorter \"API Key\") and paste it above.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "The key is stored only on this phone.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        HorizontalDivider()
+
+        Text("How lookups work", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "The barcode is sent to UPCitemdb to find the product name (free, about 100 lookups a day), " +
+                "then the name is searched on TMDB for the title, year and poster.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "This product uses the TMDB API but is not endorsed or certified by TMDB. " +
+                "Barcode data from UPCitemdb.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun SettingsPreview() {
+    HomeLibraryTheme {
+        SettingsContent(
+            settings = MetadataSettings(lookupOn = true, tmdbKey = ""),
+            keyCheck = null,
+            onLookupOnChange = {},
+            onTmdbKeyChange = {},
+            onCheckKey = {},
+            onBack = {},
+        )
+    }
+}

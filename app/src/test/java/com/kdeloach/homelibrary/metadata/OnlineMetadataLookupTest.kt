@@ -1,0 +1,112 @@
+package com.kdeloach.homelibrary.metadata
+
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private class FakeHttp(private val routes: (String) -> HttpResponse) : HttpGet {
+    val requests = mutableListOf<Pair<String, Map<String, String>>>()
+    override suspend fun get(url: String, headers: Map<String, String>): HttpResponse {
+        requests += url to headers
+        return routes(url)
+    }
+}
+
+class OnlineMetadataLookupTest {
+    private val upcFound = HttpResponse(
+        200,
+        """{"code":"OK","total":1,"offset":0,"items":[{"ean":"0883929140855","title":"The Matrix (1999) [Blu-ray]","upc":"883929140855","brand":"Warner"}]}""",
+    )
+    private val tmdbFound = HttpResponse(
+        200,
+        """{"page":1,"results":[
+            {"id":1,"media_type":"person","name":"Someone"},
+            {"id":604,"media_type":"movie","title":"The Matrix Reloaded","release_date":"2003-05-15","poster_path":"/r.jpg"},
+            {"id":603,"media_type":"movie","title":"The Matrix","release_date":"1999-03-31","poster_path":"/m.jpg","vote_average":8.2}
+        ],"total_pages":1,"total_results":3}""",
+    )
+
+    private fun lookupWith(upc: HttpResponse, tmdb: HttpResponse = tmdbFound): Pair<OnlineMetadataLookup, FakeHttp> {
+        val http = FakeHttp { url -> if ("upcitemdb" in url) upc else tmdb }
+        return OnlineMetadataLookup(http) to http
+    }
+
+    @Test
+    fun findsTitleYearAndPoster_preferringMatchingYear() = runTest {
+        val (lookup, _) = lookupWith(upcFound)
+
+        val result = lookup.lookup("883929140855", "v3key")
+
+        assertEquals(
+            MetadataResult.Found("The Matrix", 1999, "https://image.tmdb.org/t/p/w342/m.jpg", 603, "movie"),
+            result,
+        )
+    }
+
+    @Test
+    fun v3KeyIsSentAsQueryParam_v4TokenAsBearer() = runTest {
+        val (lookup, http) = lookupWith(upcFound)
+
+        lookup.lookup("883929140855", "v3key")
+        val tmdbV3 = http.requests.last()
+        assertTrue(tmdbV3.first.contains("query=The+Matrix"))
+        assertTrue(tmdbV3.first.endsWith("&api_key=v3key"))
+        assertTrue(tmdbV3.second.isEmpty())
+
+        lookup.lookup("883929140855", "eyJhbGciOi.token")
+        val tmdbV4 = http.requests.last()
+        assertEquals("Bearer eyJhbGciOi.token", tmdbV4.second["Authorization"])
+        assertTrue("api_key" !in tmdbV4.first)
+    }
+
+    @Test
+    fun unknownBarcode_isNotFound() = runTest {
+        val (lookup, _) = lookupWith(HttpResponse(200, """{"code":"OK","total":0,"offset":0,"items":[]}"""))
+        assertTrue(lookup.lookup("883929140855", "k") is MetadataResult.NotFound)
+    }
+
+    @Test
+    fun rateLimited_isError() = runTest {
+        val (lookup, _) = lookupWith(HttpResponse(429, """{"code":"EXCEED_LIMIT","message":"..."}"""))
+        val result = lookup.lookup("883929140855", "k")
+        assertTrue(result is MetadataResult.Error && "limit" in result.message)
+    }
+
+    @Test
+    fun nonProductBarcode_isNotLookedUp() = runTest {
+        val (lookup, http) = lookupWith(upcFound)
+        assertTrue(lookup.lookup("https://example.com", "k") is MetadataResult.NotFound)
+        assertTrue(http.requests.isEmpty())
+    }
+
+    @Test
+    fun noTmdbMatch_keepsCleanedProductName() = runTest {
+        val (lookup, _) = lookupWith(upcFound, HttpResponse(200, """{"page":1,"results":[]}"""))
+        assertEquals(
+            MetadataResult.Found("The Matrix", 1999, null, null, null),
+            lookup.lookup("883929140855", "k"),
+        )
+    }
+
+    @Test
+    fun rejectedKey_isError() = runTest {
+        val (lookup, _) = lookupWith(upcFound, HttpResponse(401, """{"status_code":7}"""))
+        val result = lookup.lookup("883929140855", "k")
+        assertTrue(result is MetadataResult.Error && "rejected" in result.message)
+    }
+
+    @Test
+    fun networkFailure_isError() = runTest {
+        val lookup = OnlineMetadataLookup { _, _ -> throw java.io.IOException("offline") }
+        val result = lookup.lookup("883929140855", "k")
+        assertTrue(result is MetadataResult.Error && "offline" in result.message)
+    }
+
+    @Test
+    fun checkTmdbKey() = runTest {
+        assertNull(OnlineMetadataLookup { _, _ -> HttpResponse(200, "{}") }.checkTmdbKey("k"))
+        assertEquals("TMDB rejected this key.", OnlineMetadataLookup { _, _ -> HttpResponse(401, "{}") }.checkTmdbKey("k"))
+    }
+}
