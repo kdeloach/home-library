@@ -27,7 +27,7 @@ abstract class AppDatabase : RoomDatabase() {
 
 /** Version 2 adds online-lookup metadata columns. */
 val MIGRATION_1_2 = object : Migration(1, 2) {
-    override fun migrate(connection: SQLiteConnection) {
+    override suspend fun migrate(connection: SQLiteConnection) {
         connection.execSQL("ALTER TABLE items ADD COLUMN title TEXT")
         connection.execSQL("ALTER TABLE items ADD COLUMN year INTEGER")
         connection.execSQL("ALTER TABLE items ADD COLUMN coverUrl TEXT")
