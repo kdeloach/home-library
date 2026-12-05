@@ -86,7 +86,8 @@ private fun App(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
             onDelete = viewModel::delete,
             onOpenSettings = { showSettings = true },
             canPickMatch = settings.lookupEnabled,
-            onPickMatch = viewModel::openMatchPicker,
+            onPickMatch = { viewModel.openMatchPicker() },
+            onPickMatchFor = viewModel::openMatchPicker,
             modifier = modifier,
         )
     }

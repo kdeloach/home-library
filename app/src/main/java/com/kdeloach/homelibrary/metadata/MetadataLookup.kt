@@ -26,6 +26,8 @@ sealed interface MetadataResult {
         val query: String,
         /** All TMDB results for [query], in TMDB's order, for picking a different match. */
         val alternatives: List<TmdbMatch> = emptyList(),
+        /** Retail product photos (e.g. the Blu-ray case) from the barcode database, best first. */
+        val boxArtUrls: List<String> = emptyList(),
     ) : MetadataResult
 
     data class NotFound(val message: String) : MetadataResult
@@ -58,18 +60,21 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         if (!barcode.matches(Regex("""\d{8,14}"""))) {
             return MetadataResult.NotFound("Only product barcodes (UPC/EAN) can be looked up.")
         }
-        val productName = try {
+        val product = try {
             when (val upc = findProductName(barcode)) {
-                is UpcOutcome.Name -> upc.name
+                is UpcOutcome.Name -> upc
                 is UpcOutcome.Failed -> return upc.result
             }
         } catch (e: Exception) {
             return MetadataResult.Error("Couldn't reach the barcode database: ${e.describe()}")
         }
 
-        val clean = cleanProductTitle(productName)
+        val clean = cleanProductTitle(product.name)
         return try {
-            matchOnTmdb(clean, tmdbKey)
+            when (val result = matchOnTmdb(clean, tmdbKey)) {
+                is MetadataResult.Found -> result.copy(boxArtUrls = product.images)
+                else -> result
+            }
         } catch (e: Exception) {
             MetadataResult.Error("Couldn't reach TMDB: ${e.describe()}")
         }
@@ -96,7 +101,7 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
     }
 
     private sealed interface UpcOutcome {
-        data class Name(val name: String) : UpcOutcome
+        data class Name(val name: String, val images: List<String>) : UpcOutcome
         data class Failed(val result: MetadataResult) : UpcOutcome
     }
 
@@ -105,9 +110,13 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         val notFound = UpcOutcome.Failed(MetadataResult.NotFound("This barcode isn't in the barcode database."))
         return when (response.code) {
             in 200..299 -> {
-                val name = json.decodeFromString<UpcResponse>(response.body)
-                    .items.firstNotNullOfOrNull { it.title?.takeIf(String::isNotBlank) }
-                if (name != null) UpcOutcome.Name(name) else notFound
+                val product = json.decodeFromString<UpcResponse>(response.body)
+                    .items.firstOrNull { !it.title.isNullOrBlank() }
+                if (product?.title != null) {
+                    UpcOutcome.Name(product.title, product.images.mapNotNull(::secureImageUrl).distinct())
+                } else {
+                    notFound
+                }
             }
             400, 404 -> notFound
             429 -> UpcOutcome.Failed(
@@ -187,7 +196,17 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
 internal data class UpcResponse(val items: List<UpcItem> = emptyList())
 
 @Serializable
-internal data class UpcItem(val title: String? = null)
+internal data class UpcItem(val title: String? = null, val images: List<String> = emptyList())
+
+/** Android blocks plain-http downloads, so try retail image links over https. */
+internal fun secureImageUrl(url: String): String? {
+    val trimmed = url.trim()
+    return when {
+        trimmed.startsWith("https://") -> trimmed
+        trimmed.startsWith("http://") -> "https://" + trimmed.removePrefix("http://")
+        else -> null
+    }
+}
 
 @Serializable
 internal data class TmdbSearchResponse(val results: List<TmdbResult> = emptyList())

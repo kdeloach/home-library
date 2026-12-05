@@ -14,7 +14,7 @@ interface ItemDao {
     @Query("SELECT * FROM items WHERE barcode = :barcode LIMIT 1")
     suspend fun findByBarcode(barcode: String): Item?
 
-    @Query("SELECT * FROM items WHERE coverUrl IS NOT NULL")
+    @Query("SELECT * FROM items WHERE coverUrl IS NOT NULL OR boxArtUrl IS NOT NULL")
     suspend fun itemsWithCoverUrl(): List<Item>
 
     @Insert

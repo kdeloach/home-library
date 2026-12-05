@@ -70,8 +70,10 @@ private class FakeLookup(var result: MetadataResult) : MetadataLookup {
 private class FakeCoverStore : CoverStore {
     val files = mutableSetOf<String>()
     var failDownloads = false
-    override suspend fun save(itemId: Long, url: String): String? =
-        if (failDownloads) null else "/covers/$itemId.jpg".also { files += it }
+    /** URLs that fail to download (e.g. dead retail image links). */
+    val brokenUrls = mutableSetOf<String>()
+    override suspend fun save(fileName: String, url: String): String? =
+        if (failDownloads || url in brokenUrls) null else "/covers/$fileName".also { files += it }
     override suspend fun delete(path: String) {
         files -= path
     }
@@ -85,7 +87,10 @@ class LibraryViewModelTest {
     private val matrix = TmdbMatch(603, "movie", "The Matrix", 1999, "https://img/x.jpg")
     private val reloaded = TmdbMatch(604, "movie", "The Matrix Reloaded", 2003, "https://img/r.jpg")
     private val lookup = FakeLookup(
-        MetadataResult.Found("The Matrix", 1999, "https://img/x.jpg", 603, "movie", "The Matrix", listOf(matrix, reloaded)),
+        MetadataResult.Found(
+            "The Matrix", 1999, "https://img/x.jpg", 603, "movie", "The Matrix", listOf(matrix, reloaded),
+            boxArtUrls = listOf("https://shop/dead.jpg", "https://shop/case.jpg"),
+        ),
     )
     private val covers = FakeCoverStore()
     private lateinit var viewModel: LibraryViewModel
@@ -305,5 +310,55 @@ class LibraryViewModelTest {
         assertEquals("Matrix Resurrections", picker.query)
         assertEquals("offline", picker.error)
         assertTrue(!picker.searching)
+    }
+
+    @Test
+    fun lookup_savesFirstWorkingBoxArt() {
+        covers.brokenUrls += "https://shop/dead.jpg"
+        scanWithLookup()
+
+        val saved = dao.items.value.single()
+        assertEquals("https://shop/case.jpg", saved.boxArtUrl)
+        assertEquals("/covers/1-box.jpg", saved.boxArtPath)
+        assertEquals("/covers/1.jpg", saved.coverPath)
+    }
+
+    @Test
+    fun lookup_withNoWorkingBoxArt_keepsPosterOnly() {
+        covers.brokenUrls += listOf("https://shop/dead.jpg", "https://shop/case.jpg")
+        scanWithLookup()
+
+        val saved = dao.items.value.single()
+        assertNull(saved.boxArtUrl)
+        assertEquals("/covers/1.jpg", saved.coverPath)
+    }
+
+    @Test
+    fun changingMatch_keepsBoxArt() {
+        scanWithLookup()
+        viewModel.openMatchPicker(dao.items.value.single())
+        viewModel.chooseMatch(reloaded)
+
+        val saved = dao.items.value.single()
+        assertEquals("The Matrix Reloaded", saved.title)
+        assertEquals("/covers/1-box.jpg", saved.boxArtPath)
+    }
+
+    @Test
+    fun delete_removesBoxArtToo() {
+        scanWithLookup()
+        viewModel.delete(dao.items.value.single())
+        assertTrue(covers.files.isEmpty())
+    }
+
+    @Test
+    fun openMatchPickerForListItem_searchesByTitle() {
+        scanWithLookup()
+        viewModel.onScanResult(ScanResult.Cancelled)
+        lookup.searchResult = TmdbSearchResult.Matches(listOf(reloaded))
+        viewModel.openMatchPicker(dao.items.value.single())
+
+        assertEquals(listOf("The Matrix"), lookup.searches)
+        assertEquals(listOf(reloaded), viewModel.matchPicker.value!!.results)
     }
 }

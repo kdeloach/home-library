@@ -22,11 +22,22 @@ data class Item(
     val title: String? = null,
     /** Release year, if known. */
     val year: Int? = null,
-    /** Full URL of the cover/poster image, if known. */
+    /** Full URL of the TMDB poster, if known. */
     val coverUrl: String? = null,
-    /** Absolute path of the locally saved copy of the cover, if downloaded. */
+    /** Absolute path of the locally saved copy of the poster, if downloaded. */
     val coverPath: String? = null,
+    /** URL of retail box art (e.g. the Blu-ray case) from the barcode database, if any. */
+    val boxArtUrl: String? = null,
+    /** Absolute path of the locally saved box art, if downloaded. */
+    val boxArtPath: String? = null,
     /** TMDB id and type ("movie" or "tv") when matched on TMDB. */
     val tmdbId: Long? = null,
     val tmdbType: String? = null,
 )
+
+/**
+ * What to show as the item's cover: box art first, then the poster; a saved
+ * file is preferred over its web URL. [fileExists] is injectable for tests.
+ */
+fun Item.coverModel(fileExists: (String) -> Boolean): String? =
+    boxArtPath?.takeIf(fileExists) ?: boxArtUrl ?: coverPath?.takeIf(fileExists) ?: coverUrl

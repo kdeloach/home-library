@@ -17,7 +17,7 @@ private class FakeHttp(private val routes: (String) -> HttpResponse) : HttpGet {
 class OnlineMetadataLookupTest {
     private val upcFound = HttpResponse(
         200,
-        """{"code":"OK","total":1,"offset":0,"items":[{"ean":"0883929140855","title":"The Matrix (1999) [Blu-ray]","upc":"883929140855","brand":"Warner"}]}""",
+        """{"code":"OK","total":1,"offset":0,"items":[{"ean":"0883929140855","title":"The Matrix (1999) [Blu-ray]","upc":"883929140855","brand":"Warner","images":["http://shop.example/case.jpg","https://other.example/case.jpg","ftp://x/y.jpg"]}]}""",
     )
     private val tmdbFound = HttpResponse(
         200,
@@ -47,6 +47,8 @@ class OnlineMetadataLookupTest {
                 query = "The Matrix",
                 // TMDB's order, people filtered out.
                 alternatives = listOf(reloaded, matrix),
+                // http upgraded to https; unusable links dropped.
+                boxArtUrls = listOf("https://shop.example/case.jpg", "https://other.example/case.jpg"),
             ),
             result,
         )
@@ -92,7 +94,10 @@ class OnlineMetadataLookupTest {
     fun noTmdbMatch_keepsCleanedProductName() = runTest {
         val (lookup, _) = lookupWith(upcFound, HttpResponse(200, """{"page":1,"results":[]}"""))
         assertEquals(
-            MetadataResult.Found("The Matrix", 1999, null, null, null, query = "The Matrix"),
+            MetadataResult.Found(
+                "The Matrix", 1999, null, null, null, query = "The Matrix",
+                boxArtUrls = listOf("https://shop.example/case.jpg", "https://other.example/case.jpg"),
+            ),
             lookup.lookup("883929140855", "k"),
         )
     }

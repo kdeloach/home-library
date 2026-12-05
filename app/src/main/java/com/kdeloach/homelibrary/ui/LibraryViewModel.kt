@@ -9,6 +9,8 @@ import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.MetadataResult
 import com.kdeloach.homelibrary.metadata.TmdbMatch
 import com.kdeloach.homelibrary.metadata.TmdbSearchResult
+import com.kdeloach.homelibrary.metadata.boxArtFileName
+import com.kdeloach.homelibrary.metadata.posterFileName
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.settings.MetadataSettings
 import com.kdeloach.homelibrary.settings.SettingsStore
@@ -86,10 +88,17 @@ class LibraryViewModel(
     /** Opens the match picker for the item on the scan card. */
     fun openMatchPicker() {
         val scanned = _status.value as? ScanStatus.Scanned ?: return
-        val done = scanned.lookup as? LookupState.Done ?: return
-        val query = done.query ?: scanned.item.title.orEmpty()
-        _matchPicker.value = MatchPicker(scanned.item, query, done.alternatives)
-        if (done.alternatives.isEmpty() && query.isNotBlank()) searchMatches(query)
+        if (scanned.lookup is LookupState.Done) openMatchPicker(scanned.item)
+    }
+
+    /** Opens the match picker for [item], reusing the scan card's search results when they're for it. */
+    fun openMatchPicker(item: Item) {
+        val scanned = _status.value as? ScanStatus.Scanned
+        val done = (scanned?.lookup as? LookupState.Done)?.takeIf { scanned?.item?.id == item.id }
+        val alternatives = done?.alternatives.orEmpty()
+        val query = done?.query ?: item.title.orEmpty()
+        _matchPicker.value = MatchPicker(item, query, alternatives)
+        if (alternatives.isEmpty() && query.isNotBlank()) searchMatches(query)
     }
 
     fun closeMatchPicker() {
@@ -123,7 +132,7 @@ class LibraryViewModel(
         if (match.tmdbId == item.tmdbId && match.tmdbType == item.tmdbType) return
 
         viewModelScope.launch {
-            val newPath = match.posterUrl?.let { coverStore.save(item.id, it) }
+            val newPath = match.posterUrl?.let { coverStore.save(posterFileName(item.id), it) }
             val updated = item.copy(
                 title = match.title,
                 year = match.year,
@@ -161,6 +170,7 @@ class LibraryViewModel(
         viewModelScope.launch {
             dao.deleteById(item.id)
             item.coverPath?.let { coverStore.delete(it) }
+            item.boxArtPath?.let { coverStore.delete(it) }
             if ((_status.value as? ScanStatus.Scanned)?.item?.id == item.id) {
                 _status.value = null
             }
@@ -216,11 +226,14 @@ class LibraryViewModel(
     private suspend fun lookUp(item: Item, isNew: Boolean, tmdbKey: String) {
         val (updatedItem, lookup) = when (val found = metadataLookup.lookup(item.barcode, tmdbKey)) {
             is MetadataResult.Found -> {
+                val boxArt = saveFirstBoxArt(item.id, found.boxArtUrls)
                 val updated = item.copy(
                     title = found.title,
                     year = found.year,
                     coverUrl = found.coverUrl,
-                    coverPath = found.coverUrl?.let { coverStore.save(item.id, it) },
+                    coverPath = found.coverUrl?.let { coverStore.save(posterFileName(item.id), it) },
+                    boxArtUrl = boxArt?.first,
+                    boxArtPath = boxArt?.second,
                     tmdbId = found.tmdbId,
                     tmdbType = found.tmdbType,
                 )
@@ -245,24 +258,46 @@ class LibraryViewModel(
     }
 
     /**
+     * Retail image links are often dead or not images, so try a few in order.
+     * Returns the working URL and its saved path.
+     */
+    private suspend fun saveFirstBoxArt(itemId: Long, urls: List<String>): Pair<String, String>? {
+        for (url in urls.take(MAX_BOX_ART_TRIES)) {
+            val path = coverStore.save(boxArtFileName(itemId), url)
+            if (path != null) return url to path
+        }
+        return null
+    }
+
+    /**
      * Saves a local copy of any cover that only exists online, e.g. items looked
      * up before covers were stored locally, or after a restore from backup
      * (cover files are excluded from cloud backup).
      */
     private suspend fun downloadMissingCovers() {
-        val missing = try {
-            dao.itemsWithCoverUrl().filter { it.coverPath == null || !coverStore.exists(it.coverPath) }
+        val withArt = try {
+            dao.itemsWithCoverUrl()
         } catch (e: Exception) {
             return
         }
-        for (item in missing) {
-            val url = item.coverUrl ?: continue
-            val path = coverStore.save(item.id, url) ?: continue
+        for (item in withArt) {
+            val poster = item.coverUrl
+                ?.takeIf { item.coverPath == null || !coverStore.exists(item.coverPath) }
+                ?.let { coverStore.save(posterFileName(item.id), it) }
+            val boxArt = item.boxArtUrl
+                ?.takeIf { item.boxArtPath == null || !coverStore.exists(item.boxArtPath) }
+                ?.let { coverStore.save(boxArtFileName(item.id), it) }
+            if (poster == null && boxArt == null) continue
             try {
-                dao.update(item.copy(coverPath = path))
+                dao.update(item.copy(coverPath = poster ?: item.coverPath, boxArtPath = boxArt ?: item.boxArtPath))
             } catch (e: Exception) {
-                coverStore.delete(path)
+                poster?.let { coverStore.delete(it) }
+                boxArt?.let { coverStore.delete(it) }
             }
         }
+    }
+
+    private companion object {
+        const val MAX_BOX_ART_TRIES = 3
     }
 }
