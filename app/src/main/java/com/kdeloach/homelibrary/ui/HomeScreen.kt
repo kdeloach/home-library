@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -153,8 +155,12 @@ private fun ScannedDetails(status: ScanStatus.Scanned, onOpenSettings: () -> Uni
 
 @Composable
 private fun Cover(item: Item, modifier: Modifier = Modifier) {
+    // Prefer the saved copy; fall back to the web if it's missing.
+    val model: Any? = remember(item.coverPath, item.coverUrl) {
+        item.coverPath?.let(::File)?.takeIf(File::exists) ?: item.coverUrl
+    }
     AsyncImage(
-        model = item.coverUrl,
+        model = model,
         contentDescription = item.title?.let { "Cover of $it" },
         contentScale = ContentScale.Crop,
         modifier = modifier,

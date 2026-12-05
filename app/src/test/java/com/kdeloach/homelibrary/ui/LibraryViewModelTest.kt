@@ -2,6 +2,7 @@ package com.kdeloach.homelibrary.ui
 
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.ItemDao
+import com.kdeloach.homelibrary.metadata.CoverStore
 import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.MetadataResult
 import com.kdeloach.homelibrary.scan.ScanResult
@@ -33,6 +34,7 @@ private class FakeItemDao : ItemDao {
         items.value = listOf(item.copy(id = id)) + items.value
         return id
     }
+    override suspend fun itemsWithCoverUrl(): List<Item> = items.value.filter { it.coverUrl != null }
     override suspend fun update(item: Item) {
         items.value = items.value.map { if (it.id == item.id) item else it }
     }
@@ -57,11 +59,23 @@ private class FakeLookup(var result: MetadataResult) : MetadataLookup {
     override suspend fun checkTmdbKey(tmdbKey: String): String? = if (tmdbKey == "good") null else "bad key"
 }
 
+private class FakeCoverStore : CoverStore {
+    val files = mutableSetOf<String>()
+    var failDownloads = false
+    override suspend fun save(itemId: Long, url: String): String? =
+        if (failDownloads) null else "/covers/$itemId.jpg".also { files += it }
+    override suspend fun delete(path: String) {
+        files -= path
+    }
+    override fun exists(path: String): Boolean = path in files
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryViewModelTest {
     private val dao = FakeItemDao()
     private val settings = FakeSettingsStore(MetadataSettings())
     private val lookup = FakeLookup(MetadataResult.Found("The Matrix", 1999, "https://img/x.jpg", 603, "movie"))
+    private val covers = FakeCoverStore()
     private lateinit var viewModel: LibraryViewModel
 
     private val scan = ScanResult.Success("883929140855", "UPC-A", "Product")
@@ -69,7 +83,7 @@ class LibraryViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
-        viewModel = LibraryViewModel(dao, settings, lookup, clock = { 1_000L })
+        viewModel = LibraryViewModel(dao, settings, lookup, covers, clock = { 1_000L })
     }
 
     @After
@@ -108,6 +122,8 @@ class LibraryViewModelTest {
         assertEquals("The Matrix", saved.title)
         assertEquals(1999, saved.year)
         assertEquals("https://img/x.jpg", saved.coverUrl)
+        assertEquals("/covers/1.jpg", saved.coverPath)
+        assertTrue("/covers/1.jpg" in covers.files)
         assertEquals(603L, saved.tmdbId)
         assertEquals(LookupState.Done, scanned().lookup)
         assertEquals(saved, scanned().item)
@@ -173,5 +189,39 @@ class LibraryViewModelTest {
         viewModel.setTmdbKey("other")
         viewModel.checkTmdbKey()
         assertEquals(KeyCheck.Invalid("bad key"), viewModel.keyCheck.value)
+    }
+
+    @Test
+    fun coverDownloadFailure_stillSavesTitle() {
+        covers.failDownloads = true
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        viewModel.onScanResult(scan)
+
+        val saved = dao.items.value.single()
+        assertEquals("The Matrix", saved.title)
+        assertEquals("https://img/x.jpg", saved.coverUrl)
+        assertNull(saved.coverPath)
+    }
+
+    @Test
+    fun delete_removesSavedCover() {
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        viewModel.onScanResult(scan)
+        viewModel.delete(dao.items.value.single())
+
+        assertTrue(covers.files.isEmpty())
+    }
+
+    @Test
+    fun startup_downloadsCoversThatOnlyExistOnline() {
+        val onlineOnly = Item(7, "1", "UPC-A", "Product", 0, title = "T", coverUrl = "https://img/t.jpg")
+        val missingFile = Item(8, "2", "UPC-A", "Product", 0, title = "U", coverUrl = "https://img/u.jpg", coverPath = "/gone.jpg")
+        dao.items.value = listOf(onlineOnly, missingFile)
+
+        LibraryViewModel(dao, settings, lookup, covers, clock = { 1_000L })
+
+        assertEquals(listOf("/covers/7.jpg", "/covers/8.jpg"), dao.items.value.map { it.coverPath })
     }
 }

@@ -1,0 +1,50 @@
+package com.kdeloach.homelibrary.metadata
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+
+/** Keeps permanent local copies of cover images so they show offline. */
+interface CoverStore {
+    /** Downloads [url] for [itemId]; returns the saved file's path, or null on failure. */
+    suspend fun save(itemId: Long, url: String): String?
+    suspend fun delete(path: String)
+    fun exists(path: String): Boolean
+}
+
+/** Stores covers as files in [dir] (app-private storage, kept until the item is removed). */
+class FileCoverStore(private val dir: File) : CoverStore {
+
+    override suspend fun save(itemId: Long, url: String): String? = withContext(Dispatchers.IO) {
+        val temp = File(dir, "$itemId.download")
+        val dest = File(dir, "$itemId.jpg")
+        try {
+            dir.mkdirs()
+            val connection = URI(url).toURL().openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 15_000
+                if (connection.responseCode !in 200..299) return@withContext null
+                connection.inputStream.use { input -> temp.outputStream().use { input.copyTo(it) } }
+            } finally {
+                connection.disconnect()
+            }
+            if (temp.length() == 0L) return@withContext null
+            dest.delete()
+            if (!temp.renameTo(dest)) return@withContext null
+            dest.absolutePath
+        } catch (e: Exception) {
+            null
+        } finally {
+            temp.delete()
+        }
+    }
+
+    override suspend fun delete(path: String) {
+        withContext(Dispatchers.IO) { File(path).delete() }
+    }
+
+    override fun exists(path: String): Boolean = File(path).exists()
+}

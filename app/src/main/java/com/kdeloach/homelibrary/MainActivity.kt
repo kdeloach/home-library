@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as HomeLibraryApp
         val factory = viewModelFactory {
-            initializer { LibraryViewModel(app.database.itemDao(), app.settingsStore, app.metadataLookup) }
+            initializer { LibraryViewModel(app.database.itemDao(), app.settingsStore, app.metadataLookup, app.coverStore) }
         }
         setContent {
             HomeLibraryTheme {

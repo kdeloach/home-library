@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.ItemDao
+import com.kdeloach.homelibrary.metadata.CoverStore
 import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.MetadataResult
 import com.kdeloach.homelibrary.scan.ScanResult
@@ -46,6 +47,7 @@ class LibraryViewModel(
     private val dao: ItemDao,
     private val settingsStore: SettingsStore,
     private val metadataLookup: MetadataLookup,
+    private val coverStore: CoverStore,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -60,6 +62,10 @@ class LibraryViewModel(
     private val _keyCheck = MutableStateFlow<KeyCheck?>(null)
     val keyCheck: StateFlow<KeyCheck?> = _keyCheck.asStateFlow()
 
+    init {
+        viewModelScope.launch { downloadMissingCovers() }
+    }
+
     fun onScanResult(result: ScanResult) {
         when (result) {
             is ScanResult.Success -> viewModelScope.launch { saveAndLookUp(result) }
@@ -71,6 +77,7 @@ class LibraryViewModel(
     fun delete(item: Item) {
         viewModelScope.launch {
             dao.deleteById(item.id)
+            item.coverPath?.let { coverStore.delete(it) }
             if ((_status.value as? ScanStatus.Scanned)?.item?.id == item.id) {
                 _status.value = null
             }
@@ -130,6 +137,7 @@ class LibraryViewModel(
                     title = found.title,
                     year = found.year,
                     coverUrl = found.coverUrl,
+                    coverPath = found.coverUrl?.let { coverStore.save(item.id, it) },
                     tmdbId = found.tmdbId,
                     tmdbType = found.tmdbType,
                 )
@@ -149,6 +157,28 @@ class LibraryViewModel(
                 ScanStatus.Scanned(updatedItem, isNew, lookup)
             } else {
                 status
+            }
+        }
+    }
+
+    /**
+     * Saves a local copy of any cover that only exists online, e.g. items looked
+     * up before covers were stored locally, or after a restore from backup
+     * (cover files are excluded from cloud backup).
+     */
+    private suspend fun downloadMissingCovers() {
+        val missing = try {
+            dao.itemsWithCoverUrl().filter { it.coverPath == null || !coverStore.exists(it.coverPath) }
+        } catch (e: Exception) {
+            return
+        }
+        for (item in missing) {
+            val url = item.coverUrl ?: continue
+            val path = coverStore.save(item.id, url) ?: continue
+            try {
+                dao.update(item.copy(coverPath = path))
+            } catch (e: Exception) {
+                coverStore.delete(path)
             }
         }
     }

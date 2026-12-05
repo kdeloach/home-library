@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+. Covers are left out of cloud backup (25 MB limit; they can be
+     re-downloaded) but are included when moving directly to a new device. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="covers/" />
+    </cloud-backup>
+</data-extraction-rules>

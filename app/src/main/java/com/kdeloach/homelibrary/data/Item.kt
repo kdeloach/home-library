@@ -24,6 +24,8 @@ data class Item(
     val year: Int? = null,
     /** Full URL of the cover/poster image, if known. */
     val coverUrl: String? = null,
+    /** Absolute path of the locally saved copy of the cover, if downloaded. */
+    val coverPath: String? = null,
     /** TMDB id and type ("movie" or "tv") when matched on TMDB. */
     val tmdbId: Long? = null,
     val tmdbType: String? = null,
