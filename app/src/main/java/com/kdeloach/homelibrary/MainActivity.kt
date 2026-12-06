@@ -195,6 +195,10 @@ private fun App(viewModel: LibraryViewModel) {
                 onSave = { title, author -> viewModel.savePhotoAdd(title, author, onSaved = openScan) },
                 onRetake = { photo(photoAdd.category) },
                 onCancel = viewModel::cancelPhotoAdd,
+                onOpenSettings = {
+                    viewModel.cancelPhotoAdd()
+                    push(SETTINGS)
+                },
                 modifier = modifier,
             )
             return@Scaffold

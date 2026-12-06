@@ -29,8 +29,8 @@
 
 ## Project conventions
 - Navigation is a small saveable back stack of route strings in `MainActivity.App` (`movie`, `book`, `misc`, `tags`, `settings`, `scan`, `item:ID`, `tag:ID`); the bottom bar shows only on the four tabs. Scans are filed under the tab at the bottom of the stack.
-- Items have a `Category` (Movies: UPCitemdb then TMDB; Books: Open Library then UPCitemdb; Misc: UPCitemdb only). A null `category` means a movie saved before categories existed.
-- Items without a barcode are added from a photo (`photo/`): cover text is read on the phone with ML Kit and checked against TMDB/Open Library; otherwise Claude Haiku (`claude-haiku-5-5`, Anthropic key entered in Settings) suggests a name. Photo items have an empty `barcode`.
+- Items have a `Category` (Movies: UPCitemdb then TMDB; Books: Open Library, then Google Books (no key), then UPCitemdb; Misc: UPCitemdb only). `FileCoverStore` rejects tiny or near-flat images (catalog placeholders), and book covers fall back to the next source. A null `category` means a movie saved before categories existed.
+- Items without a barcode are added from a photo (`photo/`): Claude Haiku (`claude-haiku-5-5`, Anthropic key entered in Settings) suggests a name. Without a key the user types it. Photo items have an empty `barcode`.
 - Database changes need a manual `Migration` in `data/AppDatabase.kt` (schemas aren't exported).
 - Kotlin + Jetpack Compose + Material 3; dependency versions live in `gradle/libs.versions.toml`.
 - Package: `com.kdeloach.homelibrary`.

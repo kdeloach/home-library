@@ -1,5 +1,7 @@
 package com.kdeloach.homelibrary.metadata
 
+import com.kdeloach.homelibrary.debug.DebugLog
+import com.kdeloach.homelibrary.debug.redactUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -34,6 +36,10 @@ class FileCoverStore(private val dir: File) : CoverStore {
                 connection.disconnect()
             }
             if (temp.length() == 0L) return@withContext null
+            if (!isUsableImage(temp)) {
+                DebugLog.d("Skipped a blank or tiny image from ${redactUrl(url)}")
+                return@withContext null
+            }
             dest.delete()
             if (!temp.renameTo(dest)) return@withContext null
             dest.absolutePath

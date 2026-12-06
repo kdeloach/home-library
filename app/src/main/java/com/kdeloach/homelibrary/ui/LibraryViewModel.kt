@@ -33,6 +33,7 @@ import android.net.Uri
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.photo.IdentifyException
 import com.kdeloach.homelibrary.photo.PhotoIdentifier
 import com.kdeloach.homelibrary.photo.PhotoSuggestion
 import com.kdeloach.homelibrary.tags.TagPhotoStore
@@ -92,6 +93,11 @@ sealed interface PhotoAddState {
     data object Identifying : PhotoAddState
     data class Suggested(val suggestion: PhotoSuggestion) : PhotoAddState
     data object NotFound : PhotoAddState
+
+    /** No Anthropic key, so the user types the name. */
+    data object NoKey : PhotoAddState
+
+    data class Failed(val message: String) : PhotoAddState
 }
 
 /** An item being added from a photo, filed under [category]. */
@@ -580,20 +586,21 @@ class LibraryViewModel(
 
     /** Suggests a name for the photo at [path]. */
     internal suspend fun identifyPhoto(category: Category, path: String) {
+        val key = settings.value.anthropicKey
+        if (key.isBlank()) {
+            _photoAdd.value = PhotoAdd(category, path, PhotoAddState.NoKey)
+            return
+        }
         _photoAdd.value = PhotoAdd(category, path)
-        val suggestion = try {
-            photoIdentifier.identify(path, category, settings.value)
+        val state = try {
+            photoIdentifier.identify(path, category, key)?.let { PhotoAddState.Suggested(it) } ?: PhotoAddState.NotFound
+        } catch (e: IdentifyException) {
+            PhotoAddState.Failed(e.message.orEmpty())
         } catch (e: Exception) {
             DebugLog.e("Couldn't identify photo", e)
-            null
+            PhotoAddState.NotFound
         }
-        _photoAdd.update { add ->
-            if (add?.photoPath != path) {
-                add
-            } else {
-                add.copy(state = suggestion?.let { PhotoAddState.Suggested(it) } ?: PhotoAddState.NotFound)
-            }
-        }
+        _photoAdd.update { add -> if (add?.photoPath != path) add else add.copy(state = state) }
     }
 
     fun cancelPhotoAdd() {
@@ -653,7 +660,8 @@ class LibraryViewModel(
         DebugLog.d("Title lookup for item ${item.id}: $result")
         val (updatedItem, lookup) = when (result) {
             is MetadataResult.Found -> {
-                val cover = result.coverUrl?.let { coverStore.save(posterFileName(item.id), it) }
+                val saved = saveFirstCover(item.id, result)
+                val cover = saved?.second
                 val latest = dao.getById(item.id) ?: return
                 // Keep the name the user confirmed; add what the lookup knows.
                 val updated = latest.copy(
@@ -661,7 +669,7 @@ class LibraryViewModel(
                     author = latest.author ?: result.author,
                     tmdbId = result.tmdbId,
                     tmdbType = result.tmdbType,
-                    coverUrl = if (cover != null) result.coverUrl else latest.coverUrl,
+                    coverUrl = saved?.first ?: latest.coverUrl,
                     coverPath = cover ?: latest.coverPath,
                 )
                 try {
@@ -742,13 +750,16 @@ class LibraryViewModel(
         val (updatedItem, lookup) = when (val found = result) {
             is MetadataResult.Found -> {
                 val boxArt = saveFirstBoxArt(item.id, found.boxArtUrls)
+                val cover = saveFirstCover(item.id, found)
                 // Start from the saved row so notes typed during the lookup are kept.
                 val latest = try { dao.getById(item.id) } catch (_: Exception) { null } ?: item
                 val updated = latest.copy(
                     title = found.title,
                     year = found.year,
-                    coverUrl = found.coverUrl,
-                    coverPath = found.coverUrl?.let { coverStore.save(posterFileName(item.id), it) },
+                    // A TMDB poster that didn't download is retried later; other covers
+                    // that fail are often blank placeholders, so they're dropped.
+                    coverUrl = cover?.first ?: found.coverUrl.takeIf { item.kind == Category.Movie },
+                    coverPath = cover?.second,
                     boxArtUrl = boxArt?.first,
                     boxArtPath = boxArt?.second,
                     tmdbId = found.tmdbId,
@@ -775,6 +786,15 @@ class LibraryViewModel(
                 status
             }
         }
+    }
+
+    /** Saves the first of [found]'s covers that downloads as a real picture: its URL and saved path. */
+    private suspend fun saveFirstCover(itemId: Long, found: MetadataResult.Found): Pair<String, String>? {
+        for (url in listOfNotNull(found.coverUrl) + found.moreCoverUrls) {
+            val path = coverStore.save(posterFileName(itemId), url)
+            if (path != null) return url to path
+        }
+        return null
     }
 
     /**

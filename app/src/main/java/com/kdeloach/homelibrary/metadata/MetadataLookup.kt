@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary.metadata
 
+import com.kdeloach.homelibrary.debug.DebugLog
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -30,6 +31,8 @@ sealed interface MetadataResult {
         val boxArtUrls: List<String> = emptyList(),
         /** Book author(s), when known. */
         val author: String? = null,
+        /** Other covers to try, in order, if [coverUrl] can't be saved. */
+        val moreCoverUrls: List<String> = emptyList(),
     ) : MetadataResult
 
     data class NotFound(val message: String) : MetadataResult
@@ -63,19 +66,19 @@ interface MetadataLookup {
     /** All TMDB posters for a title. */
     suspend fun postersFor(tmdbId: Long, tmdbType: String, tmdbKey: String): ArtworkResult
 
-    /** Finds a book by ISBN on Open Library, falling back to the barcode database. */
+    /** Finds a book by ISBN on Open Library, then Google Books, then the barcode database. */
     suspend fun lookupBook(isbn: String): MetadataResult
 
     /** Finds a product's name and photos in the barcode database. */
     suspend fun lookupProduct(barcode: String): MetadataResult
 
-    /** Covers of every edition of the book with this ISBN, on Open Library. */
+    /** Covers of every edition of the book with this ISBN, on Open Library and Google Books. */
     suspend fun bookCoversFor(isbn: String): ArtworkResult
 
     /** Product photos for [barcode] (repeats the barcode lookup, which has a daily limit). */
     suspend fun boxArtFor(barcode: String): ArtworkResult
 
-    /** Finds a book by title (and author) on Open Library, for items added from a photo. */
+    /** Finds a book by title (and author), for items added from a photo. */
     suspend fun searchBook(query: String): MetadataResult
 }
 
@@ -155,21 +158,37 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
     }
 
     override suspend fun lookupBook(isbn: String): MetadataResult {
+        val clean = cleanIsbn(isbn)
         val openLibrary = try {
-            findOnOpenLibrary(isbn)
+            findOnOpenLibrary(clean)
         } catch (e: Exception) {
             MetadataResult.Error("Couldn't reach Open Library: ${e.describe()}")
         }
-        if (openLibrary is MetadataResult.Found) return openLibrary
-        // Not on Open Library (or it's down): try the barcode database.
+        // Google Books fills in books Open Library lacks, and is a second source of covers.
+        val google = searchGoogleBooks("isbn:$clean")
+        if (openLibrary is MetadataResult.Found) {
+            return withBackupCover(openLibrary, google as? MetadataResult.Found)
+        }
+        if (google is MetadataResult.Found) return google
+        // Not in either catalog (or they're down): try the barcode database.
         return when (val product = lookupProduct(isbn)) {
             is MetadataResult.Found -> {
-                val clean = cleanProductTitle(product.title)
-                product.copy(title = clean.title, year = clean.year, query = clean.title)
+                val title = cleanProductTitle(product.title)
+                product.copy(title = title.title, year = title.year, query = title.title)
             }
             is MetadataResult.NotFound -> openLibrary as? MetadataResult.Error
-                ?: MetadataResult.NotFound("This book isn't on Open Library or in the barcode database.")
+                ?: MetadataResult.NotFound("This book isn't on Open Library, Google Books or in the barcode database.")
             is MetadataResult.Error -> product
+        }
+    }
+
+    /** [primary], with [backup]'s cover to try if its own is missing or blank. */
+    private fun withBackupCover(primary: MetadataResult.Found, backup: MetadataResult.Found?): MetadataResult.Found {
+        val backupCover = backup?.coverUrl ?: return primary
+        return if (primary.coverUrl == null) {
+            primary.copy(coverUrl = backupCover, author = primary.author ?: backup.author)
+        } else {
+            primary.copy(moreCoverUrls = primary.moreCoverUrls + backupCover, author = primary.author ?: backup.author)
         }
     }
 
@@ -196,26 +215,36 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
     }
 
     override suspend fun bookCoversFor(isbn: String): ArtworkResult {
-        val clean = isbn.filter { it.isDigit() || it == 'X' }
-        return try {
-            val edition = http.get("$OPEN_LIBRARY/isbn/$clean.json", OPEN_LIBRARY_HEADERS)
-            if (edition.code == 404) return ArtworkResult.Error("This ISBN isn't on Open Library.")
-            if (edition.code !in 200..299) {
-                return ArtworkResult.Error("Open Library returned an error (HTTP ${edition.code}).")
-            }
-            val book = json.decodeFromString<OlEdition>(edition.body)
-            val ids = book.covers.toMutableList()
-            book.works.firstOrNull()?.key?.let { work ->
-                val editions = http.get("$OPEN_LIBRARY$work/editions.json?limit=100", OPEN_LIBRARY_HEADERS)
-                if (editions.code in 200..299) {
-                    json.decodeFromString<OlEditions>(editions.body).entries.forEach { ids += it.covers }
-                }
-            }
-            // Open Library uses -1 for "no cover".
-            ArtworkResult.Found(ids.filter { it > 0 }.distinct().map(::openLibraryCover))
-        } catch (e: Exception) {
-            ArtworkResult.Error("Couldn't reach Open Library: ${e.describe()}")
+        val clean = cleanIsbn(isbn)
+        val openLibrary = openLibraryEditionCovers(clean)
+        val google = (searchGoogleBooks("isbn:$clean") as? MetadataResult.Found)?.coverUrl
+        return when {
+            openLibrary is ArtworkResult.Found -> ArtworkResult.Found((openLibrary.urls + listOfNotNull(google)).distinct())
+            google != null -> ArtworkResult.Found(listOf(google))
+            else -> openLibrary
         }
+    }
+
+    private suspend fun openLibraryEditionCovers(isbn: String): ArtworkResult = try {
+        val edition = http.get("$OPEN_LIBRARY/isbn/$isbn.json", OPEN_LIBRARY_HEADERS)
+        when (edition.code) {
+            404 -> ArtworkResult.Error("No covers found for this book.")
+            !in 200..299 -> ArtworkResult.Error("Open Library returned an error (HTTP ${edition.code}).")
+            else -> {
+                val book = json.decodeFromString<OlEdition>(edition.body)
+                val ids = book.covers.toMutableList()
+                book.works.firstOrNull()?.key?.let { work ->
+                    val editions = http.get("$OPEN_LIBRARY$work/editions.json?limit=100", OPEN_LIBRARY_HEADERS)
+                    if (editions.code in 200..299) {
+                        json.decodeFromString<OlEditions>(editions.body).entries.forEach { ids += it.covers }
+                    }
+                }
+                // Open Library uses -1 for "no cover".
+                ArtworkResult.Found(ids.filter { it > 0 }.distinct().map(::openLibraryCover))
+            }
+        }
+    } catch (e: Exception) {
+        ArtworkResult.Error("Couldn't reach Open Library: ${e.describe()}")
     }
 
     override suspend fun boxArtFor(barcode: String): ArtworkResult = when (val product = lookupProduct(barcode)) {
@@ -224,7 +253,20 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         is MetadataResult.Error -> ArtworkResult.Error(product.message)
     }
 
-    override suspend fun searchBook(query: String): MetadataResult = try {
+    override suspend fun searchBook(query: String): MetadataResult {
+        val openLibrary = searchOpenLibrary(query)
+        if (openLibrary is MetadataResult.Found && openLibrary.coverUrl != null) {
+            return withBackupCover(openLibrary, searchGoogleBooks(query) as? MetadataResult.Found)
+        }
+        val google = searchGoogleBooks(query)
+        return when {
+            openLibrary is MetadataResult.Found -> withBackupCover(openLibrary, google as? MetadataResult.Found)
+            google is MetadataResult.Found -> google.copy(query = query)
+            else -> openLibrary
+        }
+    }
+
+    private suspend fun searchOpenLibrary(query: String): MetadataResult = try {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val response = http.get(
             "$OPEN_LIBRARY/search.json?q=$encoded&limit=1&fields=title,author_name,first_publish_year,cover_i",
@@ -252,8 +294,41 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         MetadataResult.Error("Couldn't reach Open Library: ${e.describe()}")
     }
 
-    private suspend fun findOnOpenLibrary(isbn: String): MetadataResult {
-        val clean = isbn.filter { it.isDigit() || it == 'X' }
+    /**
+     * Searches Google Books (no key needed) with [query], e.g. "isbn:9780441013593".
+     * Errors count as not found: it's only ever a fallback.
+     */
+    private suspend fun searchGoogleBooks(query: String): MetadataResult = try {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val response = http.get("$GOOGLE_BOOKS?q=$encoded&maxResults=1&printType=books", emptyMap())
+        val info = if (response.code in 200..299) {
+            json.decodeFromString<GbResponse>(response.body).items.firstOrNull()?.volumeInfo
+        } else {
+            DebugLog.d("Google Books returned HTTP ${response.code}")
+            null
+        }
+        val title = info?.let { listOfNotNull(it.title, it.subtitle).joinToString(": ").ifBlank { null } }
+        if (info == null || title == null) {
+            MetadataResult.NotFound("Not on Google Books.")
+        } else {
+            MetadataResult.Found(
+                title = title,
+                year = info.publishedDate?.take(4)?.toIntOrNull(),
+                coverUrl = info.imageLinks?.let { it.thumbnail ?: it.smallThumbnail }?.let(::googleBooksCover),
+                tmdbId = null,
+                tmdbType = null,
+                query = title,
+                author = info.authors.joinToString(", ").ifBlank { null },
+            )
+        }
+    } catch (e: Exception) {
+        DebugLog.e("Couldn't reach Google Books", e)
+        MetadataResult.NotFound("Not on Google Books.")
+    }
+
+    private fun cleanIsbn(isbn: String) = isbn.filter { it.isDigit() || it == 'X' }
+
+    private suspend fun findOnOpenLibrary(clean: String): MetadataResult {
         val response = http.get(
             "$OPEN_LIBRARY/api/books?bibkeys=ISBN:$clean&format=json&jscmd=data",
             OPEN_LIBRARY_HEADERS,
@@ -268,7 +343,7 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         return MetadataResult.Found(
             title = title,
             year = book.publishDate?.let { Regex("""(1[5-9]|20)\d\d""").find(it)?.value?.toInt() },
-            coverUrl = book.cover?.let { it.large ?: it.medium }?.let(::secureImageUrl),
+            coverUrl = book.cover?.let { it.large ?: it.medium }?.let(::secureImageUrl)?.let(::noPlaceholder),
             tmdbId = null,
             tmdbType = null,
             query = title,
@@ -365,6 +440,7 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         const val TMDB_API = "https://api.themoviedb.org/3"
         const val TMDB_IMAGES = "https://image.tmdb.org/t/p/w342"
         const val OPEN_LIBRARY = "https://openlibrary.org"
+        const val GOOGLE_BOOKS = "https://www.googleapis.com/books/v1/volumes"
 
         // Open Library asks apps to identify themselves.
         val OPEN_LIBRARY_HEADERS = mapOf("User-Agent" to "HomeLibrary/1.0 (Android app)")
@@ -411,7 +487,33 @@ internal data class TmdbImagesResponse(val posters: List<TmdbImage> = emptyList(
 @Serializable
 internal data class TmdbImage(@SerialName("file_path") val filePath: String)
 
-internal fun openLibraryCover(id: Long) = "https://covers.openlibrary.org/b/id/$id-L.jpg"
+internal fun openLibraryCover(id: Long) = "https://covers.openlibrary.org/b/id/$id-L.jpg?default=false"
+
+/** Asks Open Library for a 404 instead of a blank placeholder when it has no image. */
+internal fun noPlaceholder(url: String): String =
+    if ("covers.openlibrary.org" in url && "default=" !in url) url + (if ('?' in url) "&" else "?") + "default=false" else url
+
+/** A Google Books thumbnail link, over https, without the page-curl effect and larger. */
+internal fun googleBooksCover(url: String): String? =
+    secureImageUrl(url)?.replace("&edge=curl", "")?.let { if ("fife=" in it) it else "$it&fife=w800" }
+
+@Serializable
+internal data class GbResponse(val items: List<GbVolume> = emptyList())
+
+@Serializable
+internal data class GbVolume(val volumeInfo: GbInfo? = null)
+
+@Serializable
+internal data class GbInfo(
+    val title: String? = null,
+    val subtitle: String? = null,
+    val authors: List<String> = emptyList(),
+    val publishedDate: String? = null,
+    val imageLinks: GbImages? = null,
+)
+
+@Serializable
+internal data class GbImages(val thumbnail: String? = null, val smallThumbnail: String? = null)
 
 @Serializable
 internal data class OlBook(

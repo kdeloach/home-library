@@ -157,17 +157,61 @@ class OnlineMetadataLookupTest {
             """{"ISBN:9780441013593":{"title":"Dune","authors":[{"name":"Frank Herbert"}],"publish_date":"August 2, 2005",
                "cover":{"medium":"https://covers.openlibrary.org/b/id/1-M.jpg","large":"https://covers.openlibrary.org/b/id/1-L.jpg"}}}""",
         )
-        val http = FakeHttp { url -> if ("openlibrary" in url) ol else upcFound }
+        val http = FakeHttp { url -> if ("openlibrary" in url) ol else HttpResponse(200, """{"totalItems":0}""") }
 
         val result = OnlineMetadataLookup(http).lookupBook("9780441013593")
 
         assertEquals(
             MetadataResult.Found(
-                "Dune", 2005, "https://covers.openlibrary.org/b/id/1-L.jpg", null, null, "Dune", author = "Frank Herbert",
+                "Dune", 2005, "https://covers.openlibrary.org/b/id/1-L.jpg?default=false", null, null, "Dune",
+                author = "Frank Herbert",
             ),
             result,
         )
-        assertEquals(1, http.requests.size)
+        assertTrue(http.requests.none { "upcitemdb" in it.first })
+    }
+
+    private val googleDune = HttpResponse(
+        200,
+        """{"totalItems":1,"items":[{"volumeInfo":{"title":"Dune","authors":["Frank Herbert"],"publishedDate":"2005-08-02",
+           "imageLinks":{"thumbnail":"http://books.google.com/books/content?id=B1hSG45JCX4C&printsec=frontcover&img=1&zoom=1&edge=curl&source=gbs_api"}}}]}""",
+    )
+    private val googleCover =
+        "https://books.google.com/books/content?id=B1hSG45JCX4C&printsec=frontcover&img=1&zoom=1&source=gbs_api&fife=w800"
+
+    @Test
+    fun lookupBook_usesGoogleBooksWhenNotOnOpenLibrary() = runTest {
+        val http = FakeHttp { url ->
+            when {
+                "openlibrary" in url -> HttpResponse(200, "{}")
+                "googleapis" in url -> googleDune
+                else -> upcFound
+            }
+        }
+
+        val result = OnlineMetadataLookup(http).lookupBook("9780441013593") as MetadataResult.Found
+
+        assertEquals("Dune", result.title)
+        assertEquals(2005, result.year)
+        assertEquals("Frank Herbert", result.author)
+        assertEquals(googleCover, result.coverUrl)
+        assertTrue(http.requests.any { it.first.contains("q=isbn%3A9780441013593") })
+        assertTrue(http.requests.none { "upcitemdb" in it.first })
+    }
+
+    @Test
+    fun lookupBook_keepsGoogleCoverAsBackup() = runTest {
+        val ol = HttpResponse(
+            200,
+            """{"ISBN:9780441013593":{"title":"Dune","cover":{"large":"https://covers.openlibrary.org/b/id/1-L.jpg"}}}""",
+        )
+        val http = FakeHttp { url -> if ("openlibrary" in url) ol else googleDune }
+
+        val result = OnlineMetadataLookup(http).lookupBook("9780441013593") as MetadataResult.Found
+
+        assertEquals("https://covers.openlibrary.org/b/id/1-L.jpg?default=false", result.coverUrl)
+        assertEquals(listOf(googleCover), result.moreCoverUrls)
+        assertEquals("Frank Herbert", result.author)
     }
 
     @Test

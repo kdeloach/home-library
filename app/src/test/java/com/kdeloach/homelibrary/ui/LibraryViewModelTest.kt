@@ -17,6 +17,7 @@ import com.kdeloach.homelibrary.metadata.TmdbSearchResult
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.settings.MetadataSettings
 import com.kdeloach.homelibrary.settings.SettingsStore
+import com.kdeloach.homelibrary.photo.IdentifyException
 import com.kdeloach.homelibrary.photo.PhotoIdentifier
 import com.kdeloach.homelibrary.photo.PhotoSuggestion
 import com.kdeloach.homelibrary.tags.TagPhotoStore
@@ -119,7 +120,11 @@ private class FakeTagPhotos : TagPhotoStore {
 
 private class FakePhotoIdentifier : PhotoIdentifier {
     var suggestion: PhotoSuggestion? = PhotoSuggestion("Dune", "Frank Herbert")
-    override suspend fun identify(photoPath: String, category: Category, settings: MetadataSettings) = suggestion
+    var failure: String? = null
+    override suspend fun identify(photoPath: String, category: Category, key: String): PhotoSuggestion? {
+        failure?.let { throw IdentifyException(it) }
+        return suggestion
+    }
     override suspend fun checkAnthropicKey(key: String): String? = if (key == "good") null else "bad key"
 }
 
@@ -684,6 +689,32 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun bookScan_blankCover_triesNextCover() {
+        viewModel.setLookupOn(true)
+        covers.brokenUrls += "https://covers/dune.jpg"
+        lookup.bookResult = MetadataResult.Found(
+            "Dune", 1965, "https://covers/dune.jpg", null, null, "Dune",
+            moreCoverUrls = listOf("https://books.google/dune.jpg"),
+        )
+        viewModel.onScanResult(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
+
+        val saved = dao.items.value.single()
+        assertEquals("https://books.google/dune.jpg", saved.coverUrl)
+        assertEquals("/covers/1.jpg", saved.coverPath)
+    }
+
+    @Test
+    fun bookScan_noUsableCover_keepsNoCoverLink() {
+        viewModel.setLookupOn(true)
+        covers.brokenUrls += "https://covers/dune.jpg"
+        viewModel.onScanResult(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
+
+        val saved = dao.items.value.single()
+        assertNull(saved.coverUrl)
+        assertNull(saved.coverPath)
+    }
+
+    @Test
     fun miscScan_savesProductPhotoAsArtwork() {
         viewModel.setLookupOn(true)
         viewModel.onScanResult(ScanResult.Success("0123456789012", "UPC-A", "Product"), Category.Misc)
@@ -716,6 +747,7 @@ class LibraryViewModelTest {
     @Test
     fun photo_suggestionIsShownThenSavedWithPhotoAsPicture() = kotlinx.coroutines.test.runTest(dispatcher) {
         photos.suggestion = PhotoSuggestion("HDMI cable 2m")
+        viewModel.setAnthropicKey("good")
         viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
         assertEquals(
             PhotoAddState.Suggested(PhotoSuggestion("HDMI cable 2m")),
@@ -738,8 +770,23 @@ class LibraryViewModelTest {
     @Test
     fun photo_nothingRecognised_asksToTypeName() = kotlinx.coroutines.test.runTest(dispatcher) {
         photos.suggestion = null
+        viewModel.setAnthropicKey("good")
         viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
         assertEquals(PhotoAddState.NotFound, viewModel.photoAdd.value!!.state)
+    }
+
+    @Test
+    fun photo_withoutAnthropicKey_asksToTypeName() = kotlinx.coroutines.test.runTest(dispatcher) {
+        viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
+        assertEquals(PhotoAddState.NoKey, viewModel.photoAdd.value!!.state)
+    }
+
+    @Test
+    fun photo_claudeError_isShown() = kotlinx.coroutines.test.runTest(dispatcher) {
+        photos.failure = "Couldn't reach Claude."
+        viewModel.setAnthropicKey("good")
+        viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
+        assertEquals(PhotoAddState.Failed("Couldn't reach Claude."), viewModel.photoAdd.value!!.state)
     }
 
     @Test

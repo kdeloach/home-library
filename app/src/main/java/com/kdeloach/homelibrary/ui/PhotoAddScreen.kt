@@ -47,6 +47,7 @@ fun PhotoAddContent(
     onSave: (title: String, author: String?) -> Unit,
     onRetake: () -> Unit,
     onCancel: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val suggestion = (add.state as? PhotoAddState.Suggested)?.suggestion
@@ -93,11 +94,12 @@ fun PhotoAddContent(
                         Spacer(Modifier.width(8.dp))
                         Text("Identifying\u2026", style = MaterialTheme.typography.bodyMedium)
                     }
-                    PhotoAddState.NotFound -> Text(
-                        "Couldn't identify this. Type its name.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    PhotoAddState.NotFound -> Hint("Couldn't identify this. Type its name.")
+                    is PhotoAddState.Failed -> Hint("${add.state.message} Type its name.")
+                    PhotoAddState.NoKey -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        Hint("Add an Anthropic key to identify photos.", Modifier.weight(1f))
+                        TextButton(onClick = onOpenSettings) { Text("Settings") }
+                    }
                     is PhotoAddState.Suggested -> Unit
                 }
                 if (!identifying) {
@@ -135,6 +137,16 @@ fun PhotoAddContent(
     }
 }
 
+@Composable
+private fun Hint(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
+}
+
 @Preview(showBackground = true, widthDp = 412, heightDp = 860)
 @Composable
 private fun PhotoAddPreview() {
@@ -144,6 +156,21 @@ private fun PhotoAddPreview() {
             onSave = { _, _ -> },
             onRetake = {},
             onCancel = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 860)
+@Composable
+private fun PhotoAddNoKeyPreview() {
+    HomeLibraryTheme {
+        PhotoAddContent(
+            add = PhotoAdd(Category.Misc, state = PhotoAddState.NoKey),
+            onSave = { _, _ -> },
+            onRetake = {},
+            onCancel = {},
+            onOpenSettings = {},
         )
     }
 }

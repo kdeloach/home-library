@@ -10,7 +10,7 @@ import com.kdeloach.homelibrary.metadata.FileCoverStore
 import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.OnlineMetadataLookup
 import com.kdeloach.homelibrary.metadata.UrlConnectionHttpGet
-import com.kdeloach.homelibrary.photo.OnDevicePhotoIdentifier
+import com.kdeloach.homelibrary.photo.ClaudePhotoIdentifier
 import com.kdeloach.homelibrary.photo.PhotoIdentifier
 import com.kdeloach.homelibrary.settings.SettingsStore
 import com.kdeloach.homelibrary.settings.SharedPrefsSettingsStore
@@ -24,7 +24,7 @@ class HomeLibraryApp : Application() {
     val metadataLookup: MetadataLookup by lazy { OnlineMetadataLookup(LoggingHttpGet(UrlConnectionHttpGet)) }
     val coverStore: CoverStore by lazy { FileCoverStore(filesDir.resolve("covers")) }
     val tagPhotos: TagPhotoStore by lazy { FileTagPhotoStore(this) }
-    val photoIdentifier: PhotoIdentifier by lazy { OnDevicePhotoIdentifier(this, metadataLookup) }
+    val photoIdentifier: PhotoIdentifier by lazy { ClaudePhotoIdentifier() }
 
     override fun onCreate() {
         super.onCreate()
