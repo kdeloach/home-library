@@ -181,6 +181,13 @@ class LibraryViewModel(
 
     fun setLookupOn(on: Boolean) = settingsStore.update { it.copy(lookupOn = on) }
 
+    fun setListView(on: Boolean) = settingsStore.update { it.copy(listView = on) }
+
+    /** Clears the last scan result when leaving the Scanned item screen. */
+    fun clearStatus() {
+        _status.value = null
+    }
+
     fun setDebugLog(on: Boolean) {
         settingsStore.update { it.copy(debugLog = on) }
         DebugLog.enabled = on

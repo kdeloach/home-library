@@ -10,8 +10,10 @@ data class MetadataSettings(
     val lookupOn: Boolean = false,
     /** TMDB v3 API key or v4 API Read Access Token. */
     val tmdbKey: String = "",
-    /** Keep a debug log of lookups to share when reporting bugs. */
-    val debugLog: Boolean = false,
+    /** Keep a debug log of lookups to share when reporting bugs. On by default. */
+    val debugLog: Boolean = true,
+    /** Library shows a list (table) instead of the shelf of covers. */
+    val listView: Boolean = false,
 ) {
     /** Lookups only run when switched on and a key is present. */
     val lookupEnabled: Boolean get() = lookupOn && tmdbKey.isNotBlank()
@@ -30,7 +32,8 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         MetadataSettings(
             lookupOn = prefs.getBoolean(KEY_LOOKUP_ON, false),
             tmdbKey = prefs.getString(KEY_TMDB_KEY, "").orEmpty(),
-            debugLog = prefs.getBoolean(KEY_DEBUG_LOG, false),
+            debugLog = prefs.getBoolean(KEY_DEBUG_LOG, true),
+            listView = prefs.getBoolean(KEY_LIST_VIEW, false),
         ),
     )
     override val settings: StateFlow<MetadataSettings> = state.asStateFlow()
@@ -42,6 +45,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             .putBoolean(KEY_LOOKUP_ON, next.lookupOn)
             .putString(KEY_TMDB_KEY, next.tmdbKey)
             .putBoolean(KEY_DEBUG_LOG, next.debugLog)
+            .putBoolean(KEY_LIST_VIEW, next.listView)
             .apply()
     }
 
@@ -49,5 +53,6 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         const val KEY_LOOKUP_ON = "lookup_on"
         const val KEY_TMDB_KEY = "tmdb_key"
         const val KEY_DEBUG_LOG = "debug_log"
+        const val KEY_LIST_VIEW = "list_view"
     }
 }

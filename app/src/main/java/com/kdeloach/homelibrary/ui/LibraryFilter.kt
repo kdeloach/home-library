@@ -1,0 +1,26 @@
+package com.kdeloach.homelibrary.ui
+
+import com.kdeloach.homelibrary.data.Item
+
+enum class SortKey { Title, Year, Added }
+
+/** Items matching [query] (title, year or barcode), sorted by [key]. */
+fun filterAndSort(items: List<Item>, query: String, key: SortKey, ascending: Boolean): List<Item> {
+    val q = query.trim().lowercase()
+    val matching = if (q.isEmpty()) {
+        items
+    } else {
+        items.filter { item ->
+            item.title?.lowercase()?.contains(q) == true ||
+                item.barcode.contains(q) ||
+                item.year?.toString()?.contains(q) == true
+        }
+    }
+    val comparator: Comparator<Item> = when (key) {
+        // Untitled items sort by barcode, after titled ones.
+        SortKey.Title -> compareBy<Item>({ it.title == null }, { it.title?.lowercase() ?: it.barcode })
+        SortKey.Year -> compareBy<Item>({ it.year == null }, { it.year })
+        SortKey.Added -> compareBy<Item>({ it.addedAt }, { it.id })
+    }
+    return matching.sortedWith(if (ascending) comparator else comparator.reversed())
+}

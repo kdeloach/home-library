@@ -27,8 +27,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.scan.startBarcodeScan
-import com.kdeloach.homelibrary.ui.HomeContent
+import com.kdeloach.homelibrary.ui.LibraryContent
+import com.kdeloach.homelibrary.ui.ScanResultContent
 import com.kdeloach.homelibrary.ui.LibraryViewModel
 import com.kdeloach.homelibrary.ui.MatchPickerContent
 import com.kdeloach.homelibrary.ui.SettingsContent
@@ -60,58 +62,88 @@ class MainActivity : ComponentActivity() {
 private fun App(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showScanResult by rememberSaveable { mutableStateOf(false) }
     val matchPicker by viewModel.matchPicker.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val status by viewModel.status.collectAsStateWithLifecycle()
     val picker = matchPicker
+    val scanStatus = status
 
-    if (showSettings) {
-        BackHandler { showSettings = false }
-        val keyCheck by viewModel.keyCheck.collectAsStateWithLifecycle()
-        SettingsContent(
-            settings = settings,
-            keyCheck = keyCheck,
-            onLookupOnChange = viewModel::setLookupOn,
-            onTmdbKeyChange = viewModel::setTmdbKey,
-            onCheckKey = viewModel::checkTmdbKey,
-            onDebugLogChange = viewModel::setDebugLog,
-            onShareDebugLog = {
-                val log = DebugLog.read()
-                if (log.isBlank()) {
-                    Toast.makeText(context, "The debug log is empty.", Toast.LENGTH_SHORT).show()
-                } else {
-                    shareText(context, "Home Library debug log", log)
-                }
-            },
-            onClearDebugLog = {
-                DebugLog.clear()
-                Toast.makeText(context, "Debug log cleared.", Toast.LENGTH_SHORT).show()
-            },
-            onBack = { showSettings = false },
-            modifier = modifier,
-        )
-    } else if (picker != null) {
-        BackHandler(onBack = viewModel::closeMatchPicker)
-        MatchPickerContent(
-            picker = picker,
-            onSearch = viewModel::searchMatches,
-            onChoose = viewModel::chooseMatch,
-            onCancel = viewModel::closeMatchPicker,
-            modifier = modifier,
-        )
-    } else {
-        val items by viewModel.items.collectAsStateWithLifecycle()
-        val status by viewModel.status.collectAsStateWithLifecycle()
-        HomeContent(
-            items = items,
-            status = status,
-            onScanClick = { startBarcodeScan(context, viewModel::onScanResult) },
-            onDelete = viewModel::delete,
-            onOpenSettings = { showSettings = true },
-            canPickMatch = settings.lookupEnabled,
-            onPickMatch = { viewModel.openMatchPicker() },
-            onPickMatchFor = viewModel::openMatchPicker,
-            modifier = modifier,
-        )
+    val scan = {
+        startBarcodeScan(context) { result ->
+            viewModel.onScanResult(result)
+            // Cancelling keeps you where you were.
+            if (result !is ScanResult.Cancelled) showScanResult = true
+        }
+    }
+    val leaveScanResult = {
+        showScanResult = false
+        viewModel.clearStatus()
+    }
+
+    when {
+        picker != null -> {
+            BackHandler(onBack = viewModel::closeMatchPicker)
+            MatchPickerContent(
+                picker = picker,
+                onSearch = viewModel::searchMatches,
+                onChoose = viewModel::chooseMatch,
+                onCancel = viewModel::closeMatchPicker,
+                modifier = modifier,
+            )
+        }
+        showSettings -> {
+            BackHandler { showSettings = false }
+            val keyCheck by viewModel.keyCheck.collectAsStateWithLifecycle()
+            SettingsContent(
+                settings = settings,
+                keyCheck = keyCheck,
+                onLookupOnChange = viewModel::setLookupOn,
+                onTmdbKeyChange = viewModel::setTmdbKey,
+                onCheckKey = viewModel::checkTmdbKey,
+                onDebugLogChange = viewModel::setDebugLog,
+                onShareDebugLog = {
+                    val log = DebugLog.read()
+                    if (log.isBlank()) {
+                        Toast.makeText(context, "The debug log is empty.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        shareText(context, "Home Library debug log", log)
+                    }
+                },
+                onClearDebugLog = {
+                    DebugLog.clear()
+                    Toast.makeText(context, "Debug log cleared.", Toast.LENGTH_SHORT).show()
+                },
+                onBack = { showSettings = false },
+                modifier = modifier,
+            )
+        }
+        showScanResult && scanStatus != null -> {
+            BackHandler(onBack = leaveScanResult)
+            ScanResultContent(
+                status = scanStatus,
+                canPickMatch = settings.lookupEnabled,
+                onPickMatch = { viewModel.openMatchPicker() },
+                onOpenSettings = { showSettings = true },
+                onScanAnother = scan,
+                onBack = leaveScanResult,
+                modifier = modifier,
+            )
+        }
+        else -> {
+            val items by viewModel.items.collectAsStateWithLifecycle()
+            LibraryContent(
+                items = items,
+                listView = settings.listView,
+                onListViewChange = viewModel::setListView,
+                onScanClick = scan,
+                onOpenSettings = { showSettings = true },
+                onDelete = viewModel::delete,
+                canPickMatch = settings.lookupEnabled,
+                onPickMatchFor = viewModel::openMatchPicker,
+                modifier = modifier,
+            )
+        }
     }
 }
 
