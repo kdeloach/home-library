@@ -13,8 +13,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.max
 
-/** Saves tag photos (from the camera or gallery) into app storage, shrunk to a sensible size. */
+/** Saves photos (from the camera or gallery) into app storage, shrunk to a sensible size. */
 interface TagPhotoStore {
+    /** Copies a photo of an item being added without a barcode; returns the saved file's path. */
+    suspend fun importItemPhoto(uri: Uri): String?
+
     /** Copies the image at [uri] for [tagId]; returns the saved file's path, or null on failure. */
     suspend fun import(tagId: Long, uri: Uri): String?
     suspend fun delete(path: String)
@@ -25,17 +28,21 @@ interface TagPhotoStore {
 class FileTagPhotoStore(private val context: Context) : TagPhotoStore {
     private val dir = File(context.filesDir, "tag-photos")
 
-    override suspend fun import(tagId: Long, uri: Uri): String? = withContext(Dispatchers.IO) {
+    override suspend fun import(tagId: Long, uri: Uri): String? = save(uri, dir, "tag-$tagId")
+
+    override suspend fun importItemPhoto(uri: Uri): String? = save(uri, File(context.filesDir, "item-photos"), "item")
+
+    private suspend fun save(uri: Uri, dir: File, prefix: String): String? = withContext(Dispatchers.IO) {
         try {
             val bitmap = decodeScaled(uri) ?: return@withContext null
             dir.mkdirs()
             // A new name each time so image caches never show the old photo.
-            val file = File(dir, "tag-$tagId-${System.currentTimeMillis()}.jpg")
+            val file = File(dir, "$prefix-${System.currentTimeMillis()}.jpg")
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
             bitmap.recycle()
             file.absolutePath
         } catch (e: Exception) {
-            DebugLog.e("Couldn't import tag photo", e)
+            DebugLog.e("Couldn't import photo", e)
             null
         }
     }

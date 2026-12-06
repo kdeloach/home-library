@@ -48,6 +48,7 @@ import com.kdeloach.homelibrary.ui.ItemContent
 import com.kdeloach.homelibrary.ui.LibraryContent
 import com.kdeloach.homelibrary.ui.LibraryViewModel
 import com.kdeloach.homelibrary.ui.MatchPickerContent
+import com.kdeloach.homelibrary.ui.PhotoAddContent
 import com.kdeloach.homelibrary.ui.ScanResultContent
 import com.kdeloach.homelibrary.ui.ScanStatus
 import com.kdeloach.homelibrary.ui.SettingsContent
@@ -65,7 +66,7 @@ class MainActivity : ComponentActivity() {
             initializer {
                 LibraryViewModel(
                     app.database.itemDao(), app.settingsStore, app.metadataLookup, app.coverStore,
-                    app.database.tagDao(), app.tagPhotos,
+                    app.database.tagDao(), app.tagPhotos, app.photoIdentifier,
                 )
             }
         }
@@ -110,6 +111,26 @@ private fun App(viewModel: LibraryViewModel) {
     val picker = matchPicker
     val artworkPicker by viewModel.artworkPicker.collectAsStateWithLifecycle()
     val artPicker = artworkPicker
+    val photoAddState by viewModel.photoAdd.collectAsStateWithLifecycle()
+    val photoAdd = photoAddState
+
+    val openScan = {
+        if (stackText.split('|').last() != SCAN) stackText = "$stackText|$SCAN"
+    }
+    // Camera for adding items without a barcode.
+    var photoUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var photoCategory by rememberSaveable { mutableStateOf(Category.Movie.key) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val uri = photoUri
+        photoUri = null
+        if (saved && uri != null) viewModel.startPhotoAdd(Category.of(photoCategory), Uri.parse(uri))
+    }
+    val photo = { category: Category ->
+        val uri = viewModel.newCameraUri()
+        photoUri = uri.toString()
+        photoCategory = category.key
+        takePhoto.launch(uri)
+    }
 
     val scan = {
         startBarcodeScan(context) { result ->
@@ -126,7 +147,7 @@ private fun App(viewModel: LibraryViewModel) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
-            if (picker == null && artPicker == null && stack.size == 1) {
+            if (picker == null && artPicker == null && photoAdd == null && stack.size == 1) {
                 NavigationBar {
                     for (category in Category.entries) {
                         NavigationBarItem(
@@ -163,6 +184,17 @@ private fun App(viewModel: LibraryViewModel) {
                 onSearch = viewModel::searchMatches,
                 onChoose = viewModel::chooseMatch,
                 onCancel = viewModel::closeMatchPicker,
+                modifier = modifier,
+            )
+            return@Scaffold
+        }
+        if (photoAdd != null) {
+            BackHandler(onBack = viewModel::cancelPhotoAdd)
+            PhotoAddContent(
+                add = photoAdd,
+                onSave = { title, author -> viewModel.savePhotoAdd(title, author, onSaved = openScan) },
+                onRetake = { photo(photoAdd.category) },
+                onCancel = viewModel::cancelPhotoAdd,
                 modifier = modifier,
             )
             return@Scaffold
@@ -275,6 +307,7 @@ private fun App(viewModel: LibraryViewModel) {
                         onItemClick = { push("$ITEM${it.id}") },
                         modifier = modifier,
                         onItemShown = viewModel::ensureArtwork,
+                        onPhotoClick = { photo(tabCategory) },
                     )
                 }
             }
@@ -334,6 +367,7 @@ private fun SettingsRoute(viewModel: LibraryViewModel, onBack: () -> Unit, modif
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val keyCheck by viewModel.keyCheck.collectAsStateWithLifecycle()
+    val anthropicKeyCheck by viewModel.anthropicKeyCheck.collectAsStateWithLifecycle()
     SettingsContent(
         settings = settings,
         keyCheck = keyCheck,
@@ -354,6 +388,9 @@ private fun SettingsRoute(viewModel: LibraryViewModel, onBack: () -> Unit, modif
             Toast.makeText(context, "Debug log cleared.", Toast.LENGTH_SHORT).show()
         },
         onBack = onBack,
+        anthropicKeyCheck = anthropicKeyCheck,
+        onAnthropicKeyChange = viewModel::setAnthropicKey,
+        onCheckAnthropicKey = viewModel::checkAnthropicKey,
         showDeveloperOptions = BuildConfig.DEBUG,
         onAddSampleMovies = {
             viewModel.addSampleMovies()

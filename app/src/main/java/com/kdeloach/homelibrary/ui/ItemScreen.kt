@@ -127,12 +127,15 @@ fun ItemContent(
                         Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
                     }
                     Spacer(Modifier.size(4.dp))
-                    SelectionContainer {
-                        Text(
-                            "${item.barcode} · ${item.barcodeFormat}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    // Items added from a photo have no barcode.
+                    if (item.barcode.isNotBlank()) {
+                        SelectionContainer {
+                            Text(
+                                "${item.barcode} · ${item.barcodeFormat}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     Text(
                         "Added ${formatAddedDay(item.addedAt)}",

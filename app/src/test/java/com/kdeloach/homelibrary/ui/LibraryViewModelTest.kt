@@ -17,6 +17,8 @@ import com.kdeloach.homelibrary.metadata.TmdbSearchResult
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.settings.MetadataSettings
 import com.kdeloach.homelibrary.settings.SettingsStore
+import com.kdeloach.homelibrary.photo.PhotoIdentifier
+import com.kdeloach.homelibrary.photo.PhotoSuggestion
 import com.kdeloach.homelibrary.tags.TagPhotoStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -112,6 +114,13 @@ private class FakeTagPhotos : TagPhotoStore {
         deleted += path
     }
     override fun newCameraUri(): Uri = throw UnsupportedOperationException()
+    override suspend fun importItemPhoto(uri: Uri): String = "/item-photos/1.jpg"
+}
+
+private class FakePhotoIdentifier : PhotoIdentifier {
+    var suggestion: PhotoSuggestion? = PhotoSuggestion("Dune", "Frank Herbert")
+    override suspend fun identify(photoPath: String, category: Category, settings: MetadataSettings) = suggestion
+    override suspend fun checkAnthropicKey(key: String): String? = if (key == "good") null else "bad key"
 }
 
 private class FakeSettingsStore(initial: MetadataSettings) : SettingsStore {
@@ -146,6 +155,10 @@ private class FakeLookup(var result: MetadataResult) : MetadataLookup {
     )
     val bookLookups = mutableListOf<String>()
     override suspend fun lookupBook(isbn: String): MetadataResult = bookResult.also { bookLookups += isbn }
+    var titleSearch: MetadataResult = MetadataResult.Found(
+        "Dune", 1965, "https://covers/dune-search.jpg", null, null, "Dune Frank Herbert", author = "Frank Herbert",
+    )
+    override suspend fun searchBook(query: String): MetadataResult = titleSearch
     var productResult: MetadataResult = MetadataResult.Found(
         "HDMI cable 2m", null, null, null, null, "HDMI cable 2m", boxArtUrls = listOf("https://shop/hdmi.jpg"),
     )
@@ -182,6 +195,7 @@ class LibraryViewModelTest {
     private val covers = FakeCoverStore()
     private val tagDao = FakeTagDao(dao)
     private val tagPhotos = FakeTagPhotos()
+    private val photos = FakePhotoIdentifier()
     private val dispatcher = UnconfinedTestDispatcher()
     private lateinit var viewModel: LibraryViewModel
 
@@ -190,7 +204,7 @@ class LibraryViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
-        viewModel = LibraryViewModel(dao, settings, lookup, covers, tagDao, tagPhotos, clock = { 1_000L })
+        viewModel = LibraryViewModel(dao, settings, lookup, covers, tagDao, tagPhotos, photos, clock = { 1_000L })
     }
 
     @After
@@ -324,7 +338,7 @@ class LibraryViewModelTest {
     @Test
     fun nothingIsDownloadedAtStartup() {
         dao.items.value = listOf(Item(7, "1", "UPC-A", "Product", 0, title = "T", coverUrl = "https://img/t.jpg"))
-        LibraryViewModel(dao, settings, lookup, covers, tagDao, tagPhotos, clock = { 1_000L })
+        LibraryViewModel(dao, settings, lookup, covers, tagDao, tagPhotos, photos, clock = { 1_000L })
         assertTrue(covers.files.isEmpty())
     }
 
@@ -697,5 +711,65 @@ class LibraryViewModelTest {
         assertEquals(ArtworkChoices.Loaded(listOf("https://covers/1.jpg")), viewModel.artworkPicker.value!!.posters)
         viewModel.openArtworkPicker(misc)
         assertEquals(ArtworkChoices.Loaded(listOf("https://shop/1.jpg")), viewModel.artworkPicker.value!!.posters)
+    }
+
+    @Test
+    fun photo_suggestionIsShownThenSavedWithPhotoAsPicture() = kotlinx.coroutines.test.runTest(dispatcher) {
+        photos.suggestion = PhotoSuggestion("HDMI cable 2m")
+        viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
+        assertEquals(
+            PhotoAddState.Suggested(PhotoSuggestion("HDMI cable 2m")),
+            viewModel.photoAdd.value!!.state,
+        )
+
+        var opened = false
+        viewModel.savePhotoAdd("HDMI cable 2m", null) { opened = true }
+
+        val saved = dao.items.value.single()
+        assertEquals("", saved.barcode)
+        assertEquals("misc", saved.category)
+        assertEquals("HDMI cable 2m", saved.title)
+        assertEquals("/item-photos/1.jpg", saved.coverPath)
+        assertTrue(opened)
+        assertNull(viewModel.photoAdd.value)
+        assertEquals(LookupState.Done(), scanned().lookup)
+    }
+
+    @Test
+    fun photo_nothingRecognised_asksToTypeName() = kotlinx.coroutines.test.runTest(dispatcher) {
+        photos.suggestion = null
+        viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
+        assertEquals(PhotoAddState.NotFound, viewModel.photoAdd.value!!.state)
+    }
+
+    @Test
+    fun photoBook_isLookedUpByTitleAndPhotoReplaced() = kotlinx.coroutines.test.runTest(dispatcher) {
+        viewModel.setLookupOn(true)
+        covers.files += "/item-photos/1.jpg"
+        viewModel.identifyPhoto(Category.Book, "/item-photos/1.jpg")
+        viewModel.savePhotoAdd("Dune", "Frank Herbert") {}
+
+        val saved = dao.items.value.single()
+        assertEquals("Dune", saved.title)
+        assertEquals("Frank Herbert", saved.author)
+        assertEquals(1965, saved.year)
+        assertEquals("/covers/1.jpg", saved.coverPath)
+        assertTrue("/item-photos/1.jpg" !in covers.files)
+        assertTrue(scanned().lookup is LookupState.Done)
+    }
+
+    @Test
+    fun photo_sessionTagsApply() = kotlinx.coroutines.test.runTest(dispatcher) {
+        viewModel.createTag("Bin 1") { viewModel.setSessionTag(it, true) }
+        viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
+        viewModel.savePhotoAdd("Catan", null) {}
+        assertEquals(setOf(ItemTag(1, 1)), tagDao.links.value)
+    }
+
+    @Test
+    fun anthropicKeyCheck_reportsResult() {
+        viewModel.setAnthropicKey(" good ")
+        viewModel.checkAnthropicKey()
+        assertEquals(KeyCheck.Valid, viewModel.anthropicKeyCheck.value)
     }
 }

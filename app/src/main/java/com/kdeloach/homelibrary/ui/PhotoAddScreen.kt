@@ -1,0 +1,149 @@
+package com.kdeloach.homelibrary.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.kdeloach.homelibrary.data.Category
+import com.kdeloach.homelibrary.photo.PhotoSuggestion
+import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
+import java.io.File
+
+/** "Add from photo": the photo, a suggested name to check, and Save. */
+@Composable
+fun PhotoAddContent(
+    add: PhotoAdd,
+    onSave: (title: String, author: String?) -> Unit,
+    onRetake: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val suggestion = (add.state as? PhotoAddState.Suggested)?.suggestion
+    val identifying = add.state == PhotoAddState.Identifying
+    // Fields restart from each new suggestion.
+    key(add.photoPath, add.state) {
+        val title = rememberTextFieldState(initialText = suggestion?.title.orEmpty())
+        val author = rememberTextFieldState(initialText = suggestion?.author.orEmpty())
+        val isBook = add.category == Category.Book
+
+        Column(modifier = modifier.fillMaxSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
+                IconButton(onClick = onCancel) { Icon(AppIcons.ArrowBack, contentDescription = "Cancel") }
+                Text("Add from photo", style = MaterialTheme.typography.titleLarge)
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(280.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                ) {
+                    if (add.photoPath != null) {
+                        AsyncImage(
+                            model = File(add.photoPath),
+                            contentDescription = "Your photo",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                when (add.state) {
+                    PhotoAddState.Identifying -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Identifying\u2026", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    PhotoAddState.NotFound -> Text(
+                        "Couldn't identify this. Type its name.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    is PhotoAddState.Suggested -> Unit
+                }
+                if (!identifying) {
+                    OutlinedTextField(
+                        state = title,
+                        label = { Text(if (add.category == Category.Misc) "Name" else "Title") },
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (isBook) {
+                        OutlinedTextField(
+                            state = author,
+                            label = { Text("Author") },
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+            ) {
+                Button(
+                    enabled = !identifying && !add.saving && title.text.isNotBlank(),
+                    onClick = { onSave(title.text.toString(), author.text.toString().takeIf { isBook }) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Save to ${add.category.label}") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onRetake, enabled = !add.saving, modifier = Modifier.weight(1f)) { Text("Retake") }
+                    TextButton(onClick = onCancel, modifier = Modifier.weight(1f)) { Text("Cancel") }
+                }
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 860)
+@Composable
+private fun PhotoAddPreview() {
+    HomeLibraryTheme {
+        PhotoAddContent(
+            add = PhotoAdd(Category.Book, state = PhotoAddState.Suggested(PhotoSuggestion("Dune", "Frank Herbert"))),
+            onSave = { _, _ -> },
+            onRetake = {},
+            onCancel = {},
+        )
+    }
+}

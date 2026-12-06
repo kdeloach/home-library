@@ -74,6 +74,9 @@ interface MetadataLookup {
 
     /** Product photos for [barcode] (repeats the barcode lookup, which has a daily limit). */
     suspend fun boxArtFor(barcode: String): ArtworkResult
+
+    /** Finds a book by title (and author) on Open Library, for items added from a photo. */
+    suspend fun searchBook(query: String): MetadataResult
 }
 
 /**
@@ -219,6 +222,34 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         is MetadataResult.Found -> ArtworkResult.Found(product.boxArtUrls)
         is MetadataResult.NotFound -> ArtworkResult.Error(product.message)
         is MetadataResult.Error -> ArtworkResult.Error(product.message)
+    }
+
+    override suspend fun searchBook(query: String): MetadataResult = try {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val response = http.get(
+            "$OPEN_LIBRARY/search.json?q=$encoded&limit=1&fields=title,author_name,first_publish_year,cover_i",
+            OPEN_LIBRARY_HEADERS,
+        )
+        if (response.code !in 200..299) {
+            MetadataResult.Error("Open Library returned an error (HTTP ${response.code}).")
+        } else {
+            val doc = json.decodeFromString<OlSearch>(response.body).docs.firstOrNull { !it.title.isNullOrBlank() }
+            if (doc?.title == null) {
+                MetadataResult.NotFound("No match on Open Library.")
+            } else {
+                MetadataResult.Found(
+                    title = doc.title,
+                    year = doc.firstPublishYear,
+                    coverUrl = doc.coverId?.takeIf { it > 0 }?.let(::openLibraryCover),
+                    tmdbId = null,
+                    tmdbType = null,
+                    query = query,
+                    author = doc.authorName.joinToString(", ").ifBlank { null },
+                )
+            }
+        }
+    } catch (e: Exception) {
+        MetadataResult.Error("Couldn't reach Open Library: ${e.describe()}")
     }
 
     private suspend fun findOnOpenLibrary(isbn: String): MetadataResult {
@@ -405,3 +436,14 @@ internal data class OlKey(val key: String)
 
 @Serializable
 internal data class OlEditions(val entries: List<OlEdition> = emptyList())
+
+@Serializable
+internal data class OlSearch(val docs: List<OlDoc> = emptyList())
+
+@Serializable
+internal data class OlDoc(
+    val title: String? = null,
+    @SerialName("author_name") val authorName: List<String> = emptyList(),
+    @SerialName("first_publish_year") val firstPublishYear: Int? = null,
+    @SerialName("cover_i") val coverId: Long? = null,
+)

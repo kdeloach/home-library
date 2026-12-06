@@ -33,6 +33,8 @@ import android.net.Uri
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.photo.PhotoIdentifier
+import com.kdeloach.homelibrary.photo.PhotoSuggestion
 import com.kdeloach.homelibrary.tags.TagPhotoStore
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -85,6 +87,21 @@ data class ArtworkPicker(
     val error: String? = null,
 )
 
+/** Where "Add from photo" has got to. */
+sealed interface PhotoAddState {
+    data object Identifying : PhotoAddState
+    data class Suggested(val suggestion: PhotoSuggestion) : PhotoAddState
+    data object NotFound : PhotoAddState
+}
+
+/** An item being added from a photo, filed under [category]. */
+data class PhotoAdd(
+    val category: Category,
+    val photoPath: String? = null,
+    val state: PhotoAddState = PhotoAddState.Identifying,
+    val saving: Boolean = false,
+)
+
 /** Result of the "Test key" button in Settings. */
 sealed interface KeyCheck {
     data object Checking : KeyCheck
@@ -99,6 +116,7 @@ class LibraryViewModel(
     private val coverStore: CoverStore,
     private val tagDao: TagDao,
     private val tagPhotos: TagPhotoStore,
+    private val photoIdentifier: PhotoIdentifier,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -250,7 +268,7 @@ class LibraryViewModel(
         val needsDownload = needsLocalCopy(item.boxArtUrl, item.boxArtPath) || needsLocalCopy(item.coverUrl, item.coverPath)
         val current = settings.value
         val needsSearch = item.title != null && item.tmdbId == null && item.coverUrl == null &&
-            item.boxArtUrl == null && item.kind == Category.Movie && current.lookupEnabled && item.id !in artworkSearched
+            item.boxArtUrl == null && item.coverPath == null && item.kind == Category.Movie && current.lookupEnabled && item.id !in artworkSearched
         if (!needsDownload && !needsSearch) return
 
         artworkInFlight += item.id
@@ -524,6 +542,146 @@ class LibraryViewModel(
     fun setTmdbKey(key: String) {
         settingsStore.update { it.copy(tmdbKey = key.trim()) }
         _keyCheck.value = null
+    }
+
+    private val _anthropicKeyCheck = MutableStateFlow<KeyCheck?>(null)
+    val anthropicKeyCheck: StateFlow<KeyCheck?> = _anthropicKeyCheck.asStateFlow()
+
+    fun setAnthropicKey(key: String) {
+        settingsStore.update { it.copy(anthropicKey = key.trim()) }
+        _anthropicKeyCheck.value = null
+    }
+
+    fun checkAnthropicKey() {
+        _anthropicKeyCheck.value = KeyCheck.Checking
+        viewModelScope.launch {
+            val problem = photoIdentifier.checkAnthropicKey(settings.value.anthropicKey)
+            _anthropicKeyCheck.value = if (problem == null) KeyCheck.Valid else KeyCheck.Invalid(problem)
+        }
+    }
+
+    private val _photoAdd = MutableStateFlow<PhotoAdd?>(null)
+    val photoAdd: StateFlow<PhotoAdd?> = _photoAdd.asStateFlow()
+
+    /** Starts adding an item from a camera photo at [uri] (also used for Retake). */
+    fun startPhotoAdd(category: Category, uri: Uri) {
+        val previous = _photoAdd.value?.photoPath
+        _photoAdd.value = PhotoAdd(category)
+        viewModelScope.launch {
+            previous?.let { tagPhotos.delete(it) }
+            val path = tagPhotos.importItemPhoto(uri)
+            if (path == null) {
+                _photoAdd.update { it?.copy(state = PhotoAddState.NotFound) }
+            } else {
+                identifyPhoto(category, path)
+            }
+        }
+    }
+
+    /** Suggests a name for the photo at [path]. */
+    internal suspend fun identifyPhoto(category: Category, path: String) {
+        _photoAdd.value = PhotoAdd(category, path)
+        val suggestion = try {
+            photoIdentifier.identify(path, category, settings.value)
+        } catch (e: Exception) {
+            DebugLog.e("Couldn't identify photo", e)
+            null
+        }
+        _photoAdd.update { add ->
+            if (add?.photoPath != path) {
+                add
+            } else {
+                add.copy(state = suggestion?.let { PhotoAddState.Suggested(it) } ?: PhotoAddState.NotFound)
+            }
+        }
+    }
+
+    fun cancelPhotoAdd() {
+        val path = _photoAdd.value?.photoPath
+        _photoAdd.value = null
+        if (path != null) viewModelScope.launch { tagPhotos.delete(path) }
+    }
+
+    /**
+     * Saves the photographed item as [title] (and [author], for books), with the
+     * photo as its picture, then calls [onSaved] once the scan screen can show it.
+     * Books and movies are then looked up by title for proper artwork.
+     */
+    fun savePhotoAdd(title: String, author: String?, onSaved: () -> Unit) {
+        val add = _photoAdd.value ?: return
+        if (title.isBlank() || add.saving) return
+        _photoAdd.value = add.copy(saving = true)
+        viewModelScope.launch {
+            val item = Item(
+                barcode = "",
+                barcodeFormat = "",
+                barcodeType = "Photo",
+                addedAt = clock(),
+                title = title.trim(),
+                author = author?.trim()?.ifBlank { null }.takeIf { add.category == Category.Book },
+                category = add.category.key,
+                coverPath = add.photoPath,
+            )
+            val saved = try {
+                item.copy(id = dao.insert(item))
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't save photo item", e)
+                _photoAdd.update { it?.copy(saving = false) }
+                return@launch
+            }
+            for (tagId in _sessionTagIds.value) tagDao.addLink(saved.id, tagId)
+            val lookUp = add.category != Category.Misc && settings.value.lookupEnabledFor(add.category)
+            _status.value = ScanStatus.Scanned(saved, isNew = true, if (lookUp) LookupState.InProgress else LookupState.Done())
+            _photoAdd.value = null
+            onSaved()
+            if (lookUp) lookUpByTitle(saved)
+        }
+    }
+
+    /** Finds artwork (and year, author or TMDB match) for an item added from a photo. */
+    private suspend fun lookUpByTitle(item: Item) {
+        val title = item.title ?: return
+        val result = try {
+            when (item.kind) {
+                Category.Movie -> metadataLookup.lookupTitle(title, null, settings.value.tmdbKey)
+                Category.Book -> metadataLookup.searchBook(listOfNotNull(title, item.author).joinToString(" "))
+                Category.Misc -> return
+            }
+        } catch (e: Exception) {
+            MetadataResult.Error("Lookup failed: ${e.localizedMessage ?: e::class.simpleName}")
+        }
+        DebugLog.d("Title lookup for item ${item.id}: $result")
+        val (updatedItem, lookup) = when (result) {
+            is MetadataResult.Found -> {
+                val cover = result.coverUrl?.let { coverStore.save(posterFileName(item.id), it) }
+                val latest = dao.getById(item.id) ?: return
+                // Keep the name the user confirmed; add what the lookup knows.
+                val updated = latest.copy(
+                    year = result.year ?: latest.year,
+                    author = latest.author ?: result.author,
+                    tmdbId = result.tmdbId,
+                    tmdbType = result.tmdbType,
+                    coverUrl = if (cover != null) result.coverUrl else latest.coverUrl,
+                    coverPath = cover ?: latest.coverPath,
+                )
+                try {
+                    dao.update(updated)
+                    // The photo is replaced by the proper artwork.
+                    if (cover != null && latest.coverPath != null && latest.coverPath != cover) {
+                        coverStore.delete(latest.coverPath)
+                    }
+                    updated to LookupState.Done(result.query, result.alternatives)
+                } catch (e: Exception) {
+                    DebugLog.e("Couldn't save title lookup", e)
+                    latest to LookupState.Failed("Couldn't save the details: ${e.localizedMessage}")
+                }
+            }
+            is MetadataResult.NotFound -> item to LookupState.NotFound(result.message)
+            is MetadataResult.Error -> item to LookupState.Failed(result.message)
+        }
+        _status.update { status ->
+            if (status is ScanStatus.Scanned && status.item.id == item.id) status.copy(item = updatedItem, lookup = lookup) else status
+        }
     }
 
     fun checkTmdbKey() {

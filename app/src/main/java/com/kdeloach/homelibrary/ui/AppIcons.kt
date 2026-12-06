@@ -73,6 +73,10 @@ object AppIcons {
         "M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2z" +
             "M8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z",
     )
+    val Barcode = icon(
+        "Barcode",
+        "M2 4h2v16H2zm3 0h1v16H5zm2 0h3v16H7zm4 0h1v16h-1zm3 0h3v16h-3zm4 0h1v16h-1zm2 0h2v16h-2z",
+    )
     val Check = icon("Check", "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z")
     val Delete = icon("Delete", "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z")
 

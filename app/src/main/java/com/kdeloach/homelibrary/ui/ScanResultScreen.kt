@@ -135,7 +135,7 @@ private fun ScannedItem(
                     item.barcode,
                     item.barcodeFormat,
                     if (status.isNew) null else "Added ${formatAddedDay(item.addedAt)}",
-                ).joinToString(" · "),
+                ).filter { it.isNotBlank() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

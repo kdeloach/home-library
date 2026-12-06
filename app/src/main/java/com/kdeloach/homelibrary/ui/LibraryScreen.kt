@@ -1,5 +1,12 @@
 package com.kdeloach.homelibrary.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +74,7 @@ fun LibraryContent(
     onItemClick: (Item) -> Unit,
     modifier: Modifier = Modifier,
     onItemShown: (Item) -> Unit = {},
+    onPhotoClick: () -> Unit = {},
 ) {
     val query = rememberTextFieldState()
     var sortKey by rememberSaveable { mutableStateOf(SortKey.Added) }
@@ -124,9 +132,9 @@ fun LibraryContent(
             when {
                 items.isEmpty() -> EmptyMessage(
                     when (category) {
-                        Category.Movie -> "No movies yet. Tap + to scan a barcode."
-                        Category.Book -> "No books yet. Tap + to scan the ISBN barcode on the back."
-                        Category.Misc -> "Nothing here yet. Tap + to scan any product barcode."
+                        Category.Movie -> "No movies yet. Tap + to add one."
+                        Category.Book -> "No books yet. Tap + to add one."
+                        Category.Misc -> "Nothing here yet. Tap + to add something."
                     },
                 )
                 shown.isEmpty() -> EmptyMessage("Nothing matches “${queryText.trim()}”.")
@@ -149,12 +157,63 @@ fun LibraryContent(
             }
         }
 
-        FloatingActionButton(
-            onClick = onScanClick,
+        AddButton(
+            onScanClick = onScanClick,
+            onPhotoClick = onPhotoClick,
+            modifier = Modifier.align(Alignment.BottomEnd),
+        )
+    }
+}
+
+/** The + button: expands into Scan barcode and Take photo. */
+@Composable
+private fun AddButton(onScanClick: () -> Unit, onPhotoClick: () -> Unit, modifier: Modifier = Modifier) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    if (expanded) {
+        BackHandler { expanded = false }
+        Box(
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp),
-        ) { Icon(AppIcons.Add, contentDescription = "Scan barcode") }
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f))
+                .pointerInput(Unit) { detectTapGestures { expanded = false } },
+        )
+    }
+    Column(
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = modifier.padding(16.dp),
+    ) {
+        if (expanded) {
+            SpeedDialAction("Take photo", AppIcons.Camera) {
+                expanded = false
+                onPhotoClick()
+            }
+            SpeedDialAction("Scan barcode", AppIcons.Barcode) {
+                expanded = false
+                onScanClick()
+            }
+        }
+        FloatingActionButton(onClick = { expanded = !expanded }) {
+            Icon(
+                if (expanded) AppIcons.Close else AppIcons.Add,
+                contentDescription = if (expanded) "Close" else "Add",
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedDialAction(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 4.dp)) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            shadowElevation = 2.dp,
+            onClick = onClick,
+        ) {
+            Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        SmallFloatingActionButton(onClick = onClick) { Icon(icon, contentDescription = label) }
     }
 }
 

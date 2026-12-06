@@ -52,6 +52,9 @@ fun SettingsContent(
     onAddSampleMovies: () -> Unit = {},
     onRemoveSampleMovies: () -> Unit = {},
     modifier: Modifier = Modifier,
+    anthropicKeyCheck: KeyCheck? = null,
+    onAnthropicKeyChange: (String) -> Unit = {},
+    onCheckAnthropicKey: () -> Unit = {},
 ) {
     var showKey by rememberSaveable { mutableStateOf(false) }
     val keyState = rememberTextFieldState(initialText = settings.tmdbKey)
@@ -146,6 +149,20 @@ fun SettingsContent(
         )
         HorizontalDivider()
 
+        Text("Identify from photos", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Suggests a name for items you photograph instead of scanning.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        SecretKeyField(
+            initial = settings.anthropicKey,
+            label = "Anthropic API key",
+            onChange = onAnthropicKeyChange,
+        )
+        KeyTestRow(enabled = settings.anthropicKey.isNotBlank(), check = anthropicKeyCheck, onCheck = onCheckAnthropicKey)
+        Text("Get a key at console.anthropic.com. Stored only on this phone.", style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider()
+
         Text("Troubleshooting", style = MaterialTheme.typography.titleSmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -206,5 +223,34 @@ private fun SettingsPreview() {
             onClearDebugLog = {},
             onBack = {},
         )
+    }
+}
+
+/** A masked key field that reports edits (not its initial text). */
+@Composable
+private fun SecretKeyField(initial: String, label: String, onChange: (String) -> Unit) {
+    var show by rememberSaveable { mutableStateOf(false) }
+    val state = rememberTextFieldState(initialText = initial)
+    SaveWhenEdited(state, onChange)
+    OutlinedSecureTextField(
+        state = state,
+        label = { Text(label) },
+        textObfuscationMode = if (show) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+        trailingIcon = { TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Show") } },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun KeyTestRow(enabled: Boolean, check: KeyCheck?, onCheck: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = onCheck, enabled = enabled && check != KeyCheck.Checking) { Text("Test key") }
+        Spacer(Modifier.width(12.dp))
+        when (check) {
+            null -> Unit
+            KeyCheck.Checking -> Text("Checking\u2026", style = MaterialTheme.typography.bodyMedium)
+            KeyCheck.Valid -> Text("Key works", style = MaterialTheme.typography.bodyMedium)
+            is KeyCheck.Invalid -> Text(check.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
     }
 }
