@@ -7,6 +7,7 @@ import com.kdeloach.homelibrary.data.ItemTag
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.metadata.ArtworkResult
 import com.kdeloach.homelibrary.metadata.CoverStore
 import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.MetadataResult
@@ -137,6 +138,10 @@ private class FakeLookup(var result: MetadataResult) : MetadataLookup {
         return searchResult
     }
     override suspend fun checkTmdbKey(tmdbKey: String): String? = if (tmdbKey == "good") null else "bad key"
+    var boxArt: ArtworkResult = ArtworkResult.Found(listOf("https://shop/a.jpg", "https://shop/b.jpg"))
+    override suspend fun boxArtFor(barcode: String): ArtworkResult = boxArt
+    var posters: ArtworkResult = ArtworkResult.Found(listOf("https://img/p1.jpg", "https://img/p2.jpg"))
+    override suspend fun postersFor(tmdbId: Long, tmdbType: String, tmdbKey: String): ArtworkResult = posters
 }
 
 private class FakeCoverStore : CoverStore {
@@ -582,5 +587,75 @@ class LibraryViewModelTest {
         viewModel.delete(dao.items.value.single())
         assertTrue(tagDao.links.value.isEmpty())
         assertEquals(1, tagDao.tags.value.size)
+    }
+
+    private fun savedMatrix(): Item {
+        val item = Item(
+            1, scan.rawValue, "UPC-A", "Product", 0, title = "The Matrix", tmdbId = 603, tmdbType = "movie",
+            coverUrl = "https://img/x.jpg", coverPath = "/covers/1.jpg",
+            boxArtUrl = "https://shop/a.jpg", boxArtPath = "/covers/1-box.jpg", notes = "Shelf B",
+        )
+        dao.items.value = listOf(item)
+        covers.files += listOf("/covers/1.jpg", "/covers/1-box.jpg")
+        return item
+    }
+
+    @Test
+    fun artworkPicker_listsBoxArtAndPosters() {
+        viewModel.openArtworkPicker(savedMatrix())
+        val picker = viewModel.artworkPicker.value!!
+        assertEquals(ArtworkChoices.Loaded(listOf("https://shop/a.jpg", "https://shop/b.jpg")), picker.boxArt)
+        assertEquals(ArtworkChoices.Loaded(listOf("https://img/p1.jpg", "https://img/p2.jpg")), picker.posters)
+    }
+
+    @Test
+    fun artworkPicker_withoutMatch_explainsMissingPosters() {
+        val item = Item(1, scan.rawValue, "UPC-A", "Product", 0)
+        dao.items.value = listOf(item)
+        lookup.boxArt = ArtworkResult.Error("limit")
+        viewModel.openArtworkPicker(item)
+        val picker = viewModel.artworkPicker.value!!
+        assertEquals(ArtworkChoices.Failed("limit"), picker.boxArt)
+        assertTrue(picker.posters is ArtworkChoices.Failed)
+    }
+
+    @Test
+    fun chooseBoxArt_replacesBoxArtOnly() {
+        viewModel.openArtworkPicker(savedMatrix())
+        viewModel.chooseArtwork("https://shop/b.jpg", boxArt = true)
+
+        val saved = dao.items.value.single()
+        assertEquals("https://shop/b.jpg", saved.boxArtUrl)
+        assertEquals("/covers/1-box-1000.jpg", saved.boxArtPath)
+        assertEquals("/covers/1.jpg", saved.coverPath)
+        assertEquals("Shelf B", saved.notes)
+        assertTrue("/covers/1-box.jpg" !in covers.files)
+        assertNull(viewModel.artworkPicker.value)
+    }
+
+    @Test
+    fun choosePoster_dropsBoxArtSoThePosterShows() {
+        viewModel.openArtworkPicker(savedMatrix())
+        viewModel.chooseArtwork("https://img/p2.jpg", boxArt = false)
+
+        val saved = dao.items.value.single()
+        assertEquals("https://img/p2.jpg", saved.coverUrl)
+        assertEquals("/covers/1-poster-1000.jpg", saved.coverPath)
+        assertNull(saved.boxArtUrl)
+        assertNull(saved.boxArtPath)
+        assertEquals(setOf("/covers/1-poster-1000.jpg"), covers.files)
+    }
+
+    @Test
+    fun chooseArtwork_failedDownloadKeepsPickerOpenWithError() {
+        val item = savedMatrix()
+        viewModel.openArtworkPicker(item)
+        covers.brokenUrls += "https://shop/b.jpg"
+        viewModel.chooseArtwork("https://shop/b.jpg", boxArt = true)
+
+        assertEquals(item, dao.items.value.single())
+        val picker = viewModel.artworkPicker.value!!
+        assertTrue(picker.error != null)
+        assertTrue(!picker.saving)
     }
 }

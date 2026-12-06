@@ -135,4 +135,30 @@ class OnlineMetadataLookupTest {
         val lookup = OnlineMetadataLookup { _, _ -> throw java.io.IOException("offline") }
         assertTrue(lookup.searchTmdb("matrix", "k") is TmdbSearchResult.Error)
     }
+
+    @Test
+    fun postersFor_listsTmdbPosters() = runTest {
+        val images = HttpResponse(200, """{"id":603,"backdrops":[],"posters":[{"file_path":"/a.jpg"},{"file_path":"/b.jpg"}]}""")
+        val (lookup, http) = lookupWith(upcFound, images)
+
+        val result = lookup.postersFor(603, "movie", "v3key")
+
+        assertEquals(
+            ArtworkResult.Found(listOf("https://image.tmdb.org/t/p/w342/a.jpg", "https://image.tmdb.org/t/p/w342/b.jpg")),
+            result,
+        )
+        assertTrue(http.requests.single().first.startsWith("https://api.themoviedb.org/3/movie/603/images?"))
+    }
+
+    @Test
+    fun boxArtFor_repeatsBarcodeLookup() = runTest {
+        val (lookup, http) = lookupWith(upcFound)
+
+        assertEquals(
+            ArtworkResult.Found(listOf("https://shop.example/case.jpg", "https://other.example/case.jpg")),
+            lookup.boxArtFor("883929140855"),
+        )
+        assertEquals(1, http.requests.size)
+        assertTrue(lookup.boxArtFor("SAMPLE-1") is ArtworkResult.Error)
+    }
 }

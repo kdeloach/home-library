@@ -1,6 +1,7 @@
 package com.kdeloach.homelibrary.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,10 +17,12 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,17 +53,50 @@ fun ItemContent(
     onRemoveTag: (Tag) -> Unit,
     onNotesChange: (String) -> Unit,
     onPickMatch: () -> Unit,
+    onChooseArtwork: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
     val notes = rememberTextFieldState(initialText = item.notes.orEmpty())
     SaveWhenEdited(notes, onNotesChange)
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
             IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
-            Text("Item", style = MaterialTheme.typography.titleLarge)
+            Text("Item", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Box {
+                IconButton(onClick = { menuOpen = true }) { Icon(AppIcons.MoreVert, contentDescription = "More options") }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (canPickMatch) {
+                        DropdownMenuItem(
+                            text = { Text(if (item.tmdbId != null) "Change match" else "Find on TMDB") },
+                            leadingIcon = { Icon(AppIcons.SwapHoriz, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onPickMatch()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Choose artwork") },
+                            leadingIcon = { Icon(AppIcons.Image, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onChooseArtwork()
+                            },
+                        )
+                        HorizontalDivider()
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Remove from library", color = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menuOpen = false
+                            confirmDelete = true
+                        },
+                    )
+                }
+            }
         }
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -110,15 +146,6 @@ fun ItemContent(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Spacer(Modifier.size(8.dp))
-            if (canPickMatch) {
-                OutlinedButton(onClick = onPickMatch, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (item.tmdbId != null) "Change match" else "Find on TMDB")
-                }
-            }
-            TextButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Remove from library", color = MaterialTheme.colorScheme.error)
-            }
         }
     }
 

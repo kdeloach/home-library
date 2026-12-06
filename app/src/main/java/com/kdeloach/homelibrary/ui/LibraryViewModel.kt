@@ -10,7 +10,9 @@ import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.MetadataResult
 import com.kdeloach.homelibrary.metadata.TmdbMatch
 import com.kdeloach.homelibrary.metadata.TmdbSearchResult
+import com.kdeloach.homelibrary.metadata.ArtworkResult
 import com.kdeloach.homelibrary.metadata.boxArtFileName
+import com.kdeloach.homelibrary.metadata.chosenArtworkFileName
 import com.kdeloach.homelibrary.metadata.posterFileName
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.settings.MetadataSettings
@@ -63,6 +65,22 @@ data class MatchPicker(
     val query: String,
     val results: List<TmdbMatch>,
     val searching: Boolean = false,
+    val error: String? = null,
+)
+
+/** One tab of the artwork picker. */
+sealed interface ArtworkChoices {
+    data object Loading : ArtworkChoices
+    data class Loaded(val urls: List<String>) : ArtworkChoices
+    data class Failed(val message: String) : ArtworkChoices
+}
+
+/** State of the "Choose artwork" screen for [item]. */
+data class ArtworkPicker(
+    val item: Item,
+    val boxArt: ArtworkChoices = ArtworkChoices.Loading,
+    val posters: ArtworkChoices = ArtworkChoices.Loading,
+    val saving: Boolean = false,
     val error: String? = null,
 )
 
@@ -325,6 +343,80 @@ class LibraryViewModel(
                 item.boxArtPath?.let { coverStore.delete(it) }
             }
             DebugLog.d("Removed ${samples.size} sample movies")
+        }
+    }
+
+    private val _artworkPicker = MutableStateFlow<ArtworkPicker?>(null)
+    val artworkPicker: StateFlow<ArtworkPicker?> = _artworkPicker.asStateFlow()
+
+    /** Opens "Choose artwork" for [item], listing retail box art and TMDB posters. */
+    fun openArtworkPicker(item: Item) {
+        _artworkPicker.value = ArtworkPicker(item)
+        val key = settings.value.tmdbKey
+        fun update(change: (ArtworkPicker) -> ArtworkPicker) =
+            _artworkPicker.update { if (it?.item?.id == item.id) change(it) else it }
+        viewModelScope.launch {
+            val boxArt = metadataLookup.boxArtFor(item.barcode).toChoices()
+            update { it.copy(boxArt = boxArt) }
+        }
+        viewModelScope.launch {
+            val posters = if (item.tmdbId != null && item.tmdbType != null) {
+                metadataLookup.postersFor(item.tmdbId, item.tmdbType, key).toChoices()
+            } else {
+                ArtworkChoices.Failed("Pick a TMDB match first to see posters.")
+            }
+            update { it.copy(posters = posters) }
+        }
+    }
+
+    private fun ArtworkResult.toChoices(): ArtworkChoices = when (this) {
+        is ArtworkResult.Found -> ArtworkChoices.Loaded(urls)
+        is ArtworkResult.Error -> ArtworkChoices.Failed(message)
+    }
+
+    fun closeArtworkPicker() {
+        _artworkPicker.value = null
+    }
+
+    /** Saves [url] as the item's artwork. Choosing a poster drops the box art, since box art shows first. */
+    fun chooseArtwork(url: String, boxArt: Boolean) {
+        val picker = _artworkPicker.value ?: return
+        val itemId = picker.item.id
+        _artworkPicker.value = picker.copy(saving = true, error = null)
+        viewModelScope.launch {
+            val path = coverStore.save(chosenArtworkFileName(itemId, boxArt, clock()), url)
+            if (path == null) {
+                _artworkPicker.update {
+                    it?.copy(saving = false, error = "Couldn't download that image. Try another one.")
+                }
+                return@launch
+            }
+            val latest = dao.getById(itemId)
+            if (latest == null) {
+                coverStore.delete(path)
+                _artworkPicker.value = null
+                return@launch
+            }
+            val updated = if (boxArt) {
+                latest.copy(boxArtUrl = url, boxArtPath = path)
+            } else {
+                latest.copy(coverUrl = url, coverPath = path, boxArtUrl = null, boxArtPath = null)
+            }
+            try {
+                dao.update(updated)
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't save chosen artwork for item $itemId", e)
+                coverStore.delete(path)
+                _artworkPicker.update { it?.copy(saving = false, error = "Couldn't save the artwork.") }
+                return@launch
+            }
+            listOfNotNull(latest.boxArtPath, latest.coverPath)
+                .filter { it != updated.boxArtPath && it != updated.coverPath }
+                .forEach { coverStore.delete(it) }
+            _status.update { status ->
+                if (status is ScanStatus.Scanned && status.item.id == itemId) status.copy(item = updated) else status
+            }
+            _artworkPicker.value = null
         }
     }
 

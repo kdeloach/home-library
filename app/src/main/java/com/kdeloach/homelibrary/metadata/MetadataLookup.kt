@@ -39,6 +39,12 @@ sealed interface TmdbSearchResult {
     data class Error(val message: String) : TmdbSearchResult
 }
 
+/** Candidate artwork images, or why they couldn't be listed. */
+sealed interface ArtworkResult {
+    data class Found(val urls: List<String>) : ArtworkResult
+    data class Error(val message: String) : ArtworkResult
+}
+
 interface MetadataLookup {
     /** Finds a title and cover for a product barcode. */
     suspend fun lookup(barcode: String, tmdbKey: String): MetadataResult
@@ -51,6 +57,12 @@ interface MetadataLookup {
 
     /** Returns null if the TMDB key works, otherwise a reason it doesn't. */
     suspend fun checkTmdbKey(tmdbKey: String): String?
+
+    /** Retail box art images for [barcode] (repeats the barcode lookup, which has a daily limit). */
+    suspend fun boxArtFor(barcode: String): ArtworkResult
+
+    /** All TMDB posters for a title. */
+    suspend fun postersFor(tmdbId: Long, tmdbType: String, tmdbKey: String): ArtworkResult
 }
 
 /**
@@ -106,6 +118,45 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
             }
         } catch (e: Exception) {
             "Couldn't reach TMDB: ${e.describe()}"
+        }
+    }
+
+    override suspend fun boxArtFor(barcode: String): ArtworkResult {
+        if (!barcode.matches(Regex("""\d{8,14}"""))) {
+            return ArtworkResult.Error("Only product barcodes (UPC/EAN) have box art.")
+        }
+        return try {
+            when (val upc = findProductName(barcode)) {
+                is UpcOutcome.Name -> ArtworkResult.Found(upc.images)
+                is UpcOutcome.Failed -> ArtworkResult.Error(
+                    when (val r = upc.result) {
+                        is MetadataResult.NotFound -> r.message
+                        is MetadataResult.Error -> r.message
+                        is MetadataResult.Found -> "No box art found."
+                    },
+                )
+            }
+        } catch (e: Exception) {
+            ArtworkResult.Error("Couldn't reach the barcode database: ${e.describe()}")
+        }
+    }
+
+    override suspend fun postersFor(tmdbId: Long, tmdbType: String, tmdbKey: String): ArtworkResult {
+        if (tmdbType != "movie" && tmdbType != "tv") return ArtworkResult.Error("No TMDB title to get posters for.")
+        return try {
+            // Posters in English plus ones with no text, the usual pick for a collection.
+            val response = tmdbGet("$TMDB_API/$tmdbType/$tmdbId/images?include_image_language=en,null", tmdbKey)
+            when (response.code) {
+                in 200..299 -> ArtworkResult.Found(
+                    json.decodeFromString<TmdbImagesResponse>(response.body).posters
+                        .map { "$TMDB_IMAGES${it.filePath}" }
+                        .distinct(),
+                )
+                401 -> ArtworkResult.Error("TMDB rejected your key. Check it in Settings.")
+                else -> ArtworkResult.Error("TMDB returned an error (HTTP ${response.code}).")
+            }
+        } catch (e: Exception) {
+            ArtworkResult.Error("Couldn't reach TMDB: ${e.describe()}")
         }
     }
 
@@ -233,3 +284,9 @@ internal data class TmdbResult(
     val displayTitle: String? get() = title ?: name
     val year: Int? get() = (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull()
 }
+
+@Serializable
+internal data class TmdbImagesResponse(val posters: List<TmdbImage> = emptyList())
+
+@Serializable
+internal data class TmdbImage(@SerialName("file_path") val filePath: String)

@@ -41,6 +41,7 @@ import com.kdeloach.homelibrary.debug.DebugLog
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.scan.startBarcodeScan
 import com.kdeloach.homelibrary.ui.AppIcons
+import com.kdeloach.homelibrary.ui.ArtworkPickerContent
 import com.kdeloach.homelibrary.ui.ItemContent
 import com.kdeloach.homelibrary.ui.LibraryContent
 import com.kdeloach.homelibrary.ui.LibraryViewModel
@@ -103,6 +104,8 @@ private fun App(viewModel: LibraryViewModel) {
     val status by viewModel.status.collectAsStateWithLifecycle()
     val tags by viewModel.tags.collectAsStateWithLifecycle()
     val picker = matchPicker
+    val artworkPicker by viewModel.artworkPicker.collectAsStateWithLifecycle()
+    val artPicker = artworkPicker
 
     val scan = {
         startBarcodeScan(context) { result ->
@@ -119,7 +122,7 @@ private fun App(viewModel: LibraryViewModel) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
-            if (picker == null && stack.size == 1) {
+            if (picker == null && artPicker == null && stack.size == 1) {
                 NavigationBar {
                     NavigationBarItem(
                         selected = top == LIBRARY,
@@ -145,6 +148,16 @@ private fun App(viewModel: LibraryViewModel) {
                 onSearch = viewModel::searchMatches,
                 onChoose = viewModel::chooseMatch,
                 onCancel = viewModel::closeMatchPicker,
+                modifier = modifier,
+            )
+            return@Scaffold
+        }
+        if (artPicker != null) {
+            BackHandler(onBack = viewModel::closeArtworkPicker)
+            ArtworkPickerContent(
+                picker = artPicker,
+                onChoose = viewModel::chooseArtwork,
+                onCancel = viewModel::closeArtworkPicker,
                 modifier = modifier,
             )
             return@Scaffold
@@ -203,6 +216,7 @@ private fun App(viewModel: LibraryViewModel) {
                         onRemoveTag = { viewModel.setItemTag(id, it.id, false) },
                         onNotesChange = { viewModel.setItemNotes(id, it) },
                         onPickMatch = { viewModel.openMatchPicker(shown) },
+                        onChooseArtwork = { viewModel.openArtworkPicker(shown) },
                         onDelete = {
                             pop()
                             viewModel.delete(shown)
