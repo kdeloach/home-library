@@ -2,49 +2,41 @@ package com.kdeloach.homelibrary.photo
 
 import com.anthropic.client.AnthropicClient
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
+import com.anthropic.core.JsonValue
 import com.anthropic.errors.UnauthorizedException
 import com.anthropic.models.messages.Base64ImageSource
 import com.anthropic.models.messages.ContentBlockParam
 import com.anthropic.models.messages.ImageBlockParam
+import com.anthropic.models.messages.JsonOutputFormat
 import com.anthropic.models.messages.MessageCreateParams
+import com.anthropic.models.messages.OutputConfig
 import com.anthropic.models.messages.TextBlockParam
+import com.kdeloach.homelibrary.debug.DebugLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.File
 import java.util.Base64
 
-/** Claude's answer about a photo. Fields are non-null so the generated schema stays simple. */
-class PhotoGuess {
+/** Claude's answer about a photo. */
+data class PhotoGuess(
     /** False when Claude can't tell what the item is. */
-    var found: Boolean = false
-
+    val found: Boolean,
     /** The item's name as a store would list it; for books and movies, the title. */
-    var title: String = ""
-
+    val title: String,
     /** The author, for books; otherwise empty. */
-    var creator: String = ""
-
+    val creator: String,
     /** "movie", "book" or "other". */
-    var kind: String = ""
-
+    val kind: String,
     /** For other items, a tag naming what sort of thing it is; otherwise empty. */
-    var tag: String = ""
-
+    val tag: String,
     /** False when the item could reasonably be more than one kind. */
-    var sure: Boolean = true
-}
+    val sure: Boolean,
+)
 
 /** Claude's answer about a barcode. */
-class ProductGuess {
-    /** "movie", "book" or "other". */
-    var kind: String = ""
-
-    /** For other items, a tag naming what sort of thing it is; otherwise empty. */
-    var tag: String = ""
-
-    /** False when the item could reasonably be more than one kind. */
-    var sure: Boolean = true
-}
+data class ProductGuess(val kind: String, val tag: String, val sure: Boolean)
 
 /** Asks Claude Haiku what an item is. */
 class ClaudeVision {
@@ -76,7 +68,7 @@ class ClaudeVision {
         val params = MessageCreateParams.builder()
             .model(MODEL)
             .maxTokens(4000L)
-            .outputConfig(PhotoGuess::class.java)
+            .outputConfig(jsonOutput(PHOTO_FIELDS))
             .addUserMessageOfContentBlockParams(
                 listOf(
                     ContentBlockParam.ofImage(image),
@@ -84,9 +76,16 @@ class ClaudeVision {
                 ),
             )
             .build()
-        clientFor(key).messages().create(params).content()
-            .firstNotNullOfOrNull { block -> block.text().orElse(null)?.text() }
-            ?.takeIf { it.found && it.title.isNotBlank() }
+        replyJson(key, params)?.let {
+            PhotoGuess(
+                found = it.optBoolean("found"),
+                title = it.optString("title"),
+                creator = it.optString("creator"),
+                kind = it.optString("kind"),
+                tag = it.optString("tag"),
+                sure = it.optBoolean("sure", true),
+            )
+        }?.takeIf { it.found && it.title.isNotBlank() }
     }
 
     /** Classifies an item from its [barcode] and, if known, its barcode-database [name] and [category]. */
@@ -102,12 +101,25 @@ class ClaudeVision {
             val params = MessageCreateParams.builder()
                 .model(MODEL)
                 .maxTokens(1000L)
-                .outputConfig(ProductGuess::class.java)
+                .outputConfig(jsonOutput(PRODUCT_FIELDS))
                 .addUserMessage(prompt)
                 .build()
-            clientFor(key).messages().create(params).content()
-                .firstNotNullOfOrNull { block -> block.text().orElse(null)?.text() }
+            replyJson(key, params)?.let {
+                ProductGuess(kind = it.optString("kind"), tag = it.optString("tag"), sure = it.optBoolean("sure", true))
+            }
         }
+
+    /** Sends [params] and parses the JSON text Claude replies with. */
+    private fun replyJson(key: String, params: MessageCreateParams): JSONObject? {
+        val text = clientFor(key).messages().create(params).content()
+            .firstNotNullOfOrNull { block -> block.text().orElse(null)?.text() } ?: return null
+        return try {
+            JSONObject(text)
+        } catch (e: JSONException) {
+            DebugLog.e("Claude's reply wasn't JSON", e)
+            null
+        }
+    }
 
     /** Returns null if the key works, otherwise why it doesn't. */
     suspend fun checkKey(key: String): String? = withContext(Dispatchers.IO) {
@@ -127,6 +139,33 @@ class ClaudeVision {
 
     private companion object {
         const val MODEL = "claude-haiku-5-5"
+
+        /** Field names and JSON types of each answer. */
+        val PHOTO_FIELDS = listOf(
+            "found" to "boolean", "title" to "string", "creator" to "string",
+            "kind" to "string", "tag" to "string", "sure" to "boolean",
+        )
+        val PRODUCT_FIELDS = listOf("kind" to "string", "tag" to "string", "sure" to "boolean")
+
+        /**
+         * Asks for JSON with [fields]. The schema is written out by hand: the SDK's
+         * class-based helper generates it by reflection, which crashes on Android
+         * (it calls Method.getAnnotatedReturnType, which Android doesn't have).
+         */
+        fun jsonOutput(fields: List<Pair<String, String>>): OutputConfig {
+            val schema = JsonOutputFormat.Schema.builder()
+                .putAdditionalProperty("type", JsonValue.from("object"))
+                .putAdditionalProperty(
+                    "properties",
+                    JsonValue.from(fields.associate { (name, type) -> name to mapOf("type" to type) }),
+                )
+                .putAdditionalProperty("required", JsonValue.from(fields.map { it.first }))
+                .putAdditionalProperty("additionalProperties", JsonValue.from(false))
+                .build()
+            return OutputConfig.builder()
+                .format(JsonOutputFormat.builder().type(JsonValue.from("json_schema")).schema(schema).build())
+                .build()
+        }
         const val KIND_AND_TAG = "Set kind to \"movie\" for a film or TV show on disc, \"book\" for a book, " +
             "otherwise \"other\". For other items, set tag to a short plural name for what sort of thing it is " +
             "(for example Tools, Board games, Furniture), using one of the user's existing tags when one fits; " +

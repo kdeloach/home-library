@@ -75,6 +75,10 @@ class ClaudePhotoIdentifier(private val claude: ClaudeVision = ClaudeVision()) :
     } catch (e: Exception) {
         DebugLog.e("Couldn't reach Claude", e)
         throw IdentifyException("Couldn't reach Claude.", e)
+    } catch (e: LinkageError) {
+        // A library mismatch on this Android version: report it instead of crashing the app.
+        DebugLog.e("Claude request failed on this device", e)
+        throw IdentifyException("Couldn't ask Claude on this device.", e)
     }
 }
 
