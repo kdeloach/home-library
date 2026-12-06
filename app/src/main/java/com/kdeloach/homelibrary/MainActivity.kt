@@ -57,6 +57,7 @@ import com.kdeloach.homelibrary.ui.ScanStatus
 import kotlinx.coroutines.flow.flowOf
 import com.kdeloach.homelibrary.ui.SettingsContent
 import com.kdeloach.homelibrary.ui.TagDetailContent
+import com.kdeloach.homelibrary.ui.TagEditSheet
 import com.kdeloach.homelibrary.ui.TagPickerSheet
 import com.kdeloach.homelibrary.ui.TagsListContent
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
