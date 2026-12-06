@@ -285,6 +285,7 @@ private fun App(viewModel: LibraryViewModel) {
                 val item by remember(id) { viewModel.item(id) }.collectAsStateWithLifecycle(initialValue = null)
                 val itemTags by remember(id) { viewModel.tagsForItem(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
                 var picking by rememberSaveable { mutableStateOf(false) }
+                var editingTagId by rememberSaveable { mutableStateOf<Long?>(null) }
                 val shown = item ?: return@Scaffold
                 key(id) {
                     ItemContent(
@@ -294,6 +295,7 @@ private fun App(viewModel: LibraryViewModel) {
                         onBack = ::pop,
                         onAddTag = { picking = true },
                         onRemoveTag = { viewModel.setItemTag(id, it.id, false) },
+                        onTagClick = { editingTagId = it.id },
                         onNotesChange = { viewModel.setItemNotes(id, it) },
                         onChooseArtwork = { viewModel.openArtworkPicker(shown) },
                         onDelete = {
@@ -301,6 +303,30 @@ private fun App(viewModel: LibraryViewModel) {
                             viewModel.delete(shown)
                         },
                         modifier = modifier,
+                    )
+                }
+                val editing = itemTags.firstOrNull { it.id == editingTagId }
+                if (editing != null) {
+                    TagEditSheet(
+                        tag = editing,
+                        subTags = tags.filter { it.tag.parentId == editing.id },
+                        onUseSubTag = { sub ->
+                            viewModel.replaceItemTag(id, editing.id, sub.id)
+                            editingTagId = null
+                        },
+                        onCreateSubTag = { name ->
+                            viewModel.createTag(name, editing.id) { viewModel.replaceItemTag(id, editing.id, it) }
+                            editingTagId = null
+                        },
+                        onOpenTag = {
+                            editingTagId = null
+                            push("$TAG${editing.id}")
+                        },
+                        onRemove = {
+                            viewModel.setItemTag(id, editing.id, false)
+                            editingTagId = null
+                        },
+                        onDismiss = { editingTagId = null },
                     )
                 }
                 if (picking) {

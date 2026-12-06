@@ -54,6 +54,7 @@ fun ItemContent(
     onBack: () -> Unit,
     onAddTag: () -> Unit,
     onRemoveTag: (Tag) -> Unit,
+    onTagClick: (Tag) -> Unit,
     onNotesChange: (String) -> Unit,
     onChooseArtwork: () -> Unit,
     onDelete: () -> Unit,
@@ -146,7 +147,7 @@ fun ItemContent(
             }
 
             SectionLabel("Tags")
-            TagChips(tags = tags, onAdd = onAddTag, onRemove = onRemoveTag)
+            TagChips(tags = tags, onAdd = onAddTag, onRemove = onRemoveTag, onClick = onTagClick)
 
             SectionLabel("Notes")
             OutlinedTextField(

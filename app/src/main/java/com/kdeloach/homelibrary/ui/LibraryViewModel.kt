@@ -243,6 +243,20 @@ class LibraryViewModel(
         }
     }
 
+    /** Swaps tag [oldId] on a saved item for [newId] (one of its sub-tags). */
+    fun replaceItemTag(itemId: Long, oldId: Long, newId: Long) {
+        if (oldId == newId) return
+        viewModelScope.launch {
+            try {
+                tagDao.addLink(itemId, newId)
+                tagDao.removeLink(itemId, oldId)
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't change tag on item $itemId", e)
+            }
+            syncKind(itemId)
+        }
+    }
+
     /** Adds or removes a tag on the item on the scan screen (saved or not). */
     fun setScanTag(tagId: Long, on: Boolean) {
         val scanned = _status.value as? ScanStatus.Scanned ?: return

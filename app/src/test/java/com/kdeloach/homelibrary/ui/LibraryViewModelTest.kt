@@ -1072,6 +1072,15 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun replaceItemTag_swapsForSubTagAndKeepsKind() {
+        scanAndSave()
+        viewModel.setItemTag(1, 1, true)
+        viewModel.createTag("Fiction", parentId = 1) { viewModel.replaceItemTag(1, 1, it) }
+        assertEquals(setOf(ItemTag(1, 3)), tagDao.links.value)
+        assertEquals("movie", dao.items.value.single().category)
+    }
+
+    @Test
     fun taggingSavedItem_movieOrBook_changesItsTab() {
         scanAndSave()
         assertEquals("misc", dao.items.value.single().category)

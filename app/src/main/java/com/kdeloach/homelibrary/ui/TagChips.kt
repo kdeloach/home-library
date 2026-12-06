@@ -2,6 +2,7 @@
 
 package com.kdeloach.homelibrary.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,7 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kdeloach.homelibrary.data.Tag
 
-/** An item's tags as chips (tap one to remove it), plus an "Add tag" chip. */
+/**
+ * An item's tags as chips, plus an "Add tag" chip. Tapping a chip calls [onClick]
+ * if given (its x removes it), otherwise removes it.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TagChips(
@@ -28,6 +32,7 @@ fun TagChips(
     onRemove: (Tag) -> Unit,
     modifier: Modifier = Modifier,
     addLabel: String = "Add tag",
+    onClick: ((Tag) -> Unit)? = null,
 ) {
     FlowRow(
         modifier = modifier,
@@ -36,11 +41,15 @@ fun TagChips(
         tags.forEach { tag ->
             InputChip(
                 selected = true,
-                onClick = { onRemove(tag) },
+                onClick = { if (onClick != null) onClick(tag) else onRemove(tag) },
                 label = { Text(tag.name) },
                 leadingIcon = { Icon(AppIcons.Tag, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
-                    Icon(AppIcons.Close, contentDescription = "Remove ${tag.name}", modifier = Modifier.size(18.dp))
+                    Icon(
+                        AppIcons.Close,
+                        contentDescription = "Remove ${tag.name}",
+                        modifier = Modifier.size(18.dp).clickable { onRemove(tag) },
+                    )
                 },
             )
         }
@@ -61,7 +70,6 @@ fun TagsField(tags: List<Tag>, onAdd: () -> Unit, onRemove: (Tag) -> Unit, modif
     }
 }
 
-/** "Type": Movie, Book or Other. Decides the item's tab and how it's looked up. */
 /** A hint above an unsaved item's tags, when Claude had no guess or wasn't sure what it is. */
 @Composable
 fun TypeHint(noGuess: Boolean, unsure: Boolean, modifier: Modifier = Modifier) {
