@@ -3,6 +3,7 @@ package com.kdeloach.homelibrary.ui
 import android.net.Uri
 import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Item
+import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.data.ItemDao
 import com.kdeloach.homelibrary.data.ItemTag
 import com.kdeloach.homelibrary.data.Tag
