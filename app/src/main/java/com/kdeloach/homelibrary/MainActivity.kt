@@ -38,10 +38,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Tag
+import com.kdeloach.homelibrary.data.TagTree
 import com.kdeloach.homelibrary.data.TagWithCount
-import com.kdeloach.homelibrary.data.isUnder
-import com.kdeloach.homelibrary.data.normalizeTagPath
-import com.kdeloach.homelibrary.data.parentPath
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.debug.DebugLog
@@ -383,10 +381,10 @@ private fun TagRoute(
         TagDetailContent(
             tag = shown,
             items = items,
-            subTags = allTags.filter { it.tag.parentPath == shown.name },
-            allSubTagCount = allTags.count { it.tag.isUnder(shown) },
+            subTags = allTags.filter { it.tag.parentId == shown.id },
+            allSubTagCount = TagTree(allTags.map { it.tag }).let { tree -> allTags.count { tree.isUnder(it.tag, shown.id) } },
             onOpenTag = onOpenTag,
-            onAddSubTag = { name -> normalizeTagPath(name)?.let { viewModel.createTag("${shown.name}/$it") } },
+            onAddSubTag = { name -> viewModel.createTag(name, parentId = shown.id) },
             onBack = onBack,
             onRename = { name, onResult -> viewModel.renameTag(id, name, onResult) },
             onDelete = {

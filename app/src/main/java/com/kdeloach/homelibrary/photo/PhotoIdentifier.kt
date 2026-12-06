@@ -2,7 +2,6 @@ package com.kdeloach.homelibrary.photo
 
 import com.anthropic.errors.UnauthorizedException
 import com.kdeloach.homelibrary.data.Category
-import com.kdeloach.homelibrary.data.normalizeTagPath
 import com.kdeloach.homelibrary.debug.DebugLog
 import java.io.File
 
@@ -76,5 +75,5 @@ internal fun classification(kind: String, tag: String): Classification {
         "book" -> Category.Book
         else -> Category.Misc
     }
-    return Classification(category, normalizeTagPath(tag).takeIf { category == Category.Misc })
+    return Classification(category, tag.trim().takeIf { category == Category.Misc && it.isNotEmpty() })
 }

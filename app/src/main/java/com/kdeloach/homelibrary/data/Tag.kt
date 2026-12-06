@@ -6,11 +6,16 @@ import androidx.room3.ForeignKey
 import androidx.room3.Index
 import androidx.room3.PrimaryKey
 
-/** A user-defined label such as a storage box ("Box 3") or a genre, with optional notes and photo. */
-@Entity(tableName = "tags", indices = [Index("name", unique = true)])
+/**
+ * A user-defined label such as a storage box ("Box 3") or a genre, with optional
+ * notes and photo. Tags can nest: [parentId] is the parent tag, null at top level.
+ * Names are plain labels, unique (ignoring case) among siblings.
+ */
+@Entity(tableName = "tags", indices = [Index("parentId")])
 data class Tag(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
+    val parentId: Long? = null,
     val notes: String? = null,
     /** Absolute path of the tag's photo in app storage, if any. */
     val photoPath: String? = null,

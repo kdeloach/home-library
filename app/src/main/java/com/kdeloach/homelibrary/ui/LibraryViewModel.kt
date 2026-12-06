@@ -35,7 +35,6 @@ import android.net.Uri
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagWithCount
-import com.kdeloach.homelibrary.data.normalizeTagPath
 import com.kdeloach.homelibrary.photo.Classification
 import com.kdeloach.homelibrary.photo.IdentifyException
 import com.kdeloach.homelibrary.photo.guessCategory
@@ -270,7 +269,7 @@ class LibraryViewModel(
         var resolved = tags
         tags.newName?.let { name ->
             try {
-                val id = ensureTagPath(name)
+                val id = ensureTag(name)
                 // Only the type tag is ever suggested new.
                 resolved = DraftTags(ids = tags.ids + id, typeTagId = id)
             } catch (e: Exception) {
@@ -317,65 +316,37 @@ class LibraryViewModel(
     }
 
     /**
-     * Creates a tag (or reuses one with the same name, ignoring case) and passes
-     * its id to [onReady]. "Movies/Fiction" makes a sub-tag, creating Movies if needed.
+     * Creates a tag under [parentId] (null for top level), or reuses the sibling
+     * with the same name ignoring case, and passes its id to [onReady].
      */
-    fun createTag(name: String, onReady: (Long) -> Unit = {}) {
-        val path = normalizeTagPath(name) ?: return
+    fun createTag(name: String, parentId: Long? = null, onReady: (Long) -> Unit = {}) {
+        val trimmed = name.trim().ifEmpty { return }
         viewModelScope.launch {
             val id = try {
-                ensureTagPath(path)
+                ensureTag(trimmed, parentId)
             } catch (e: Exception) {
-                DebugLog.e("Couldn't create tag $path", e)
+                DebugLog.e("Couldn't create tag $trimmed", e)
                 return@launch
             }
             onReady(id)
         }
     }
 
-    /**
-     * Finds or creates each level of [path] (reusing existing tags' spelling, so
-     * "movies/kids" goes under "Movies") and returns the last one's id.
-     */
-    private suspend fun ensureTagPath(path: String): Long {
-        var parent: String? = null
-        var id = 0L
-        for (segment in path.split('/')) {
-            val wanted = if (parent == null) segment else "$parent/$segment"
-            val tag = tagDao.findByName(wanted) ?: Tag(name = wanted, createdAt = clock()).let { it.copy(id = tagDao.insert(it)) }
-            parent = tag.name
-            id = tag.id
-        }
-        return id
-    }
+    private suspend fun ensureTag(name: String, parentId: Long? = null): Long =
+        tagDao.findChild(name, parentId)?.id ?: tagDao.insert(Tag(name = name, parentId = parentId, createdAt = clock()))
 
-    /**
-     * Renames (or moves, with a "/" path) a tag and its sub-tags. Returns false
-     * (via [onResult]) if a tag already has one of the new names.
-     */
+    /** Renames a tag. Returns false (via [onResult]) if a sibling already has the name. */
     fun renameTag(id: Long, name: String, onResult: (Boolean) -> Unit = {}) {
-        val path = normalizeTagPath(name) ?: return
+        val trimmed = name.trim().ifEmpty { return }
         viewModelScope.launch {
             val tag = tagDao.getTag(id) ?: return@launch
-            if (path == tag.name) {
-                onResult(true)
-                return@launch
-            }
-            // A tag can't go under itself.
-            if (path.startsWith(tag.name + "/")) {
-                onResult(false)
-                return@launch
-            }
-            val moving = listOf(tag) + tagDao.descendantsOf(tag.name)
-            val renamed = moving.map { it.copy(name = path + it.name.removePrefix(tag.name)) }
-            val movingIds = moving.map { it.id }.toSet()
-            if (renamed.any { new -> tagDao.findByName(new.name)?.let { it.id !in movingIds } == true }) {
+            val clash = tagDao.findChild(trimmed, tag.parentId)
+            if (clash != null && clash.id != id) {
                 onResult(false)
                 return@launch
             }
             try {
-                renamed.forEach { tagDao.update(it) }
-                path.substringBeforeLast('/', "").ifEmpty { null }?.let { ensureTagPath(it) }
+                tagDao.update(tag.copy(name = trimmed))
             } catch (e: Exception) {
                 DebugLog.e("Couldn't rename tag $id", e)
                 onResult(false)
@@ -394,7 +365,7 @@ class LibraryViewModel(
     fun deleteTag(id: Long) {
         viewModelScope.launch {
             val tag = tagDao.getTag(id) ?: return@launch
-            for (doomed in listOf(tag) + tagDao.descendantsOf(tag.name)) {
+            for (doomed in listOf(tag) + tagDao.descendantsOf(tag.id)) {
                 tagDao.deleteLinksForTag(doomed.id)
                 tagDao.deleteById(doomed.id)
                 doomed.photoPath?.let { tagPhotos.delete(it) }

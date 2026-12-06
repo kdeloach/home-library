@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -72,26 +73,31 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
     val links = MutableStateFlow<Set<ItemTag>>(emptySet())
     private var nextId = 1L
 
+    private fun subtreeIds(id: Long, tags: List<Tag>): Set<Long> =
+        setOf(id) + tags.filter { it.parentId == id }.flatMap { subtreeIds(it.id, tags) }
+
     override fun observeTagsWithCounts(): Flow<List<TagWithCount>> = combine(tags, links) { tags, links ->
         tags.sortedBy { it.name.lowercase() }.map { tag ->
-            val ids = tags.filter { it.id == tag.id || it.name.startsWith("${tag.name}/") }.map { it.id }.toSet()
+            val ids = subtreeIds(tag.id, tags)
             TagWithCount(tag, links.filter { it.tagId in ids }.map { it.itemId }.distinct().size)
         }
     }
-    override suspend fun descendantsOf(path: String): List<Tag> = tags.value.filter { it.name.startsWith("$path/") }
+    override suspend fun descendantsOf(id: Long): List<Tag> =
+        (subtreeIds(id, tags.value) - id).let { ids -> tags.value.filter { it.id in ids } }
     override fun observeTag(id: Long): Flow<Tag?> = tags.map { list -> list.firstOrNull { it.id == id } }
     override suspend fun getTag(id: Long): Tag? = tags.value.firstOrNull { it.id == id }
     override suspend fun findByName(name: String): Tag? = tags.value.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    override suspend fun findChild(name: String, parentId: Long?): Tag? =
+        tags.value.firstOrNull { it.parentId == parentId && it.name.equals(name, ignoreCase = true) }
     override fun observeTagsForItem(itemId: Long): Flow<List<Tag>> = combine(tags, links) { tags, links ->
         tags.filter { tag -> ItemTag(itemId, tag.id) in links }
     }
     override fun observeItemsForTag(tagId: Long): Flow<List<Item>> = combine(itemDao.items, tags, links) { items, tags, links ->
-        val tag = tags.firstOrNull { it.id == tagId }
-        val ids = tags.filter { it.id == tagId || (tag != null && it.name.startsWith("${tag.name}/")) }.map { it.id }.toSet()
+        val ids = subtreeIds(tagId, tags)
         items.filter { item -> links.any { it.itemId == item.id && it.tagId in ids } }
     }
     override suspend fun insert(tag: Tag): Long {
-        require(findByName(tag.name) == null) { "duplicate tag" }
+        require(findChild(tag.name, tag.parentId) == null) { "duplicate tag" }
         val id = nextId++
         tags.value += tag.copy(id = id)
         return id
@@ -682,42 +688,57 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun createTag_nestedPathCreatesParentsAndReusesTheirSpelling() {
-        viewModel.createTag("Movies")
-        val ids = mutableListOf<Long>()
-        viewModel.createTag(" movies / Fiction /") { ids += it }
-        assertEquals(listOf("Movies", "Movies/Fiction"), tagDao.tags.value.map { it.name })
-        assertEquals(listOf(2L), ids)
-        viewModel.createTag("Tools/For sale")
-        assertEquals(listOf("Movies", "Movies/Fiction", "Tools", "Tools/For sale"), tagDao.tags.value.map { it.name })
+    fun createTag_slashIsJustPartOfTheName() {
+        viewModel.createTag("Movies/Fiction")
+        assertEquals(listOf("Movies/Fiction"), tagDao.tags.value.map { it.name })
+        assertNull(tagDao.tags.value.single().parentId)
     }
 
     @Test
-    fun renameTag_movesSubTagsAndRefusesClashesOrMovingUnderItself() {
-        viewModel.createTag("Movies/Fiction/Sci-fi")
-        viewModel.createTag("Films/Fiction")
+    fun createTag_subTagNamesAreUniqueOnlyAmongSiblings() {
+        val ids = mutableListOf<Long>()
+        viewModel.createTag("Movies")
+        viewModel.createTag("Books")
+        viewModel.createTag("Favorite", parentId = 1) { ids += it }
+        viewModel.createTag("favorite ", parentId = 1) { ids += it }
+        viewModel.createTag("Favorite", parentId = 2) { ids += it }
+        viewModel.createTag("Favorite") { ids += it }
+        assertEquals(listOf(3L, 3L, 4L, 5L), ids)
+        assertEquals(listOf(null, null, 1L, 2L, null), tagDao.tags.value.map { it.parentId })
+    }
+
+    @Test
+    fun renameTag_refusesASiblingsName() {
+        viewModel.createTag("Movies")
+        viewModel.createTag("Fiction", parentId = 1)
+        viewModel.createTag("Kids", parentId = 1)
+        viewModel.createTag("Fiction")
         val results = mutableListOf<Boolean>()
-        viewModel.renameTag(1, "Movies/Old") { results += it }
-        viewModel.renameTag(1, "Films") { results += it }
-        viewModel.renameTag(1, "Video") { results += it }
-        assertEquals(listOf(false, false, true), results)
-        assertEquals(
-            listOf("Video", "Video/Fiction", "Video/Fiction/Sci-fi", "Films", "Films/Fiction"),
-            tagDao.tags.value.map { it.name },
-        )
-        viewModel.renameTag(3, "Shelf/Sci-fi") { results += it }
-        assertTrue(results.last())
-        assertTrue(tagDao.tags.value.any { it.name == "Shelf" })
-        assertTrue(tagDao.tags.value.any { it.name == "Shelf/Sci-fi" })
+        viewModel.renameTag(3, "fiction") { results += it }
+        viewModel.renameTag(4, "Kids") { results += it }
+        viewModel.renameTag(2, "Sci-fi / fantasy") { results += it }
+        assertEquals(listOf(false, true, true), results)
+        assertEquals(listOf("Movies", "Sci-fi / fantasy", "Kids", "Kids"), tagDao.tags.value.map { it.name })
+    }
+
+    @Test
+    fun parentTag_countsAndListsSubTagItems() = kotlinx.coroutines.test.runTest(dispatcher) {
+        scanAndSave(scan)
+        viewModel.createTag("Movies")
+        viewModel.createTag("Fiction", parentId = 1) { viewModel.setItemTag(1, it, true) }
+        assertEquals(listOf(1, 1), tagDao.observeTagsWithCounts().first().map { it.itemCount })
+        assertEquals(1, tagDao.observeItemsForTag(1).first().size)
     }
 
     @Test
     fun deleteTag_removesSubTagsButKeepsSiblings() {
         scanAndSave(scan)
-        viewModel.createTag("Movies/Fiction") { viewModel.setItemTag(1, it, true) }
-        viewModel.createTag("Moviesque")
+        viewModel.createTag("Movies")
+        viewModel.createTag("Fiction", parentId = 1)
+        viewModel.createTag("Sci-fi", parentId = 2) { viewModel.setItemTag(1, it, true) }
+        viewModel.createTag("Books")
         viewModel.deleteTag(1)
-        assertEquals(listOf("Moviesque"), tagDao.tags.value.map { it.name })
+        assertEquals(listOf("Books"), tagDao.tags.value.map { it.name })
         assertTrue(tagDao.links.value.isEmpty())
         assertEquals(1, dao.items.value.size)
     }

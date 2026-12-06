@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Tag
-import com.kdeloach.homelibrary.data.displayName
 
 /** An item's tags as chips (tap one to remove it), plus an "Add tag" chip. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -40,10 +39,10 @@ fun TagChips(
             InputChip(
                 selected = true,
                 onClick = { onRemove(tag) },
-                label = { Text(tag.displayName) },
+                label = { Text(tag.name) },
                 leadingIcon = { Icon(AppIcons.Tag, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
-                    Icon(AppIcons.Close, contentDescription = "Remove ${tag.displayName}", modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.Close, contentDescription = "Remove ${tag.name}", modifier = Modifier.size(18.dp))
                 },
             )
         }

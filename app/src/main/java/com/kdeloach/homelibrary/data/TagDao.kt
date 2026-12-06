@@ -10,15 +10,20 @@ import kotlinx.coroutines.flow.Flow
 interface TagDao {
     /** Every tag; counts include items tagged with its sub-tags. */
     @Query(
-        "SELECT t.*, (SELECT COUNT(DISTINCT it.itemId) FROM item_tags it JOIN tags c ON c.id = it.tagId " +
-            "WHERE c.id = t.id OR substr(c.name, 1, length(t.name) + 1) = t.name || '/') AS itemCount " +
-            "FROM tags t ORDER BY t.name COLLATE NOCASE",
+        "WITH RECURSIVE tree(rootId, id) AS (SELECT id, id FROM tags " +
+            "UNION ALL SELECT tree.rootId, c.id FROM tags c JOIN tree ON c.parentId = tree.id) " +
+            "SELECT t.*, (SELECT COUNT(DISTINCT it.itemId) FROM item_tags it JOIN tree ON tree.id = it.tagId " +
+            "WHERE tree.rootId = t.id) AS itemCount FROM tags t ORDER BY t.name COLLATE NOCASE",
     )
     fun observeTagsWithCounts(): Flow<List<TagWithCount>>
 
-    /** Sub-tags of the tag at [path], at any depth. */
-    @Query("SELECT * FROM tags WHERE substr(name, 1, length(:path) + 1) = :path || '/'")
-    suspend fun descendantsOf(path: String): List<Tag>
+    /** Sub-tags of tag [id], at any depth. */
+    @Query(
+        "WITH RECURSIVE sub(id) AS (SELECT id FROM tags WHERE parentId = :id " +
+            "UNION ALL SELECT c.id FROM tags c JOIN sub ON c.parentId = sub.id) " +
+            "SELECT * FROM tags WHERE id IN (SELECT id FROM sub)",
+    )
+    suspend fun descendantsOf(id: Long): List<Tag>
 
     @Query("SELECT * FROM tags WHERE id = :id")
     fun observeTag(id: Long): Flow<Tag?>
@@ -29,6 +34,10 @@ interface TagDao {
     @Query("SELECT * FROM tags WHERE name = :name COLLATE NOCASE LIMIT 1")
     suspend fun findByName(name: String): Tag?
 
+    /** The tag named [name] (ignoring case) directly under [parentId], or at top level if null. */
+    @Query("SELECT * FROM tags WHERE name = :name COLLATE NOCASE AND parentId IS :parentId LIMIT 1")
+    suspend fun findChild(name: String, parentId: Long?): Tag?
+
     @Query(
         "SELECT tags.* FROM tags JOIN item_tags ON tags.id = item_tags.tagId " +
             "WHERE item_tags.itemId = :itemId ORDER BY tags.name COLLATE NOCASE",
@@ -37,10 +46,9 @@ interface TagDao {
 
     /** Items tagged with the tag or any of its sub-tags. */
     @Query(
-        "SELECT DISTINCT items.* FROM items JOIN item_tags ON items.id = item_tags.itemId " +
-            "JOIN tags c ON c.id = item_tags.tagId JOIN tags t ON t.id = :tagId " +
-            "WHERE c.id = t.id OR substr(c.name, 1, length(t.name) + 1) = t.name || '/' " +
-            "ORDER BY items.addedAt DESC, items.id DESC",
+        "WITH RECURSIVE tree(id) AS (SELECT :tagId UNION ALL SELECT c.id FROM tags c JOIN tree ON c.parentId = tree.id) " +
+            "SELECT DISTINCT items.* FROM items JOIN item_tags ON items.id = item_tags.itemId " +
+            "WHERE item_tags.tagId IN (SELECT id FROM tree) ORDER BY items.addedAt DESC, items.id DESC",
     )
     fun observeItemsForTag(tagId: Long): Flow<List<Item>>
 
