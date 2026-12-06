@@ -51,7 +51,7 @@ class ClaudeVision {
             .model(MODEL)
             .maxTokens(4000L)
             .outputConfig(PhotoGuess::class.java)
-            .addUserMessageOfBlockParams(
+            .addUserMessageOfContentBlockParams(
                 listOf(
                     ContentBlockParam.ofImage(image),
                     ContentBlockParam.ofText(TextBlockParam.builder().text(prompt(category)).build()),
