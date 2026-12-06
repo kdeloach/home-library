@@ -38,6 +38,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Tag
+import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.data.isUnder
+import com.kdeloach.homelibrary.data.normalizeTagPath
+import com.kdeloach.homelibrary.data.parentPath
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.debug.DebugLog
@@ -315,7 +319,13 @@ private fun App(viewModel: LibraryViewModel) {
             }
             top.startsWith(TAG) -> {
                 val id = top.removePrefix(TAG).toLong()
-                TagRoute(viewModel, id, onBack = ::pop, onItemClick = { push("$ITEM${it.id}") }, modifier = modifier)
+                TagRoute(
+                    viewModel, id, tags,
+                    onBack = ::pop,
+                    onItemClick = { push("$ITEM${it.id}") },
+                    onOpenTag = { push("$TAG${it.id}") },
+                    modifier = modifier,
+                )
             }
             top == TAGS -> TagsListContent(
                 tags = tags,
@@ -351,8 +361,10 @@ private fun App(viewModel: LibraryViewModel) {
 private fun TagRoute(
     viewModel: LibraryViewModel,
     id: Long,
+    allTags: List<TagWithCount>,
     onBack: () -> Unit,
     onItemClick: (Item) -> Unit,
+    onOpenTag: (Tag) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tag by remember(id) { viewModel.tag(id) }.collectAsStateWithLifecycle(initialValue = null)
@@ -371,6 +383,10 @@ private fun TagRoute(
         TagDetailContent(
             tag = shown,
             items = items,
+            subTags = allTags.filter { it.tag.parentPath == shown.name },
+            allSubTagCount = allTags.count { it.tag.isUnder(shown) },
+            onOpenTag = onOpenTag,
+            onAddSubTag = { name -> normalizeTagPath(name)?.let { viewModel.createTag("${shown.name}/$it") } },
             onBack = onBack,
             onRename = { name, onResult -> viewModel.renameTag(id, name, onResult) },
             onDelete = {

@@ -25,7 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
@@ -57,6 +60,10 @@ import coil3.compose.AsyncImage
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.data.depth
+import com.kdeloach.homelibrary.data.displayName
+import com.kdeloach.homelibrary.data.leafName
+import com.kdeloach.homelibrary.data.parentPath
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 import java.io.File
 
@@ -71,10 +78,16 @@ fun TagsListContent(
 ) {
     val query = rememberTextFieldState()
     val queryText = query.text.toString().trim()
-    val shown = tags.filter {
-        queryText.isEmpty() || it.tag.name.contains(queryText, ignoreCase = true) ||
-            it.tag.notes.orEmpty().contains(queryText, ignoreCase = true)
+    // Top-level tags only; a search finds sub-tags too.
+    val shown = if (queryText.isEmpty()) {
+        tags.filter { it.tag.depth == 0 }
+    } else {
+        tags.filter {
+            it.tag.displayName.contains(queryText, ignoreCase = true) || it.tag.name.contains(queryText, ignoreCase = true) ||
+                it.tag.notes.orEmpty().contains(queryText, ignoreCase = true)
+        }
     }
+    val subTagCounts = tags.mapNotNull { it.tag.parentPath }.groupingBy { it }.eachCount()
     var creating by rememberSaveable { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -112,7 +125,7 @@ fun TagsListContent(
                 shown.isEmpty() -> CenteredMessage("No tags match “$queryText”.")
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
                     items(shown, key = { it.tag.id }) { entry ->
-                        TagRow(entry, onClick = { onOpen(entry.tag) })
+                        TagRow(entry, subTags = subTagCounts[entry.tag.name] ?: 0, onClick = { onOpen(entry.tag) })
                         HorizontalDivider(modifier = Modifier.padding(start = 80.dp))
                     }
                 }
@@ -142,7 +155,7 @@ fun TagsListContent(
 }
 
 @Composable
-private fun TagRow(entry: TagWithCount, onClick: () -> Unit) {
+private fun TagRow(entry: TagWithCount, subTags: Int, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -153,9 +166,13 @@ private fun TagRow(entry: TagWithCount, onClick: () -> Unit) {
         TagThumbnail(entry.tag, size = 48.dp)
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(entry.tag.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(entry.tag.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                listOfNotNull(itemCountLabel(entry.itemCount), entry.tag.notes?.lineSequence()?.firstOrNull())
+                listOfNotNull(
+                    itemCountLabel(entry.itemCount),
+                    subTagCountLabel(subTags),
+                    entry.tag.notes?.lineSequence()?.firstOrNull(),
+                )
                     .joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -193,7 +210,14 @@ private fun TagThumbnail(tag: Tag, size: Dp) {
 @Composable
 fun TagDetailContent(
     tag: Tag,
+    /** Items with this tag or any of its sub-tags. */
     items: List<Item>,
+    /** Direct sub-tags, with their counts. */
+    subTags: List<TagWithCount>,
+    /** Sub-tags at any depth, deleted along with this tag. */
+    allSubTagCount: Int,
+    onOpenTag: (Tag) -> Unit,
+    onAddSubTag: (name: String) -> Unit,
     onBack: () -> Unit,
     onRename: (name: String, onResult: (Boolean) -> Unit) -> Unit,
     onDelete: () -> Unit,
@@ -208,6 +232,7 @@ fun TagDetailContent(
     var renaming by rememberSaveable { mutableStateOf(false) }
     var renameError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var addingSubTag by rememberSaveable { mutableStateOf(false) }
     var photoMenu by rememberSaveable { mutableStateOf(false) }
     val notes = rememberTextFieldState(initialText = tag.notes.orEmpty())
     SaveWhenEdited(notes, onNotesChange)
@@ -216,7 +241,7 @@ fun TagDetailContent(
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
             IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
             Text(
-                tag.name,
+                tag.displayName,
                 style = MaterialTheme.typography.titleLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -226,7 +251,10 @@ fun TagDetailContent(
                 renameError = null
                 renaming = true
             }) { Icon(AppIcons.Edit, contentDescription = "Rename tag") }
-            IconButton(onClick = { confirmDelete = true }) { Icon(AppIcons.Delete, contentDescription = "Delete tag") }
+            // Only ask when something is tagged; an unused tag just goes.
+            IconButton(onClick = { if (items.isEmpty()) onDelete() else confirmDelete = true }) {
+                Icon(AppIcons.Delete, contentDescription = "Delete tag")
+            }
         }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(104.dp),
@@ -270,6 +298,8 @@ fun TagDetailContent(
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
+                    SectionLabel("Sub-tags")
+                    SubTagChips(subTags, onOpenTag, onAdd = { addingSubTag = true })
                     SectionLabel("Notes")
                     OutlinedTextField(
                         state = notes,
@@ -302,6 +332,19 @@ fun TagDetailContent(
         }
     }
 
+    if (addingSubTag) {
+        TagNameDialog(
+            title = "New sub-tag of ${tag.leafName}",
+            confirmLabel = "Create",
+            initial = "",
+            error = null,
+            onConfirm = {
+                addingSubTag = false
+                onAddSubTag(it)
+            },
+            onDismiss = { addingSubTag = false },
+        )
+    }
     if (renaming) {
         TagNameDialog(
             title = "Rename tag",
@@ -310,7 +353,7 @@ fun TagDetailContent(
             error = renameError,
             onConfirm = { name ->
                 onRename(name) { ok ->
-                    if (ok) renaming = false else renameError = "Another tag is already called “${name.trim()}”."
+                    if (ok) renaming = false else renameError = "That name is taken, or is inside this tag."
                 }
             },
             onDismiss = { renaming = false },
@@ -319,8 +362,15 @@ fun TagDetailContent(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete “${tag.name}”?") },
-            text = { Text("The tag, its notes and photo are deleted. Its ${itemCountLabel(items.size)} stay in your library.") },
+            title = { Text("Delete “${tag.displayName}”?") },
+            text = {
+                val what = if (allSubTagCount == 0) "The tag" else "The tag and its ${subTagCountLabel(allSubTagCount)}"
+                Text(
+                    "${itemCountLabel(items.size).replaceFirstChar { it.uppercase() }} " +
+                        "${if (items.size == 1) "is" else "are"} tagged. $what will be deleted; " +
+                        "the items stay in your library.",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
@@ -385,7 +435,7 @@ private fun TagNameDialog(
                 label = { Text("Name") },
                 placeholder = { Text("Box 1") },
                 isError = error != null,
-                supportingText = error?.let { { Text(it) } },
+                supportingText = { Text(error ?: "Use / for a sub-tag, like Movies/Fiction.") },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -395,6 +445,32 @@ private fun TagNameDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** A tag's direct sub-tags (tap to open) and an "Add sub-tag" chip. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SubTagChips(subTags: List<TagWithCount>, onOpen: (Tag) -> Unit, onAdd: () -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+        subTags.forEach { entry ->
+            AssistChip(
+                onClick = { onOpen(entry.tag) },
+                label = { Text("${entry.tag.leafName} · ${entry.itemCount}") },
+                leadingIcon = { Icon(AppIcons.Tag, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            )
+        }
+        AssistChip(
+            onClick = onAdd,
+            label = { Text("Add sub-tag") },
+            leadingIcon = { Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+        )
+    }
+}
+
+fun subTagCountLabel(count: Int): String? = when (count) {
+    0 -> null
+    1 -> "1 sub-tag"
+    else -> "$count sub-tags"
 }
 
 @Composable
@@ -429,8 +505,15 @@ private fun TagDetailPreview() {
     }
     HomeLibraryTheme {
         TagDetailContent(
-            tag = Tag(id = 1, name = "Bin 1", notes = "Garage, top shelf", createdAt = 0),
+            tag = Tag(id = 1, name = "Movies", notes = "Living room shelf", createdAt = 0),
             items = items,
+            subTags = listOf(
+                TagWithCount(Tag(id = 2, name = "Movies/Fiction", createdAt = 0), 3),
+                TagWithCount(Tag(id = 3, name = "Movies/Kids", createdAt = 0), 2),
+            ),
+            allSubTagCount = 2,
+            onOpenTag = {},
+            onAddSubTag = {},
             onBack = {}, onRename = { _, _ -> }, onDelete = {}, onTakePhoto = {}, onChoosePhoto = {},
             onRemovePhoto = {}, onNotesChange = {}, onItemClick = {},
         )

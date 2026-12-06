@@ -30,6 +30,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.data.depth
+import com.kdeloach.homelibrary.data.displayName
+import com.kdeloach.homelibrary.data.leafName
+import com.kdeloach.homelibrary.data.normalizeTagPath
+import com.kdeloach.homelibrary.data.treeOrder
 
 /**
  * Bottom sheet for choosing tags: search, tick existing tags, or create one
@@ -45,8 +50,14 @@ fun TagPickerSheet(
 ) {
     val query = rememberTextFieldState()
     val text = query.text.toString().trim()
-    val shown = tags.filter { text.isEmpty() || it.tag.name.contains(text, ignoreCase = true) }
-    val exactExists = tags.any { it.tag.name.equals(text, ignoreCase = true) }
+    val path = normalizeTagPath(text)
+    // No search: the whole tree. Searching: matching tags at any depth, with their paths.
+    val shown = if (text.isEmpty()) {
+        treeOrder(tags) { it.tag }
+    } else {
+        tags.filter { it.tag.name.contains(text, ignoreCase = true) || it.tag.displayName.contains(text, ignoreCase = true) }
+    }
+    val exactExists = path == null || tags.any { it.tag.name.equals(path, ignoreCase = true) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -56,6 +67,7 @@ fun TagPickerSheet(
                 placeholder = { Text("Search or create a tag") },
                 leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
                 lineLimits = TextFieldLineLimits.SingleLine,
+                supportingText = { Text("Use / for a sub-tag, like Movies/Fiction.") },
                 modifier = Modifier.fillMaxWidth(),
             )
             if (text.isNotEmpty() && !exactExists) {
@@ -64,14 +76,14 @@ fun TagPickerSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            onCreate(text)
+                            onCreate(path ?: text)
                             query.clearText()
                         }
                         .padding(vertical = 12.dp),
                 ) {
                     Icon(AppIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(12.dp))
-                    Text("Create tag “$text”", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                    Text("Create tag “${path ?: text}”", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
                 }
                 HorizontalDivider()
             }
@@ -92,8 +104,18 @@ fun TagPickerSheet(
                             .fillMaxWidth()
                             .clickable { onToggle(entry.tag.id, !isOn) },
                     ) {
+                        Spacer(Modifier.width(if (text.isEmpty()) (entry.tag.depth * 24).dp else 0.dp))
                         Checkbox(checked = isOn, onCheckedChange = { onToggle(entry.tag.id, it) })
-                        Text(entry.tag.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(entry.tag.leafName, style = MaterialTheme.typography.bodyLarge)
+                            if (text.isNotEmpty() && entry.tag.depth > 0) {
+                                Text(
+                                    entry.tag.displayName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                         Text(
                             itemCountLabel(entry.itemCount),
                             style = MaterialTheme.typography.bodySmall,

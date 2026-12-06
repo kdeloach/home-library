@@ -119,7 +119,8 @@ class ClaudeVision {
         const val MODEL = "claude-haiku-5-5"
         const val KIND_AND_TAG = "Set kind to \"movie\" for a film or TV show on disc, \"book\" for a book, " +
             "otherwise \"other\". For other items, set tag to a short plural name for what sort of thing it is " +
-            "(for example Tools, Board games, Furniture), using one of the user's existing tags when one fits; " +
+            "(for example Tools, Board games, Furniture), using one of the user's existing tags when one fits " +
+            "(tags can be nested with \"/\", like Tools/Power tools; pick the most specific that fits); " +
             "for movies and books leave tag empty."
     }
 }

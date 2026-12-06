@@ -84,6 +84,7 @@ fun ScanResultContent(
                             enabled = !status.saving && status.lookup != LookupState.InProgress,
                         )
                     }
+                    TagsField(tags, onAddTag, onRemoveTag)
                     key(status.key) {
                         val notes = rememberTextFieldState(initialText = status.item.notes.orEmpty())
                         SaveWhenEdited(notes, onNotesChange)
@@ -94,7 +95,6 @@ fun ScanResultContent(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    TagsField(tags, onAddTag, onRemoveTag)
                 }
                 is ScanStatus.Failed -> {
                     Chip("Scan failed", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)

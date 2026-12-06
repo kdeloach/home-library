@@ -126,13 +126,13 @@ fun PhotoAddContent(
                     }
                     TypePicker(selected = add.category, onSelect = onTypeChange, enabled = !add.saving)
                 }
+                TagsField(tags, onAddTag, onRemoveTag)
                 OutlinedTextField(
                     state = notes,
                     label = { Text("Notes") },
                     placeholder = { Text("Add a note\u2026") },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                TagsField(tags, onAddTag, onRemoveTag)
             }
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),

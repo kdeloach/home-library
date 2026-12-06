@@ -8,12 +8,17 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TagDao {
+    /** Every tag; counts include items tagged with its sub-tags. */
     @Query(
-        "SELECT tags.*, COUNT(item_tags.itemId) AS itemCount FROM tags " +
-            "LEFT JOIN item_tags ON tags.id = item_tags.tagId " +
-            "GROUP BY tags.id ORDER BY tags.name COLLATE NOCASE",
+        "SELECT t.*, (SELECT COUNT(DISTINCT it.itemId) FROM item_tags it JOIN tags c ON c.id = it.tagId " +
+            "WHERE c.id = t.id OR substr(c.name, 1, length(t.name) + 1) = t.name || '/') AS itemCount " +
+            "FROM tags t ORDER BY t.name COLLATE NOCASE",
     )
     fun observeTagsWithCounts(): Flow<List<TagWithCount>>
+
+    /** Sub-tags of the tag at [path], at any depth. */
+    @Query("SELECT * FROM tags WHERE substr(name, 1, length(:path) + 1) = :path || '/'")
+    suspend fun descendantsOf(path: String): List<Tag>
 
     @Query("SELECT * FROM tags WHERE id = :id")
     fun observeTag(id: Long): Flow<Tag?>
@@ -30,9 +35,12 @@ interface TagDao {
     )
     fun observeTagsForItem(itemId: Long): Flow<List<Tag>>
 
+    /** Items tagged with the tag or any of its sub-tags. */
     @Query(
-        "SELECT items.* FROM items JOIN item_tags ON items.id = item_tags.itemId " +
-            "WHERE item_tags.tagId = :tagId ORDER BY items.addedAt DESC, items.id DESC",
+        "SELECT DISTINCT items.* FROM items JOIN item_tags ON items.id = item_tags.itemId " +
+            "JOIN tags c ON c.id = item_tags.tagId JOIN tags t ON t.id = :tagId " +
+            "WHERE c.id = t.id OR substr(c.name, 1, length(t.name) + 1) = t.name || '/' " +
+            "ORDER BY items.addedAt DESC, items.id DESC",
     )
     fun observeItemsForTag(tagId: Long): Flow<List<Item>>
 

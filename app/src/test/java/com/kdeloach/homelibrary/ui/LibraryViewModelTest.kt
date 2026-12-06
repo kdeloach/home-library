@@ -73,16 +73,22 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
     private var nextId = 1L
 
     override fun observeTagsWithCounts(): Flow<List<TagWithCount>> = combine(tags, links) { tags, links ->
-        tags.sortedBy { it.name.lowercase() }.map { tag -> TagWithCount(tag, links.count { it.tagId == tag.id }) }
+        tags.sortedBy { it.name.lowercase() }.map { tag ->
+            val ids = tags.filter { it.id == tag.id || it.name.startsWith("${tag.name}/") }.map { it.id }.toSet()
+            TagWithCount(tag, links.filter { it.tagId in ids }.map { it.itemId }.distinct().size)
+        }
     }
+    override suspend fun descendantsOf(path: String): List<Tag> = tags.value.filter { it.name.startsWith("$path/") }
     override fun observeTag(id: Long): Flow<Tag?> = tags.map { list -> list.firstOrNull { it.id == id } }
     override suspend fun getTag(id: Long): Tag? = tags.value.firstOrNull { it.id == id }
     override suspend fun findByName(name: String): Tag? = tags.value.firstOrNull { it.name.equals(name, ignoreCase = true) }
     override fun observeTagsForItem(itemId: Long): Flow<List<Tag>> = combine(tags, links) { tags, links ->
         tags.filter { tag -> ItemTag(itemId, tag.id) in links }
     }
-    override fun observeItemsForTag(tagId: Long): Flow<List<Item>> = combine(itemDao.items, links) { items, links ->
-        items.filter { item -> ItemTag(item.id, tagId) in links }
+    override fun observeItemsForTag(tagId: Long): Flow<List<Item>> = combine(itemDao.items, tags, links) { items, tags, links ->
+        val tag = tags.firstOrNull { it.id == tagId }
+        val ids = tags.filter { it.id == tagId || (tag != null && it.name.startsWith("${tag.name}/")) }.map { it.id }.toSet()
+        items.filter { item -> links.any { it.itemId == item.id && it.tagId in ids } }
     }
     override suspend fun insert(tag: Tag): Long {
         require(findByName(tag.name) == null) { "duplicate tag" }
@@ -673,6 +679,47 @@ class LibraryViewModelTest {
         assertTrue(tagDao.links.value.isEmpty())
         assertEquals(1, dao.items.value.size)
         assertEquals(listOf("/tag-photos/1.jpg"), tagPhotos.deleted)
+    }
+
+    @Test
+    fun createTag_nestedPathCreatesParentsAndReusesTheirSpelling() {
+        viewModel.createTag("Movies")
+        val ids = mutableListOf<Long>()
+        viewModel.createTag(" movies / Fiction /") { ids += it }
+        assertEquals(listOf("Movies", "Movies/Fiction"), tagDao.tags.value.map { it.name })
+        assertEquals(listOf(2L), ids)
+        viewModel.createTag("Tools/For sale")
+        assertEquals(listOf("Movies", "Movies/Fiction", "Tools", "Tools/For sale"), tagDao.tags.value.map { it.name })
+    }
+
+    @Test
+    fun renameTag_movesSubTagsAndRefusesClashesOrMovingUnderItself() {
+        viewModel.createTag("Movies/Fiction/Sci-fi")
+        viewModel.createTag("Films/Fiction")
+        val results = mutableListOf<Boolean>()
+        viewModel.renameTag(1, "Movies/Old") { results += it }
+        viewModel.renameTag(1, "Films") { results += it }
+        viewModel.renameTag(1, "Video") { results += it }
+        assertEquals(listOf(false, false, true), results)
+        assertEquals(
+            listOf("Video", "Video/Fiction", "Video/Fiction/Sci-fi", "Films", "Films/Fiction"),
+            tagDao.tags.value.map { it.name },
+        )
+        viewModel.renameTag(3, "Shelf/Sci-fi") { results += it }
+        assertTrue(results.last())
+        assertTrue(tagDao.tags.value.any { it.name == "Shelf" })
+        assertTrue(tagDao.tags.value.any { it.name == "Shelf/Sci-fi" })
+    }
+
+    @Test
+    fun deleteTag_removesSubTagsButKeepsSiblings() {
+        scanAndSave(scan)
+        viewModel.createTag("Movies/Fiction") { viewModel.setItemTag(1, it, true) }
+        viewModel.createTag("Moviesque")
+        viewModel.deleteTag(1)
+        assertEquals(listOf("Moviesque"), tagDao.tags.value.map { it.name })
+        assertTrue(tagDao.links.value.isEmpty())
+        assertEquals(1, dao.items.value.size)
     }
 
     @Test
