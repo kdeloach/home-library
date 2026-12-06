@@ -2,7 +2,6 @@
 
 package com.kdeloach.homelibrary.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,19 +19,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kdeloach.homelibrary.data.Tag
 
-/**
- * An item's tags as chips, plus an "Add tag" chip. Tapping a chip calls [onClick]
- * if given (its x removes it), otherwise removes it.
- */
+/** An item's tags as chips (tap one to change or remove it), plus an "Add tag" chip. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TagChips(
     tags: List<Tag>,
     onAdd: () -> Unit,
-    onRemove: (Tag) -> Unit,
+    onClick: (Tag) -> Unit,
     modifier: Modifier = Modifier,
     addLabel: String = "Add tag",
-    onClick: ((Tag) -> Unit)? = null,
 ) {
     FlowRow(
         modifier = modifier,
@@ -41,16 +36,9 @@ fun TagChips(
         tags.forEach { tag ->
             InputChip(
                 selected = true,
-                onClick = { if (onClick != null) onClick(tag) else onRemove(tag) },
+                onClick = { onClick(tag) },
                 label = { Text(tag.name) },
                 leadingIcon = { Icon(AppIcons.Tag, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                trailingIcon = {
-                    Icon(
-                        AppIcons.Close,
-                        contentDescription = "Remove ${tag.name}",
-                        modifier = Modifier.size(18.dp).clickable { onRemove(tag) },
-                    )
-                },
             )
         }
         AssistChip(
@@ -63,10 +51,10 @@ fun TagChips(
 
 /** A "Tags" heading over [TagChips], for forms. */
 @Composable
-fun TagsField(tags: List<Tag>, onAdd: () -> Unit, onRemove: (Tag) -> Unit, modifier: Modifier = Modifier) {
+fun TagsField(tags: List<Tag>, onAdd: () -> Unit, onClick: (Tag) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier = modifier.fillMaxWidth()) {
         Text("Tags", style = MaterialTheme.typography.titleSmall)
-        TagChips(tags = tags, onAdd = onAdd, onRemove = onRemove)
+        TagChips(tags = tags, onAdd = onAdd, onClick = onClick)
     }
 }
 

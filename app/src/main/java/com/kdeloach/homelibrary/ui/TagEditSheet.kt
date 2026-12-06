@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -42,6 +43,8 @@ import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 /**
  * Opened by tapping a tag on an item: swap it for one of its sub-tags, create a
  * new sub-tag (which replaces it), open the tag's page, or remove it from the item.
+ * [onCreateSubTag] and [onOpenTag] are null where they don't apply (a tag that
+ * will only be created on save; an unsaved item).
  */
 @Composable
 fun TagEditSheet(
@@ -49,8 +52,8 @@ fun TagEditSheet(
     /** [tag]'s direct sub-tags. */
     subTags: List<TagWithCount>,
     onUseSubTag: (Tag) -> Unit,
-    onCreateSubTag: (name: String) -> Unit,
-    onOpenTag: () -> Unit,
+    onCreateSubTag: ((name: String) -> Unit)?,
+    onOpenTag: (() -> Unit)?,
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -64,27 +67,33 @@ private fun TagEditContent(
     tag: Tag,
     subTags: List<TagWithCount>,
     onUseSubTag: (Tag) -> Unit,
-    onCreateSubTag: (name: String) -> Unit,
-    onOpenTag: () -> Unit,
+    onCreateSubTag: ((name: String) -> Unit)?,
+    onOpenTag: (() -> Unit)?,
     onRemove: () -> Unit,
 ) {
     var creating by rememberSaveable { mutableStateOf(false) }
     Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
         Text(tag.name, style = MaterialTheme.typography.headlineSmall)
         Text("Tag on this item", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(
-            "Use a sub-tag instead",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-        )
-        LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
-            item(key = "self") { ChoiceRow(tag.name, "just ${tag.name}", selected = true) {} }
-            items(subTags.sortedBy { it.tag.name.lowercase() }, key = { it.tag.id }) { entry ->
-                ChoiceRow(entry.tag.name, itemCountLabel(entry.itemCount), selected = false) { onUseSubTag(entry.tag) }
+        if (subTags.isNotEmpty() || onCreateSubTag != null) {
+            Text(
+                "Use a sub-tag instead",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+            )
+        }
+        if (subTags.isNotEmpty()) {
+            LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
+                item(key = "self") { ChoiceRow(tag.name, "just ${tag.name}", selected = true) {} }
+                items(subTags.sortedBy { it.tag.name.lowercase() }, key = { it.tag.id }) { entry ->
+                    ChoiceRow(entry.tag.name, itemCountLabel(entry.itemCount), selected = false) { onUseSubTag(entry.tag) }
+                }
             }
         }
-        if (creating) {
+        if (onCreateSubTag == null) {
+            Spacer(Modifier.height(8.dp))
+        } else if (creating) {
             val name = rememberTextFieldState()
             val create = {
                 val text = name.text.toString().trim()
@@ -104,7 +113,7 @@ private fun TagEditContent(
             ActionRow(AppIcons.Add, "New sub-tag…", MaterialTheme.colorScheme.primary) { creating = true }
         }
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        ActionRow(AppIcons.Tag, "Open tag page", MaterialTheme.colorScheme.primary, onOpenTag)
+        if (onOpenTag != null) ActionRow(AppIcons.Tag, "Open tag page", MaterialTheme.colorScheme.primary, onOpenTag)
         ActionRow(AppIcons.Delete, "Remove from this item", MaterialTheme.colorScheme.error, onRemove)
     }
 }

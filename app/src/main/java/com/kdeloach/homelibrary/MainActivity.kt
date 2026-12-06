@@ -57,6 +57,7 @@ import com.kdeloach.homelibrary.ui.ScanStatus
 import kotlinx.coroutines.flow.flowOf
 import com.kdeloach.homelibrary.ui.SettingsContent
 import com.kdeloach.homelibrary.ui.TagDetailContent
+import com.kdeloach.homelibrary.ui.NEW_TAG_ID
 import com.kdeloach.homelibrary.ui.TagEditSheet
 import com.kdeloach.homelibrary.ui.TagPickerSheet
 import com.kdeloach.homelibrary.ui.TagsListContent
@@ -194,6 +195,7 @@ private fun App(viewModel: LibraryViewModel) {
         if (photoAdd != null) {
             BackHandler(onBack = viewModel::cancelPhotoAdd)
             var pickingPhotoTags by rememberSaveable { mutableStateOf(false) }
+            var editingPhotoTag by remember { mutableStateOf<Tag?>(null) }
             PhotoAddContent(
                 add = photoAdd,
                 onSave = { title, author, notes, another ->
@@ -201,7 +203,7 @@ private fun App(viewModel: LibraryViewModel) {
                 },
                 tags = photoAdd.tags.chips(tags.map { it.tag }),
                 onAddTag = { pickingPhotoTags = true },
-                onRemoveTag = { viewModel.setPhotoTag(it.id, false) },
+                onTagClick = { editingPhotoTag = it },
                 onRetake = photo,
                 onCancel = viewModel::cancelPhotoAdd,
                 onOpenSettings = {
@@ -210,6 +212,15 @@ private fun App(viewModel: LibraryViewModel) {
                 },
                 modifier = modifier,
             )
+            editingPhotoTag?.let { editing ->
+                DraftTagEditSheet(
+                    tag = editing,
+                    tags = tags,
+                    onSet = viewModel::setPhotoTag,
+                    createTag = { name, parentId, onReady -> viewModel.createTag(name, parentId, onReady) },
+                    onDismiss = { editingPhotoTag = null },
+                )
+            }
             if (pickingPhotoTags) {
                 TagPickerSheet(
                     tags = tags,
@@ -256,6 +267,16 @@ private fun App(viewModel: LibraryViewModel) {
                     savedTags
                 }
                 var picking by rememberSaveable { mutableStateOf(false) }
+                var editingScanTag by remember { mutableStateOf<Tag?>(null) }
+                editingScanTag?.let { editing ->
+                    DraftTagEditSheet(
+                        tag = editing,
+                        tags = tags,
+                        onSet = viewModel::setScanTag,
+                        createTag = { name, parentId, onReady -> viewModel.createTag(name, parentId, onReady) },
+                        onDismiss = { editingScanTag = null },
+                    )
+                }
                 ScanResultContent(
                     status = scanStatus,
                     canPickMatch = settings.lookupEnabled &&
@@ -268,7 +289,7 @@ private fun App(viewModel: LibraryViewModel) {
                     modifier = modifier,
                     tags = scanTags,
                     onAddTag = { picking = true },
-                    onRemoveTag = { viewModel.setScanTag(it.id, false) },
+                    onTagClick = { editingScanTag = it },
                     onNotesChange = viewModel::setScanNotes,
                 )
                 if (picking) {
@@ -295,7 +316,6 @@ private fun App(viewModel: LibraryViewModel) {
                         canChooseArtwork = settings.lookupEnabledFor(shown.kind),
                         onBack = ::pop,
                         onAddTag = { picking = true },
-                        onRemoveTag = { viewModel.setItemTag(id, it.id, false) },
                         onTagClick = { editingTagId = it.id },
                         onNotesChange = { viewModel.setItemNotes(id, it) },
                         onChooseArtwork = { viewModel.openArtworkPicker(shown) },
@@ -512,4 +532,46 @@ private fun shareText(context: Context, subject: String, text: String) {
         .putExtra(Intent.EXTRA_SUBJECT, subject)
         .putExtra(Intent.EXTRA_TEXT, text)
     context.startActivity(Intent.createChooser(send, subject))
+}
+
+/**
+ * [TagEditSheet] for a tag on an item being added (scan or photo): changes go
+ * through [onSet], like the tag picker's ticks. A suggested tag that will only be
+ * created on save ([NEW_TAG_ID]) can only be removed.
+ */
+@Composable
+private fun DraftTagEditSheet(
+    tag: Tag,
+    tags: List<TagWithCount>,
+    onSet: (tagId: Long, on: Boolean) -> Unit,
+    createTag: (name: String, parentId: Long, onReady: (Long) -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val existing = tag.id != NEW_TAG_ID
+    val replace: (Long) -> Unit = { newId ->
+        onSet(newId, true)
+        onSet(tag.id, false)
+    }
+    TagEditSheet(
+        tag = tag,
+        subTags = if (existing) tags.filter { it.tag.parentId == tag.id } else emptyList(),
+        onUseSubTag = { sub ->
+            replace(sub.id)
+            onDismiss()
+        },
+        onCreateSubTag = if (existing) {
+            { name ->
+                createTag(name, tag.id, replace)
+                onDismiss()
+            }
+        } else {
+            null
+        },
+        onOpenTag = null,
+        onRemove = {
+            onSet(tag.id, false)
+            onDismiss()
+        },
+        onDismiss = onDismiss,
+    )
 }

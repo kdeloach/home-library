@@ -52,7 +52,7 @@ fun PhotoAddContent(
     modifier: Modifier = Modifier,
     tags: List<Tag> = emptyList(),
     onAddTag: () -> Unit = {},
-    onRemoveTag: (Tag) -> Unit = {},
+    onTagClick: (Tag) -> Unit = {},
 ) {
     // Notes survive a retake and the suggestion arriving.
     val notes = rememberTextFieldState()
@@ -148,7 +148,7 @@ fun PhotoAddContent(
                     }
                     TypeHint(noGuess = add.category == null, unsure = add.typeUnsure)
                 }
-                TagsField(tags, onAddTag, onRemoveTag)
+                TagsField(tags, onAddTag, onTagClick)
                 OutlinedTextField(
                     state = notes,
                     label = { Text("Notes") },

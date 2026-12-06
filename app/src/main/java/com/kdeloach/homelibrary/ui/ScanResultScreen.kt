@@ -53,7 +53,7 @@ fun ScanResultContent(
     modifier: Modifier = Modifier,
     tags: List<Tag> = emptyList(),
     onAddTag: () -> Unit = {},
-    onRemoveTag: (Tag) -> Unit = {},
+    onTagClick: (Tag) -> Unit = {},
     onNotesChange: (notes: String) -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -79,7 +79,7 @@ fun ScanResultContent(
                     if (!status.saved && status.lookup != LookupState.InProgress) {
                         TypeHint(noGuess = status.item.category == null, unsure = status.typeUnsure)
                     }
-                    TagsField(tags, onAddTag, onRemoveTag)
+                    TagsField(tags, onAddTag, onTagClick)
                     key(status.key) {
                         val notes = rememberTextFieldState(initialText = status.item.notes.orEmpty())
                         SaveWhenEdited(notes, onNotesChange)
