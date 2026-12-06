@@ -169,6 +169,8 @@ class LibraryViewModel(
     /** Pending debounced text saves, keyed by what they edit, so only the latest text is written. */
     private val pendingSaves = mutableMapOf<String, Job>()
 
+    private val reservedLock = Mutex()
+
     init {
         // The movie and book tags always exist.
         viewModelScope.launch {
@@ -180,8 +182,6 @@ class LibraryViewModel(
             }
         }
     }
-
-    private val reservedLock = Mutex()
 
     /**
      * The reserved tag for [category] ("movie" or "book"), created if missing; null
