@@ -12,6 +12,8 @@ import com.kdeloach.homelibrary.metadata.OnlineMetadataLookup
 import com.kdeloach.homelibrary.metadata.UrlConnectionHttpGet
 import com.kdeloach.homelibrary.settings.SettingsStore
 import com.kdeloach.homelibrary.settings.SharedPrefsSettingsStore
+import com.kdeloach.homelibrary.tags.FileTagPhotoStore
+import com.kdeloach.homelibrary.tags.TagPhotoStore
 
 class HomeLibraryApp : Application() {
     val crashReporter: CrashReporter by lazy { CrashReporter(filesDir) }
@@ -19,6 +21,7 @@ class HomeLibraryApp : Application() {
     val settingsStore: SettingsStore by lazy { SharedPrefsSettingsStore(this) }
     val metadataLookup: MetadataLookup by lazy { OnlineMetadataLookup(LoggingHttpGet(UrlConnectionHttpGet)) }
     val coverStore: CoverStore by lazy { FileCoverStore(filesDir.resolve("covers")) }
+    val tagPhotos: TagPhotoStore by lazy { FileTagPhotoStore(this) }
 
     override fun onCreate() {
         super.onCreate()

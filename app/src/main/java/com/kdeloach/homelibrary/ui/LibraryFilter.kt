@@ -13,6 +13,7 @@ fun filterAndSort(items: List<Item>, query: String, key: SortKey, ascending: Boo
         items.filter { item ->
             item.title?.lowercase()?.contains(q) == true ||
                 item.barcode.contains(q) ||
+                item.notes?.lowercase()?.contains(q) == true ||
                 item.year?.toString()?.contains(q) == true
         }
     }

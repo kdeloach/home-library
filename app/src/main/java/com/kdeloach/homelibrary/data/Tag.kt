@@ -1,0 +1,35 @@
+package com.kdeloach.homelibrary.data
+
+import androidx.room3.Embedded
+import androidx.room3.Entity
+import androidx.room3.ForeignKey
+import androidx.room3.Index
+import androidx.room3.PrimaryKey
+
+/** A user-defined label such as a storage box ("Box 3") or a genre, with optional notes and photo. */
+@Entity(tableName = "tags", indices = [Index("name", unique = true)])
+data class Tag(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val notes: String? = null,
+    /** Absolute path of the tag's photo in app storage, if any. */
+    val photoPath: String? = null,
+    val createdAt: Long,
+)
+
+/** Links an item to a tag (many-to-many). Removed automatically when either side is deleted. */
+@Entity(
+    tableName = "item_tags",
+    primaryKeys = ["itemId", "tagId"],
+    foreignKeys = [
+        ForeignKey(entity = Item::class, parentColumns = ["id"], childColumns = ["itemId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = Tag::class, parentColumns = ["id"], childColumns = ["tagId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("tagId")],
+)
+data class ItemTag(val itemId: Long, val tagId: Long)
+
+data class TagWithCount(
+    @Embedded val tag: Tag,
+    val itemCount: Int,
+)

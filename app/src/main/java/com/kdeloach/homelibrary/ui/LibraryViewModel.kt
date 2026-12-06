@@ -22,6 +22,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import android.net.Uri
+import com.kdeloach.homelibrary.data.Tag
+import com.kdeloach.homelibrary.data.TagDao
+import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.tags.TagPhotoStore
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import com.kdeloach.homelibrary.debug.SAMPLE_BARCODE_PREFIX
@@ -70,8 +78,129 @@ class LibraryViewModel(
     private val settingsStore: SettingsStore,
     private val metadataLookup: MetadataLookup,
     private val coverStore: CoverStore,
+    private val tagDao: TagDao,
+    private val tagPhotos: TagPhotoStore,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
+
+    val tags: StateFlow<List<TagWithCount>> = tagDao.observeTagsWithCounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Tags applied to every item scanned in the current scanning session. Not saved. */
+    private val _sessionTagIds = MutableStateFlow<Set<Long>>(emptySet())
+    val sessionTagIds: StateFlow<Set<Long>> = _sessionTagIds.asStateFlow()
+
+    /** Pending debounced text saves, keyed by what they edit, so only the latest text is written. */
+    private val pendingSaves = mutableMapOf<String, Job>()
+
+    fun item(id: Long): Flow<Item?> = dao.observeById(id)
+    fun tag(id: Long): Flow<Tag?> = tagDao.observeTag(id)
+    fun tagsForItem(itemId: Long): Flow<List<Tag>> = tagDao.observeTagsForItem(itemId)
+    fun itemsForTag(tagId: Long): Flow<List<Item>> = tagDao.observeItemsForTag(tagId)
+
+    fun setItemNotes(itemId: Long, notes: String) = debouncedSave("item-notes-$itemId") {
+        updateFresh(itemId) { it.copy(notes = notes.ifBlank { null }) }
+    }
+
+    fun setItemTag(itemId: Long, tagId: Long, on: Boolean) {
+        viewModelScope.launch {
+            if (on) tagDao.addLink(itemId, tagId) else tagDao.removeLink(itemId, tagId)
+        }
+    }
+
+    /** Adds or removes a tag for this scanning session, and for the item just scanned. */
+    fun setSessionTag(tagId: Long, on: Boolean) {
+        _sessionTagIds.update { if (on) it + tagId else it - tagId }
+        (_status.value as? ScanStatus.Scanned)?.let { setItemTag(it.item.id, tagId, on) }
+    }
+
+    /** Leaving the scan flow: forget the last result and the session's tags. */
+    fun endScanSession() {
+        _status.value = null
+        _sessionTagIds.value = emptySet()
+    }
+
+    /** Creates a tag (or reuses one with the same name, ignoring case) and passes its id to [onReady]. */
+    fun createTag(name: String, onReady: (Long) -> Unit = {}) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val id = try {
+                tagDao.findByName(trimmed)?.id ?: tagDao.insert(Tag(name = trimmed, createdAt = clock()))
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't create tag $trimmed", e)
+                return@launch
+            }
+            onReady(id)
+        }
+    }
+
+    /** Renames a tag; returns false (via [onResult]) if another tag already has that name. */
+    fun renameTag(id: Long, name: String, onResult: (Boolean) -> Unit = {}) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val clash = tagDao.findByName(trimmed)
+            if (clash != null && clash.id != id) {
+                onResult(false)
+                return@launch
+            }
+            val tag = tagDao.getTag(id) ?: return@launch
+            tagDao.update(tag.copy(name = trimmed))
+            onResult(true)
+        }
+    }
+
+    fun setTagNotes(id: Long, notes: String) = debouncedSave("tag-notes-$id") {
+        val tag = tagDao.getTag(id) ?: return@debouncedSave
+        tagDao.update(tag.copy(notes = notes.ifBlank { null }))
+    }
+
+    /** Deletes a tag. Its items stay in the library. */
+    fun deleteTag(id: Long) {
+        viewModelScope.launch {
+            val tag = tagDao.getTag(id) ?: return@launch
+            tagDao.deleteLinksForTag(id)
+            tagDao.deleteById(id)
+            tag.photoPath?.let { tagPhotos.delete(it) }
+            _sessionTagIds.update { it - id }
+        }
+    }
+
+    fun newCameraUri(): Uri = tagPhotos.newCameraUri()
+
+    fun setTagPhoto(id: Long, uri: Uri) {
+        viewModelScope.launch {
+            val path = tagPhotos.import(id, uri) ?: return@launch
+            val tag = tagDao.getTag(id)
+            if (tag == null) {
+                tagPhotos.delete(path)
+                return@launch
+            }
+            tagDao.update(tag.copy(photoPath = path))
+            tag.photoPath?.let { tagPhotos.delete(it) }
+        }
+    }
+
+    fun removeTagPhoto(id: Long) {
+        viewModelScope.launch {
+            val tag = tagDao.getTag(id) ?: return@launch
+            tagDao.update(tag.copy(photoPath = null))
+            tag.photoPath?.let { tagPhotos.delete(it) }
+        }
+    }
+
+    private fun debouncedSave(key: String, save: suspend () -> Unit) {
+        pendingSaves[key]?.cancel()
+        pendingSaves[key] = viewModelScope.launch {
+            delay(SAVE_DEBOUNCE_MS)
+            try {
+                save()
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't save $key", e)
+            }
+        }
+    }
 
     val items: StateFlow<List<Item>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -190,6 +319,7 @@ class LibraryViewModel(
         viewModelScope.launch {
             val samples = dao.itemsWithBarcodePrefix(SAMPLE_BARCODE_PREFIX)
             for (item in samples) {
+                tagDao.deleteLinksForItem(item.id)
                 dao.deleteById(item.id)
                 item.coverPath?.let { coverStore.delete(it) }
                 item.boxArtPath?.let { coverStore.delete(it) }
@@ -246,7 +376,8 @@ class LibraryViewModel(
 
         viewModelScope.launch {
             val newPath = match.posterUrl?.let { coverStore.save(posterFileName(item.id), it) }
-            val updated = item.copy(
+            val latest = try { dao.getById(item.id) } catch (_: Exception) { null } ?: item
+            val updated = latest.copy(
                 title = match.title,
                 year = match.year,
                 coverUrl = match.posterUrl,
@@ -282,6 +413,7 @@ class LibraryViewModel(
 
     fun delete(item: Item) {
         viewModelScope.launch {
+            tagDao.deleteLinksForItem(item.id)
             dao.deleteById(item.id)
             item.coverPath?.let { coverStore.delete(it) }
             item.boxArtPath?.let { coverStore.delete(it) }
@@ -294,11 +426,6 @@ class LibraryViewModel(
     fun setLookupOn(on: Boolean) = settingsStore.update { it.copy(lookupOn = on) }
 
     fun setListView(on: Boolean) = settingsStore.update { it.copy(listView = on) }
-
-    /** Clears the last scan result when leaving the Scanned item screen. */
-    fun clearStatus() {
-        _status.value = null
-    }
 
     fun setDebugLog(on: Boolean) {
         settingsStore.update { it.copy(debugLog = on) }
@@ -339,6 +466,8 @@ class LibraryViewModel(
             return
         }
 
+        for (tagId in _sessionTagIds.value) tagDao.addLink(item.id, tagId)
+
         val current = settings.value
         when {
             item.title != null -> _status.value = ScanStatus.Scanned(item, isNew, LookupState.Done())
@@ -362,7 +491,9 @@ class LibraryViewModel(
         val (updatedItem, lookup) = when (val found = result) {
             is MetadataResult.Found -> {
                 val boxArt = saveFirstBoxArt(item.id, found.boxArtUrls)
-                val updated = item.copy(
+                // Start from the saved row so notes typed during the lookup are kept.
+                val latest = try { dao.getById(item.id) } catch (_: Exception) { null } ?: item
+                val updated = latest.copy(
                     title = found.title,
                     year = found.year,
                     coverUrl = found.coverUrl,
@@ -409,5 +540,6 @@ class LibraryViewModel(
     private companion object {
         const val MAX_BOX_ART_TRIES = 3
         const val MAX_ARTWORK_JOBS = 4
+        const val SAVE_DEBOUNCE_MS = 400L
     }
 }

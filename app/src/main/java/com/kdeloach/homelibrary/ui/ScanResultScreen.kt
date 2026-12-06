@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -20,10 +21,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -32,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.kdeloach.homelibrary.data.Item
+import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 
 /** Dedicated screen for the result of a scan: the item, lookup progress and next actions. */
@@ -44,6 +48,10 @@ fun ScanResultContent(
     onScanAnother: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    sessionTags: List<Tag> = emptyList(),
+    onAddSessionTag: () -> Unit = {},
+    onRemoveSessionTag: (Tag) -> Unit = {},
+    onNotesChange: (itemId: Long, notes: String) -> Unit = { _, _ -> },
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
@@ -60,7 +68,19 @@ fun ScanResultContent(
                 .padding(horizontal = 24.dp, vertical = 8.dp),
         ) {
             when (status) {
-                is ScanStatus.Scanned -> ScannedItem(status, canPickMatch, onPickMatch, onOpenSettings)
+                is ScanStatus.Scanned -> {
+                    ScannedItem(status, canPickMatch, onPickMatch, onOpenSettings)
+                    key(status.item.id) {
+                        val notes = rememberTextFieldState(initialText = status.item.notes.orEmpty())
+                        SaveWhenEdited(notes) { onNotesChange(status.item.id, it) }
+                        OutlinedTextField(
+                            state = notes,
+                            label = { Text("Notes") },
+                            placeholder = { Text("Add a note\u2026") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
                 is ScanStatus.Failed -> {
                     Chip("Scan failed", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
                     Text(status.message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
@@ -72,6 +92,7 @@ fun ScanResultContent(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
+            SessionTags(sessionTags, onAddSessionTag, onRemoveSessionTag)
             Button(onClick = onScanAnother, modifier = Modifier.fillMaxWidth()) {
                 Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
@@ -145,6 +166,26 @@ private fun ScannedItem(
     }
 }
 
+/** Tags applied to every scan until the user leaves the scan flow. */
+@Composable
+private fun SessionTags(tags: List<Tag>, onAdd: () -> Unit, onRemove: (Tag) -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
+            Text("Tags for this scan", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Kept for your next scans until you change them.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TagChips(tags = tags, onAdd = onAdd, onRemove = onRemove, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
 @Composable
 private fun Chip(text: String, container: Color, content: Color) {
     Surface(color = container, contentColor = content, shape = RoundedCornerShape(8.dp)) {
@@ -172,6 +213,7 @@ private fun ScanResultPreview() {
             onOpenSettings = {},
             onScanAnother = {},
             onBack = {},
+            sessionTags = listOf(Tag(id = 1, name = "Bin 3", createdAt = 0)),
         )
     }
 }

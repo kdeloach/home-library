@@ -1,0 +1,50 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.kdeloach.homelibrary.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.kdeloach.homelibrary.data.Tag
+
+/** An item's tags as chips (tap one to remove it), plus an "Add tag" chip. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TagChips(
+    tags: List<Tag>,
+    onAdd: () -> Unit,
+    onRemove: (Tag) -> Unit,
+    modifier: Modifier = Modifier,
+    addLabel: String = "Add tag",
+) {
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        tags.forEach { tag ->
+            InputChip(
+                selected = true,
+                onClick = { onRemove(tag) },
+                label = { Text(tag.name) },
+                leadingIcon = { Icon(AppIcons.Tag, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                trailingIcon = {
+                    Icon(AppIcons.Close, contentDescription = "Remove ${tag.name}", modifier = Modifier.size(18.dp))
+                },
+            )
+        }
+        AssistChip(
+            onClick = onAdd,
+            label = { Text(addLabel) },
+            leadingIcon = { Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+        )
+    }
+}

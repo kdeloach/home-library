@@ -17,6 +17,9 @@ interface ItemDao {
     @Query("SELECT * FROM items WHERE id = :id")
     suspend fun getById(id: Long): Item?
 
+    @Query("SELECT * FROM items WHERE id = :id")
+    fun observeById(id: Long): Flow<Item?>
+
     @Query("SELECT * FROM items WHERE barcode LIKE :prefix || '%'")
     suspend fun itemsWithBarcodePrefix(prefix: String): List<Item>
 

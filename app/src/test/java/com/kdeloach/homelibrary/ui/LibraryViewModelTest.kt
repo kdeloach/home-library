@@ -1,7 +1,12 @@
 package com.kdeloach.homelibrary.ui
 
+import android.net.Uri
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.ItemDao
+import com.kdeloach.homelibrary.data.ItemTag
+import com.kdeloach.homelibrary.data.Tag
+import com.kdeloach.homelibrary.data.TagDao
+import com.kdeloach.homelibrary.data.TagWithCount
 import com.kdeloach.homelibrary.metadata.CoverStore
 import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.MetadataResult
@@ -10,11 +15,15 @@ import com.kdeloach.homelibrary.metadata.TmdbSearchResult
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.settings.MetadataSettings
 import com.kdeloach.homelibrary.settings.SettingsStore
+import com.kdeloach.homelibrary.tags.TagPhotoStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -37,6 +46,7 @@ private class FakeItemDao : ItemDao {
         return id
     }
     override suspend fun getById(id: Long): Item? = items.value.firstOrNull { it.id == id }
+    override fun observeById(id: Long): Flow<Item?> = items.map { list -> list.firstOrNull { it.id == id } }
     override suspend fun itemsWithBarcodePrefix(prefix: String): List<Item> =
         items.value.filter { it.barcode.startsWith(prefix) }
     override suspend fun insertAll(items: List<Item>) {
@@ -48,6 +58,58 @@ private class FakeItemDao : ItemDao {
     override suspend fun deleteById(id: Long) {
         items.value = items.value.filterNot { it.id == id }
     }
+}
+
+private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
+    val tags = MutableStateFlow<List<Tag>>(emptyList())
+    val links = MutableStateFlow<Set<ItemTag>>(emptySet())
+    private var nextId = 1L
+
+    override fun observeTagsWithCounts(): Flow<List<TagWithCount>> = combine(tags, links) { tags, links ->
+        tags.sortedBy { it.name.lowercase() }.map { tag -> TagWithCount(tag, links.count { it.tagId == tag.id }) }
+    }
+    override fun observeTag(id: Long): Flow<Tag?> = tags.map { list -> list.firstOrNull { it.id == id } }
+    override suspend fun getTag(id: Long): Tag? = tags.value.firstOrNull { it.id == id }
+    override suspend fun findByName(name: String): Tag? = tags.value.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    override fun observeTagsForItem(itemId: Long): Flow<List<Tag>> = combine(tags, links) { tags, links ->
+        tags.filter { tag -> ItemTag(itemId, tag.id) in links }
+    }
+    override fun observeItemsForTag(tagId: Long): Flow<List<Item>> = combine(itemDao.items, links) { items, links ->
+        items.filter { item -> ItemTag(item.id, tagId) in links }
+    }
+    override suspend fun insert(tag: Tag): Long {
+        require(findByName(tag.name) == null) { "duplicate tag" }
+        val id = nextId++
+        tags.value += tag.copy(id = id)
+        return id
+    }
+    override suspend fun update(tag: Tag) {
+        tags.value = tags.value.map { if (it.id == tag.id) tag else it }
+    }
+    override suspend fun deleteLinksForTag(id: Long) {
+        links.value = links.value.filterNot { it.tagId == id }.toSet()
+    }
+    override suspend fun deleteById(id: Long) {
+        tags.value = tags.value.filterNot { it.id == id }
+    }
+    override suspend fun addLink(itemId: Long, tagId: Long) {
+        links.value += ItemTag(itemId, tagId)
+    }
+    override suspend fun removeLink(itemId: Long, tagId: Long) {
+        links.value -= ItemTag(itemId, tagId)
+    }
+    override suspend fun deleteLinksForItem(itemId: Long) {
+        links.value = links.value.filterNot { it.itemId == itemId }.toSet()
+    }
+}
+
+private class FakeTagPhotos : TagPhotoStore {
+    val deleted = mutableListOf<String>()
+    override suspend fun import(tagId: Long, uri: Uri): String = "/tag-photos/$tagId.jpg"
+    override suspend fun delete(path: String) {
+        deleted += path
+    }
+    override fun newCameraUri(): Uri = throw UnsupportedOperationException()
 }
 
 private class FakeSettingsStore(initial: MetadataSettings) : SettingsStore {
@@ -103,14 +165,17 @@ class LibraryViewModelTest {
         ),
     )
     private val covers = FakeCoverStore()
+    private val tagDao = FakeTagDao(dao)
+    private val tagPhotos = FakeTagPhotos()
+    private val dispatcher = UnconfinedTestDispatcher()
     private lateinit var viewModel: LibraryViewModel
 
     private val scan = ScanResult.Success("883929140855", "UPC-A", "Product")
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
-        viewModel = LibraryViewModel(dao, settings, lookup, covers, clock = { 1_000L })
+        Dispatchers.setMain(dispatcher)
+        viewModel = LibraryViewModel(dao, settings, lookup, covers, tagDao, tagPhotos, clock = { 1_000L })
     }
 
     @After
@@ -244,7 +309,7 @@ class LibraryViewModelTest {
     @Test
     fun nothingIsDownloadedAtStartup() {
         dao.items.value = listOf(Item(7, "1", "UPC-A", "Product", 0, title = "T", coverUrl = "https://img/t.jpg"))
-        LibraryViewModel(dao, settings, lookup, covers, clock = { 1_000L })
+        LibraryViewModel(dao, settings, lookup, covers, tagDao, tagPhotos, clock = { 1_000L })
         assertTrue(covers.files.isEmpty())
     }
 
@@ -421,5 +486,101 @@ class LibraryViewModelTest {
 
         assertEquals(listOf("The Matrix"), lookup.searches)
         assertEquals(listOf(reloaded), viewModel.matchPicker.value!!.results)
+    }
+
+    private fun tagNamed(name: String) = tagDao.tags.value.single { it.name == name }
+
+    @Test
+    fun sessionTags_applyToEveryScanUntilTheSessionEnds() {
+        viewModel.onScanResult(scan)
+        viewModel.createTag("Bin 3") { viewModel.setSessionTag(it, true) }
+        val bin = tagNamed("Bin 3")
+        // Adding a session tag also tags the item just scanned.
+        assertTrue(ItemTag(1, bin.id) in tagDao.links.value)
+
+        viewModel.onScanResult(ScanResult.Success("5051892000001", "EAN-13", "Product"))
+        assertTrue(ItemTag(2, bin.id) in tagDao.links.value)
+
+        viewModel.endScanSession()
+        assertTrue(viewModel.sessionTagIds.value.isEmpty())
+        viewModel.onScanResult(ScanResult.Success("5051892000002", "EAN-13", "Product"))
+        assertTrue(tagDao.links.value.none { it.itemId == 3L })
+    }
+
+    @Test
+    fun removingSessionTag_untagsCurrentItem() {
+        viewModel.onScanResult(scan)
+        viewModel.createTag("Bin 3") { viewModel.setSessionTag(it, true) }
+        viewModel.setSessionTag(tagNamed("Bin 3").id, false)
+        assertTrue(tagDao.links.value.isEmpty())
+    }
+
+    @Test
+    fun createTag_reusesExistingNameIgnoringCase() {
+        val ids = mutableListOf<Long>()
+        viewModel.createTag("Box 1") { ids += it }
+        viewModel.createTag("  box 1 ") { ids += it }
+        viewModel.createTag("   ") { ids += it }
+        assertEquals(listOf(1L, 1L), ids)
+        assertEquals(1, tagDao.tags.value.size)
+    }
+
+    @Test
+    fun renameTag_refusesNameOfAnotherTag() {
+        viewModel.createTag("Box 1")
+        viewModel.createTag("Box 2")
+        val results = mutableListOf<Boolean>()
+        viewModel.renameTag(2, "BOX 1") { results += it }
+        viewModel.renameTag(2, "Shelf") { results += it }
+        assertEquals(listOf(false, true), results)
+        assertEquals(listOf("Box 1", "Shelf"), tagDao.tags.value.map { it.name })
+    }
+
+    @Test
+    fun itemNotes_areSavedAfterTypingPauses() {
+        viewModel.onScanResult(scan)
+        viewModel.setItemNotes(1, "Disc ")
+        viewModel.setItemNotes(1, "Disc 2 scratched")
+        assertNull(dao.items.value.single().notes)
+
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("Disc 2 scratched", dao.items.value.single().notes)
+
+        viewModel.setItemNotes(1, "  ")
+        dispatcher.scheduler.advanceUntilIdle()
+        assertNull(dao.items.value.single().notes)
+    }
+
+    @Test
+    fun lookup_keepsNotesSavedMeanwhile() {
+        dao.items.value = listOf(Item(1, scan.rawValue, "UPC-A", "Product", 0, notes = "Shelf B"))
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        viewModel.onScanResult(scan)
+        assertEquals("The Matrix", dao.items.value.single().title)
+        assertEquals("Shelf B", dao.items.value.single().notes)
+    }
+
+    @Test
+    fun deleteTag_keepsItemsAndRemovesPhoto() {
+        viewModel.onScanResult(scan)
+        viewModel.createTag("Bin") { viewModel.setItemTag(1, it, true) }
+        // Uri can't be built in JVM tests, so attach the photo directly.
+        runBlocking { tagDao.update(tagNamed("Bin").copy(photoPath = "/tag-photos/1.jpg")) }
+
+        viewModel.deleteTag(1)
+        assertTrue(tagDao.tags.value.isEmpty())
+        assertTrue(tagDao.links.value.isEmpty())
+        assertEquals(1, dao.items.value.size)
+        assertEquals(listOf("/tag-photos/1.jpg"), tagPhotos.deleted)
+    }
+
+    @Test
+    fun deleteItem_removesItsTagLinks() {
+        viewModel.onScanResult(scan)
+        viewModel.createTag("Bin") { viewModel.setItemTag(1, it, true) }
+        viewModel.delete(dao.items.value.single())
+        assertTrue(tagDao.links.value.isEmpty())
+        assertEquals(1, tagDao.tags.value.size)
     }
 }

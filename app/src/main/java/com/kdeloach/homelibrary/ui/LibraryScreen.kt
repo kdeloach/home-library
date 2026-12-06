@@ -22,8 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -34,7 +32,6 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -65,17 +62,13 @@ fun LibraryContent(
     onListViewChange: (Boolean) -> Unit,
     onScanClick: () -> Unit,
     onOpenSettings: () -> Unit,
-    onDelete: (Item) -> Unit,
-    canPickMatch: Boolean,
-    onPickMatchFor: (Item) -> Unit,
+    onItemClick: (Item) -> Unit,
     modifier: Modifier = Modifier,
     onItemShown: (Item) -> Unit = {},
 ) {
     val query = rememberTextFieldState()
     var sortKey by rememberSaveable { mutableStateOf(SortKey.Added) }
     var ascending by rememberSaveable { mutableStateOf(false) }
-    var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val selected = items.firstOrNull { it.id == selectedId }
     val queryText = query.text.toString()
     val shown = filterAndSort(items, queryText, sortKey, ascending)
 
@@ -141,10 +134,10 @@ fun LibraryContent(
                             ascending = key == SortKey.Title
                         }
                     },
-                    onClick = { selectedId = it.id },
+                    onClick = onItemClick,
                     onShown = onItemShown,
                 )
-                else -> LibraryShelf(items = shown, onClick = { selectedId = it.id }, onShown = onItemShown)
+                else -> LibraryShelf(items = shown, onClick = onItemClick, onShown = onItemShown)
             }
         }
 
@@ -154,22 +147,6 @@ fun LibraryContent(
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
         ) { Icon(AppIcons.Add, contentDescription = "Scan barcode") }
-    }
-
-    if (selected != null) {
-        ItemDialog(
-            item = selected,
-            canPickMatch = canPickMatch,
-            onDismiss = { selectedId = null },
-            onDelete = {
-                selectedId = null
-                onDelete(selected)
-            },
-            onPickMatch = {
-                selectedId = null
-                onPickMatchFor(selected)
-            },
-        )
     }
 }
 
@@ -280,7 +257,7 @@ private fun LibraryTable(
  * for missing artwork just as an item scrolls into view.
  */
 @Composable
-private fun FetchArtworkWhenShown(item: Item, onShown: (Item) -> Unit) {
+internal fun FetchArtworkWhenShown(item: Item, onShown: (Item) -> Unit) {
     val currentOnShown by rememberUpdatedState(onShown)
     LaunchedEffect(item.id, item.coverUrl, item.boxArtUrl, item.coverPath, item.boxArtPath, item.tmdbId) {
         currentOnShown(item)
@@ -310,40 +287,6 @@ private fun HeaderCell(
     )
 }
 
-@Composable
-private fun ItemDialog(
-    item: Item,
-    canPickMatch: Boolean,
-    onDismiss: () -> Unit,
-    onDelete: () -> Unit,
-    onPickMatch: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (item.title != null) titleWithYear(item) else "Untitled") },
-        text = {
-            Row(verticalAlignment = Alignment.Top) {
-                Cover(item, Modifier.size(width = 96.dp, height = 133.dp))
-                Spacer(Modifier.width(16.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SelectionContainer { Text(item.barcode, style = MaterialTheme.typography.bodyLarge) }
-                    Text("${item.barcodeFormat} · ${item.barcodeType}", style = MaterialTheme.typography.bodyMedium)
-                    Text("Added ${formatAddedAt(item.addedAt)}", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        dismissButton = {
-            Row {
-                if (canPickMatch) {
-                    TextButton(onClick = onPickMatch) { Text(if (item.tmdbId != null) "Change match" else "Find on TMDB") }
-                }
-                TextButton(onClick = onDelete) { Text("Remove", color = MaterialTheme.colorScheme.error) }
-            }
-        },
-    )
-}
-
 private val previewItems = listOf("The Matrix" to 1999, "Inception" to 2010, "Jaws" to 1975, "Alien" to 1979, "Heat" to 1995)
     .mapIndexed { i, (title, year) ->
         Item(
@@ -356,7 +299,7 @@ private val previewItems = listOf("The Matrix" to 1999, "Inception" to 2010, "Ja
 @Composable
 private fun ShelfPreview() {
     HomeLibraryTheme {
-        LibraryContent(previewItems, listView = false, {}, {}, {}, {}, canPickMatch = true, onPickMatchFor = {})
+        LibraryContent(previewItems, listView = false, {}, {}, {}, onItemClick = {})
     }
 }
 
@@ -364,6 +307,6 @@ private fun ShelfPreview() {
 @Composable
 private fun ListPreview() {
     HomeLibraryTheme {
-        LibraryContent(previewItems, listView = true, {}, {}, {}, {}, canPickMatch = true, onPickMatchFor = {})
+        LibraryContent(previewItems, listView = true, {}, {}, {}, onItemClick = {})
     }
 }

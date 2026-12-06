@@ -1,0 +1,438 @@
+package com.kdeloach.homelibrary.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.kdeloach.homelibrary.data.Item
+import com.kdeloach.homelibrary.data.Tag
+import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
+import java.io.File
+
+/** The Tags tab: every tag with its photo, item count and notes, plus a + button to create one. */
+@Composable
+fun TagsListContent(
+    tags: List<TagWithCount>,
+    onOpen: (Tag) -> Unit,
+    onCreate: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val query = rememberTextFieldState()
+    val queryText = query.text.toString().trim()
+    val shown = tags.filter {
+        queryText.isEmpty() || it.tag.name.contains(queryText, ignoreCase = true) ||
+            it.tag.notes.orEmpty().contains(queryText, ignoreCase = true)
+    }
+    var creating by rememberSaveable { mutableStateOf(false) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp),
+            ) {
+                Text("Tags", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, contentDescription = "Settings") }
+            }
+            TextField(
+                state = query,
+                placeholder = { Text("Search tags") },
+                leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
+                trailingIcon = if (queryText.isNotEmpty()) {
+                    { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
+                } else {
+                    null
+                },
+                lineLimits = TextFieldLineLimits.SingleLine,
+                shape = RoundedCornerShape(28.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+            )
+            when {
+                tags.isEmpty() -> CenteredMessage(
+                    "No tags yet. Tags group items, for example the box or shelf they're stored in. Tap + to create one.",
+                )
+                shown.isEmpty() -> CenteredMessage("No tags match “$queryText”.")
+                else -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+                    items(shown, key = { it.tag.id }) { entry ->
+                        TagRow(entry, onClick = { onOpen(entry.tag) })
+                        HorizontalDivider(modifier = Modifier.padding(start = 80.dp))
+                    }
+                }
+            }
+        }
+        FloatingActionButton(
+            onClick = { creating = true },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp),
+        ) { Icon(AppIcons.Add, contentDescription = "New tag") }
+    }
+
+    if (creating) {
+        TagNameDialog(
+            title = "New tag",
+            confirmLabel = "Create",
+            initial = "",
+            error = null,
+            onConfirm = {
+                creating = false
+                onCreate(it)
+            },
+            onDismiss = { creating = false },
+        )
+    }
+}
+
+@Composable
+private fun TagRow(entry: TagWithCount, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        TagThumbnail(entry.tag, size = 48.dp)
+        Spacer(Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(entry.tag.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(itemCountLabel(entry.itemCount), entry.tag.notes?.lineSequence()?.firstOrNull())
+                    .joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** A tag's photo, or a tag icon when it has none. */
+@Composable
+private fun TagThumbnail(tag: Tag, size: Dp) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.secondaryContainer),
+    ) {
+        if (tag.photoPath != null) {
+            AsyncImage(
+                model = File(tag.photoPath),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(AppIcons.Tag, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+        }
+    }
+}
+
+/** One tag: its photo, notes and the items carrying it. */
+@Composable
+fun TagDetailContent(
+    tag: Tag,
+    items: List<Item>,
+    onBack: () -> Unit,
+    onRename: (name: String, onResult: (Boolean) -> Unit) -> Unit,
+    onDelete: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onChoosePhoto: () -> Unit,
+    onRemovePhoto: () -> Unit,
+    onNotesChange: (String) -> Unit,
+    onItemClick: (Item) -> Unit,
+    modifier: Modifier = Modifier,
+    onItemShown: (Item) -> Unit = {},
+) {
+    var renaming by rememberSaveable { mutableStateOf(false) }
+    var renameError by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var photoMenu by rememberSaveable { mutableStateOf(false) }
+    val notes = rememberTextFieldState(initialText = tag.notes.orEmpty())
+    SaveWhenEdited(notes, onNotesChange)
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
+            IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
+            Text(
+                tag.name,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = {
+                renameError = null
+                renaming = true
+            }) { Icon(AppIcons.Edit, contentDescription = "Rename tag") }
+            IconButton(onClick = { confirmDelete = true }) { Icon(AppIcons.Delete, contentDescription = "Delete tag") }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(104.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Box {
+                    TagPhoto(tag, onClick = { photoMenu = true })
+                    DropdownMenu(expanded = photoMenu, onDismissRequest = { photoMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Take photo") },
+                            leadingIcon = { Icon(AppIcons.Camera, contentDescription = null) },
+                            onClick = {
+                                photoMenu = false
+                                onTakePhoto()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Choose from gallery") },
+                            leadingIcon = { Icon(AppIcons.GridView, contentDescription = null) },
+                            onClick = {
+                                photoMenu = false
+                                onChoosePhoto()
+                            },
+                        )
+                        if (tag.photoPath != null) {
+                            DropdownMenuItem(
+                                text = { Text("Remove photo") },
+                                leadingIcon = { Icon(AppIcons.Delete, contentDescription = null) },
+                                onClick = {
+                                    photoMenu = false
+                                    onRemovePhoto()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    SectionLabel("Notes")
+                    OutlinedTextField(
+                        state = notes,
+                        placeholder = { Text("Where it's kept, what's in it…") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    )
+                    SectionLabel(itemCountLabel(items.size).replaceFirstChar { it.uppercase() })
+                    if (items.isEmpty()) {
+                        Text(
+                            "Nothing tagged yet. Add this tag from an item, or while scanning.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                }
+            }
+            items(items, key = { it.id }) { item ->
+                FetchArtworkWhenShown(item, onItemShown)
+                Cover(
+                    item = item,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(COVER_ASPECT)
+                        .clickable { onItemClick(item) },
+                )
+            }
+        }
+    }
+
+    if (renaming) {
+        TagNameDialog(
+            title = "Rename tag",
+            confirmLabel = "Rename",
+            initial = tag.name,
+            error = renameError,
+            onConfirm = { name ->
+                onRename(name) { ok ->
+                    if (ok) renaming = false else renameError = "Another tag is already called “${name.trim()}”."
+                }
+            },
+            onDismiss = { renaming = false },
+        )
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete “${tag.name}”?") },
+            text = { Text("The tag, its notes and photo are deleted. Its ${itemCountLabel(items.size)} stay in your library.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDelete()
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun TagPhoto(tag: Tag, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(200.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick),
+    ) {
+        if (tag.photoPath != null) {
+            AsyncImage(
+                model = File(tag.photoPath),
+                contentDescription = "Photo of ${tag.name}",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(AppIcons.Camera, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Add a photo, for example of the box or shelf",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TagNameDialog(
+    title: String,
+    confirmLabel: String,
+    initial: String,
+    error: String?,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val name = rememberTextFieldState(initialText = initial)
+    val valid = name.text.isNotBlank()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                state = name,
+                label = { Text("Name") },
+                placeholder = { Text("Box 1") },
+                isError = error != null,
+                supportingText = error?.let { { Text(it) } },
+                lineLimits = TextFieldLineLimits.SingleLine,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = { onConfirm(name.text.toString()) }) { Text(confirmLabel) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun CenteredMessage(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(32.dp),
+    )
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 800)
+@Composable
+private fun TagsListPreview() {
+    val tags = listOf(
+        TagWithCount(Tag(id = 1, name = "Bin 1", notes = "Garage, top shelf", createdAt = 0), 24),
+        TagWithCount(Tag(id = 2, name = "Bin 2", createdAt = 0), 1),
+        TagWithCount(Tag(id = 3, name = "Lent to Sam", createdAt = 0), 3),
+    )
+    HomeLibraryTheme { TagsListContent(tags, onOpen = {}, onCreate = {}, onOpenSettings = {}) }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 800)
+@Composable
+private fun TagDetailPreview() {
+    val items = (1..5).map {
+        Item(id = it.toLong(), barcode = "$it", barcodeFormat = "UPC-A", barcodeType = "Product", addedAt = 0, title = "Movie $it")
+    }
+    HomeLibraryTheme {
+        TagDetailContent(
+            tag = Tag(id = 1, name = "Bin 1", notes = "Garage, top shelf", createdAt = 0),
+            items = items,
+            onBack = {}, onRename = { _, _ -> }, onDelete = {}, onTakePhoto = {}, onChoosePhoto = {},
+            onRemovePhoto = {}, onNotesChange = {}, onItemClick = {},
+        )
+    }
+}

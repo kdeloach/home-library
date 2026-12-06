@@ -28,5 +28,7 @@
 - Artwork is fetched lazily as covers scroll into view (`LibraryViewModel.ensureArtwork`), never in bulk at startup.
 
 ## Project conventions
+- Navigation is a small saveable back stack of route strings in `MainActivity.App` (`library`, `tags`, `settings`, `scan`, `item:ID`, `tag:ID`); the bottom bar shows only on the two tabs.
+- Database changes need a manual `Migration` in `data/AppDatabase.kt` (schemas aren't exported).
 - Kotlin + Jetpack Compose + Material 3; dependency versions live in `gradle/libs.versions.toml`.
 - Package: `com.kdeloach.homelibrary`.

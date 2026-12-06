@@ -2,38 +2,54 @@ package com.kdeloach.homelibrary
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import com.kdeloach.homelibrary.debug.DebugLog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.kdeloach.homelibrary.data.Item
+import com.kdeloach.homelibrary.debug.DebugLog
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.scan.startBarcodeScan
+import com.kdeloach.homelibrary.ui.AppIcons
+import com.kdeloach.homelibrary.ui.ItemContent
 import com.kdeloach.homelibrary.ui.LibraryContent
-import com.kdeloach.homelibrary.ui.ScanResultContent
 import com.kdeloach.homelibrary.ui.LibraryViewModel
 import com.kdeloach.homelibrary.ui.MatchPickerContent
+import com.kdeloach.homelibrary.ui.ScanResultContent
 import com.kdeloach.homelibrary.ui.SettingsContent
+import com.kdeloach.homelibrary.ui.TagDetailContent
+import com.kdeloach.homelibrary.ui.TagPickerSheet
+import com.kdeloach.homelibrary.ui.TagsListContent
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 
 class MainActivity : ComponentActivity() {
@@ -42,47 +58,87 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as HomeLibraryApp
         val factory = viewModelFactory {
-            initializer { LibraryViewModel(app.database.itemDao(), app.settingsStore, app.metadataLookup, app.coverStore) }
+            initializer {
+                LibraryViewModel(
+                    app.database.itemDao(), app.settingsStore, app.metadataLookup, app.coverStore,
+                    app.database.tagDao(), app.tagPhotos,
+                )
+            }
         }
         setContent {
             HomeLibraryTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    App(
-                        viewModel = viewModel(factory = factory),
-                        modifier = Modifier.padding(innerPadding),
-                    )
-                }
+                App(viewModel = viewModel(factory = factory))
                 CrashReportDialog(app)
             }
         }
     }
 }
 
+/**
+ * Screens, kept as a back stack of route strings so it survives rotation:
+ * "library" and "tags" are the bottom-bar tabs; "settings", "scan", "item:ID" and "tag:ID" sit on top.
+ */
+private const val LIBRARY = "library"
+private const val TAGS = "tags"
+private const val SETTINGS = "settings"
+private const val SCAN = "scan"
+private const val ITEM = "item:"
+private const val TAG = "tag:"
+
 @Composable
-private fun App(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
+private fun App(viewModel: LibraryViewModel) {
     val context = LocalContext.current
-    var showSettings by rememberSaveable { mutableStateOf(false) }
-    var showScanResult by rememberSaveable { mutableStateOf(false) }
+    var stackText by rememberSaveable { mutableStateOf(LIBRARY) }
+    val stack = stackText.split('|')
+    val top = stack.last()
+    fun push(route: String) {
+        if (top != route) stackText = "$stackText|$route"
+    }
+    fun pop() {
+        if (stack.size > 1) stackText = stack.dropLast(1).joinToString("|")
+    }
+
     val matchPicker by viewModel.matchPicker.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
+    val tags by viewModel.tags.collectAsStateWithLifecycle()
     val picker = matchPicker
-    val scanStatus = status
 
     val scan = {
         startBarcodeScan(context) { result ->
             viewModel.onScanResult(result)
             // Cancelling keeps you where you were.
-            if (result !is ScanResult.Cancelled) showScanResult = true
+            if (result !is ScanResult.Cancelled && stackText.split('|').last() != SCAN) stackText = "$stackText|$SCAN"
         }
     }
-    val leaveScanResult = {
-        showScanResult = false
-        viewModel.clearStatus()
+    val leaveScan = {
+        viewModel.endScanSession()
+        pop()
     }
 
-    when {
-        picker != null -> {
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        bottomBar = {
+            if (picker == null && stack.size == 1) {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = top == LIBRARY,
+                        onClick = { stackText = LIBRARY },
+                        icon = { Icon(AppIcons.Library, contentDescription = null) },
+                        label = { Text("Library") },
+                    )
+                    NavigationBarItem(
+                        selected = top == TAGS,
+                        onClick = { stackText = TAGS },
+                        icon = { Icon(AppIcons.Tag, contentDescription = null) },
+                        label = { Text("Tags") },
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        val modifier = Modifier.padding(innerPadding)
+        if (picker != null) {
             BackHandler(onBack = viewModel::closeMatchPicker)
             MatchPickerContent(
                 picker = picker,
@@ -91,70 +147,190 @@ private fun App(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
                 onCancel = viewModel::closeMatchPicker,
                 modifier = modifier,
             )
+            return@Scaffold
         }
-        showSettings -> {
-            BackHandler { showSettings = false }
-            val keyCheck by viewModel.keyCheck.collectAsStateWithLifecycle()
-            SettingsContent(
-                settings = settings,
-                keyCheck = keyCheck,
-                onLookupOnChange = viewModel::setLookupOn,
-                onTmdbKeyChange = viewModel::setTmdbKey,
-                onCheckKey = viewModel::checkTmdbKey,
-                onDebugLogChange = viewModel::setDebugLog,
-                onShareDebugLog = {
-                    val log = DebugLog.read()
-                    if (log.isBlank()) {
-                        Toast.makeText(context, "The debug log is empty.", Toast.LENGTH_SHORT).show()
-                    } else {
-                        shareText(context, "Home Library debug log", log)
-                    }
-                },
-                onClearDebugLog = {
-                    DebugLog.clear()
-                    Toast.makeText(context, "Debug log cleared.", Toast.LENGTH_SHORT).show()
-                },
-                onBack = { showSettings = false },
-                showDeveloperOptions = BuildConfig.DEBUG,
-                onAddSampleMovies = {
-                    viewModel.addSampleMovies()
-                    Toast.makeText(context, "Adding sample movies\u2026", Toast.LENGTH_SHORT).show()
-                },
-                onRemoveSampleMovies = {
-                    viewModel.removeSampleMovies()
-                    Toast.makeText(context, "Removing sample movies\u2026", Toast.LENGTH_SHORT).show()
-                },
+        when {
+            top == SCAN -> BackHandler(onBack = leaveScan)
+            top == TAGS -> BackHandler { stackText = LIBRARY }
+            stack.size > 1 -> BackHandler { pop() }
+        }
+        when {
+            top == SETTINGS -> SettingsRoute(viewModel, onBack = ::pop, modifier = modifier)
+            top == SCAN -> {
+                val scanStatus = status
+                if (scanStatus == null) {
+                    LaunchedEffect(Unit) { pop() }
+                    return@Scaffold
+                }
+                val sessionIds by viewModel.sessionTagIds.collectAsStateWithLifecycle()
+                var picking by rememberSaveable { mutableStateOf(false) }
+                ScanResultContent(
+                    status = scanStatus,
+                    canPickMatch = settings.lookupEnabled,
+                    onPickMatch = { viewModel.openMatchPicker() },
+                    onOpenSettings = { push(SETTINGS) },
+                    onScanAnother = scan,
+                    onBack = leaveScan,
+                    modifier = modifier,
+                    sessionTags = tags.map { it.tag }.filter { it.id in sessionIds },
+                    onAddSessionTag = { picking = true },
+                    onRemoveSessionTag = { viewModel.setSessionTag(it.id, false) },
+                    onNotesChange = viewModel::setItemNotes,
+                )
+                if (picking) {
+                    TagPickerSheet(
+                        tags = tags,
+                        selected = sessionIds,
+                        onToggle = viewModel::setSessionTag,
+                        onCreate = { name -> viewModel.createTag(name) { viewModel.setSessionTag(it, true) } },
+                        onDismiss = { picking = false },
+                    )
+                }
+            }
+            top.startsWith(ITEM) -> {
+                val id = top.removePrefix(ITEM).toLong()
+                val item by remember(id) { viewModel.item(id) }.collectAsStateWithLifecycle(initialValue = null)
+                val itemTags by remember(id) { viewModel.tagsForItem(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
+                var picking by rememberSaveable { mutableStateOf(false) }
+                val shown = item ?: return@Scaffold
+                key(id) {
+                    ItemContent(
+                        item = shown,
+                        tags = itemTags,
+                        canPickMatch = settings.lookupEnabled,
+                        onBack = ::pop,
+                        onAddTag = { picking = true },
+                        onRemoveTag = { viewModel.setItemTag(id, it.id, false) },
+                        onNotesChange = { viewModel.setItemNotes(id, it) },
+                        onPickMatch = { viewModel.openMatchPicker(shown) },
+                        onDelete = {
+                            pop()
+                            viewModel.delete(shown)
+                        },
+                        modifier = modifier,
+                    )
+                }
+                if (picking) {
+                    TagPickerSheet(
+                        tags = tags,
+                        selected = itemTags.map { it.id }.toSet(),
+                        onToggle = { tagId, on -> viewModel.setItemTag(id, tagId, on) },
+                        onCreate = { name -> viewModel.createTag(name) { viewModel.setItemTag(id, it, true) } },
+                        onDismiss = { picking = false },
+                    )
+                }
+            }
+            top.startsWith(TAG) -> {
+                val id = top.removePrefix(TAG).toLong()
+                TagRoute(viewModel, id, onBack = ::pop, onItemClick = { push("$ITEM${it.id}") }, modifier = modifier)
+            }
+            top == TAGS -> TagsListContent(
+                tags = tags,
+                onOpen = { push("$TAG${it.id}") },
+                onCreate = { name -> viewModel.createTag(name) { push("$TAG$it") } },
+                onOpenSettings = { push(SETTINGS) },
                 modifier = modifier,
             )
-        }
-        showScanResult && scanStatus != null -> {
-            BackHandler(onBack = leaveScanResult)
-            ScanResultContent(
-                status = scanStatus,
-                canPickMatch = settings.lookupEnabled,
-                onPickMatch = { viewModel.openMatchPicker() },
-                onOpenSettings = { showSettings = true },
-                onScanAnother = scan,
-                onBack = leaveScanResult,
-                modifier = modifier,
-            )
-        }
-        else -> {
-            val items by viewModel.items.collectAsStateWithLifecycle()
-            LibraryContent(
-                items = items,
-                listView = settings.listView,
-                onListViewChange = viewModel::setListView,
-                onScanClick = scan,
-                onOpenSettings = { showSettings = true },
-                onDelete = viewModel::delete,
-                canPickMatch = settings.lookupEnabled,
-                onPickMatchFor = viewModel::openMatchPicker,
-                modifier = modifier,
-                onItemShown = viewModel::ensureArtwork,
-            )
+            else -> {
+                val items by viewModel.items.collectAsStateWithLifecycle()
+                LibraryContent(
+                    items = items,
+                    listView = settings.listView,
+                    onListViewChange = viewModel::setListView,
+                    onScanClick = scan,
+                    onOpenSettings = { push(SETTINGS) },
+                    onItemClick = { push("$ITEM${it.id}") },
+                    modifier = modifier,
+                    onItemShown = viewModel::ensureArtwork,
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun TagRoute(
+    viewModel: LibraryViewModel,
+    id: Long,
+    onBack: () -> Unit,
+    onItemClick: (Item) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tag by remember(id) { viewModel.tag(id) }.collectAsStateWithLifecycle(initialValue = null)
+    val items by remember(id) { viewModel.itemsForTag(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val uri = cameraUri
+        cameraUri = null
+        if (saved && uri != null) viewModel.setTagPhoto(id, Uri.parse(uri))
+    }
+    val choosePhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.setTagPhoto(id, uri)
+    }
+    val shown = tag ?: return
+    key(id) {
+        TagDetailContent(
+            tag = shown,
+            items = items,
+            onBack = onBack,
+            onRename = { name, onResult -> viewModel.renameTag(id, name, onResult) },
+            onDelete = {
+                onBack()
+                viewModel.deleteTag(id)
+            },
+            onTakePhoto = {
+                val uri = viewModel.newCameraUri()
+                cameraUri = uri.toString()
+                takePicture.launch(uri)
+            },
+            onChoosePhoto = {
+                choosePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onRemovePhoto = { viewModel.removeTagPhoto(id) },
+            onNotesChange = { viewModel.setTagNotes(id, it) },
+            onItemClick = onItemClick,
+            modifier = modifier,
+            onItemShown = viewModel::ensureArtwork,
+        )
+    }
+}
+
+@Composable
+private fun SettingsRoute(viewModel: LibraryViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val keyCheck by viewModel.keyCheck.collectAsStateWithLifecycle()
+    SettingsContent(
+        settings = settings,
+        keyCheck = keyCheck,
+        onLookupOnChange = viewModel::setLookupOn,
+        onTmdbKeyChange = viewModel::setTmdbKey,
+        onCheckKey = viewModel::checkTmdbKey,
+        onDebugLogChange = viewModel::setDebugLog,
+        onShareDebugLog = {
+            val log = DebugLog.read()
+            if (log.isBlank()) {
+                Toast.makeText(context, "The debug log is empty.", Toast.LENGTH_SHORT).show()
+            } else {
+                shareText(context, "Home Library debug log", log)
+            }
+        },
+        onClearDebugLog = {
+            DebugLog.clear()
+            Toast.makeText(context, "Debug log cleared.", Toast.LENGTH_SHORT).show()
+        },
+        onBack = onBack,
+        showDeveloperOptions = BuildConfig.DEBUG,
+        onAddSampleMovies = {
+            viewModel.addSampleMovies()
+            Toast.makeText(context, "Adding sample movies\u2026", Toast.LENGTH_SHORT).show()
+        },
+        onRemoveSampleMovies = {
+            viewModel.removeSampleMovies()
+            Toast.makeText(context, "Removing sample movies\u2026", Toast.LENGTH_SHORT).show()
+        },
+        modifier = modifier,
+    )
 }
 
 /** After a crash, offers to share the saved report on the next launch. */

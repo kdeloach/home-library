@@ -33,6 +33,8 @@ data class Item(
     /** TMDB id and type ("movie" or "tv") when matched on TMDB. */
     val tmdbId: Long? = null,
     val tmdbType: String? = null,
+    /** Free-form notes from the user. */
+    val notes: String? = null,
 )
 
 /**
