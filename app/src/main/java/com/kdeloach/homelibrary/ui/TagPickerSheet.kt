@@ -76,14 +76,14 @@ fun TagPickerSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            onCreate(path ?: text)
+                            onCreate(path)
                             query.clearText()
                         }
                         .padding(vertical = 12.dp),
                 ) {
                     Icon(AppIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(12.dp))
-                    Text("Create tag “${path ?: text}”", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                    Text("Create tag “$path”", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
                 }
                 HorizontalDivider()
             }
