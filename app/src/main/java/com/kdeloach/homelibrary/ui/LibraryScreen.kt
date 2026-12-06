@@ -97,7 +97,7 @@ fun LibraryContent(
             ) {
                 TextField(
                     state = query,
-                    placeholder = { Text("Search ${category.label.lowercase()}") },
+                    placeholder = { Text(if (category == Category.Misc) "Search other items" else "Search ${category.label.lowercase()}") },
                     leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
                     trailingIcon = if (queryText.isNotEmpty()) {
                         { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }

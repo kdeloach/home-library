@@ -45,7 +45,7 @@ import java.io.File
 @Composable
 fun PhotoAddContent(
     add: PhotoAdd,
-    onSave: (title: String, author: String?, notes: String) -> Unit,
+    onSave: (title: String, author: String?, notes: String, another: Boolean) -> Unit,
     onRetake: () -> Unit,
     onCancel: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -53,6 +53,7 @@ fun PhotoAddContent(
     tags: List<Tag> = emptyList(),
     onAddTag: () -> Unit = {},
     onRemoveTag: (Tag) -> Unit = {},
+    onTypeChange: (Category) -> Unit = {},
 ) {
     // Notes survive a retake and the suggestion arriving.
     val notes = rememberTextFieldState()
@@ -67,7 +68,7 @@ fun PhotoAddContent(
         Column(modifier = modifier.fillMaxSize()) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
                 IconButton(onClick = onCancel) { Icon(AppIcons.ArrowBack, contentDescription = "Cancel") }
-                Text("Add from photo", style = MaterialTheme.typography.titleLarge)
+                Text("New item", style = MaterialTheme.typography.titleLarge)
             }
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -123,6 +124,7 @@ fun PhotoAddContent(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                    TypePicker(selected = add.category, onSelect = onTypeChange, enabled = !add.saving)
                 }
                 OutlinedTextField(
                     state = notes,
@@ -136,14 +138,18 @@ fun PhotoAddContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
             ) {
-                Button(
-                    enabled = !identifying && !add.saving && title.text.isNotBlank(),
-                    onClick = { onSave(title.text.toString(), author.text.toString().takeIf { isBook }, notes.text.toString()) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Save to ${add.category.label}") }
+                val canSave = !identifying && !add.saving && title.text.isNotBlank()
+                fun save(another: Boolean) =
+                    onSave(title.text.toString(), author.text.toString().takeIf { isBook }, notes.text.toString(), another)
+                Button(enabled = canSave, onClick = { save(another = true) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Save and take another")
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onRetake, enabled = !add.saving, modifier = Modifier.weight(1f)) { Text("Retake") }
-                    TextButton(onClick = onCancel, modifier = Modifier.weight(1f)) { Text("Cancel") }
+                    OutlinedButton(enabled = canSave, onClick = { save(another = false) }, modifier = Modifier.weight(1f)) {
+                        Text("Save")
+                    }
+                    TextButton(onClick = onRetake, enabled = !add.saving, modifier = Modifier.weight(1f)) { Text("Retake") }
+                    TextButton(onClick = onCancel, modifier = Modifier.weight(1f)) { Text("Discard") }
                 }
             }
         }
@@ -165,9 +171,12 @@ private fun Hint(text: String, modifier: Modifier = Modifier) {
 private fun PhotoAddPreview() {
     HomeLibraryTheme {
         PhotoAddContent(
-            add = PhotoAdd(Category.Book, state = PhotoAddState.Suggested(PhotoSuggestion("Dune", "Frank Herbert"))),
+            add = PhotoAdd(
+                state = PhotoAddState.Suggested(PhotoSuggestion("Dune", "Frank Herbert")),
+                category = Category.Book,
+            ),
             tags = listOf(Tag(id = 1, name = "Shelf 2", createdAt = 0)),
-            onSave = { _, _, _ -> },
+            onSave = { _, _, _, _ -> },
             onRetake = {},
             onCancel = {},
             onOpenSettings = {},
@@ -180,8 +189,8 @@ private fun PhotoAddPreview() {
 private fun PhotoAddNoKeyPreview() {
     HomeLibraryTheme {
         PhotoAddContent(
-            add = PhotoAdd(Category.Misc, state = PhotoAddState.NoKey),
-            onSave = { _, _, _ -> },
+            add = PhotoAdd(state = PhotoAddState.NoKey),
+            onSave = { _, _, _, _ -> },
             onRetake = {},
             onCancel = {},
             onOpenSettings = {},

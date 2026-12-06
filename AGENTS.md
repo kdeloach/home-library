@@ -28,10 +28,10 @@
 - Artwork is fetched lazily as covers scroll into view (`LibraryViewModel.ensureArtwork`), never in bulk at startup.
 
 ## Project conventions
-- Navigation is a small saveable back stack of route strings in `MainActivity.App` (`movie`, `book`, `misc`, `tags`, `settings`, `scan`, `item:ID`, `tag:ID`); the bottom bar shows only on the four tabs. Scans are filed under the tab at the bottom of the stack.
-- Items have a `Category` (Movies: UPCitemdb then TMDB; Books: Open Library, then Google Books (no key), then UPCitemdb; Misc: UPCitemdb only). `FileCoverStore` rejects tiny or near-flat images (catalog placeholders), and book covers fall back to the next source. A null `category` means a movie saved before categories existed.
-- A barcode scan is only a preview (`ScanStatus.Scanned.saved == false`, artwork downloaded as `draft…` files) until the user taps Save; Discard or leaving deletes it. Each item has its own tags; they carry to the next scan only via "Scan another".
-- Items without a barcode are added from a photo (`photo/`): Claude Haiku (`claude-haiku-5-5`, Anthropic key entered in Settings) suggests a name. Without a key the user types it. Photo items have an empty `barcode`.
-- Database changes need a manual `Migration` in `data/AppDatabase.kt` (schemas aren't exported).
+- Navigation is a small saveable back stack of route strings in `MainActivity.App` (`movie`, `book`, `misc`, `tags`, `settings`, `scan`, `item:ID`, `tag:ID`); the bottom bar shows only on the four tabs (Movies, Books, Other, Tags). Tabs filter by `Category`; they don't decide what a new item is.
+- Every add starts with an identify step that sets the item's `Category` and a type tag (Movies, Books, or for other items a tag Claude picks, preferring existing tags). Barcodes: ISBNs are books; otherwise UPCitemdb gives a name, then Claude (if a key is set) or `guessCategory` rules classify it. Photos: Claude names and classifies. Then movies go to TMDB, books to Open Library, then Google Books (no key). The user can change the type before saving. `FileCoverStore` rejects tiny or near-flat images (catalog placeholders), and book covers fall back to the next source.
+- A barcode scan is only a preview (`ScanStatus.Scanned.saved == false`, artwork downloaded as `draft…` files) until the user taps Save; Discard or leaving deletes it. Unsaved tags live in `DraftTags`; a suggested type tag that doesn't exist yet is created on save. Tags (except the type tag) carry to the next item only via "Save and scan/take another".
+- Items without a barcode are added from a photo (`photo/`): Claude Haiku (`claude-haiku-5-5`, Anthropic key entered in Settings) suggests a name and type. Without a key the user types it and picks the type. Photo items have an empty `barcode`.
+- During development there are no migrations: bump the version in `data/AppDatabase.kt` and the database is wiped (`fallbackToDestructiveMigration`). Write migrations before the first public release.
 - Kotlin + Jetpack Compose + Material 3; dependency versions live in `gradle/libs.versions.toml`.
 - Package: `com.kdeloach.homelibrary`.

@@ -55,11 +55,15 @@ fun ScanResultContent(
     onAddTag: () -> Unit = {},
     onRemoveTag: (Tag) -> Unit = {},
     onNotesChange: (notes: String) -> Unit = {},
+    onTypeChange: (Category) -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
             IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back to library") }
-            Text("Scanned item", style = MaterialTheme.typography.titleLarge)
+            Text(
+                if (status is ScanStatus.Scanned && !status.saved) "New item" else "Scanned item",
+                style = MaterialTheme.typography.titleLarge,
+            )
         }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -73,6 +77,13 @@ fun ScanResultContent(
             when (status) {
                 is ScanStatus.Scanned -> {
                     ScannedItem(status, canPickMatch, onPickMatch, onOpenSettings)
+                    if (!status.saved) {
+                        TypePicker(
+                            selected = status.item.kind,
+                            onSelect = onTypeChange,
+                            enabled = !status.saving && status.lookup != LookupState.InProgress,
+                        )
+                    }
                     key(status.key) {
                         val notes = rememberTextFieldState(initialText = status.item.notes.orEmpty())
                         SaveWhenEdited(notes, onNotesChange)
@@ -171,16 +182,10 @@ private fun ScannedItem(
         LookupState.InProgress -> Row(verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             Spacer(Modifier.width(8.dp))
-            Text("Looking up title…", style = MaterialTheme.typography.bodyMedium)
+            Text("Identifying…", style = MaterialTheme.typography.bodyMedium)
         }
         LookupState.Disabled -> {
-            Note(
-                if (item.kind == Category.Movie) {
-                    "Want the title and cover art? Turn on online lookup with a free TMDB key in Settings."
-                } else {
-                    "Want the title and a picture? Turn on online lookup in Settings."
-                },
-            )
+            Note("Want to know what this is? Turn on online lookup in Settings.")
             OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open settings") }
         }
         is LookupState.Done -> if (canPickMatch) {

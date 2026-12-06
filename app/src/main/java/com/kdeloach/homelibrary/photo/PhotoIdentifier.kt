@@ -5,44 +5,75 @@ import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.debug.DebugLog
 import java.io.File
 
-/** A suggested name for an item photographed without a barcode. */
-data class PhotoSuggestion(val title: String, val author: String? = null)
+/** What an item was identified as: its [category] and, for other items, a [tag] for its sort. */
+data class Classification(val category: Category, val tag: String? = null)
 
-/** Identifying a photo failed; [message] is short and fit to show the user. */
+/** A suggested name and type for an item photographed without a barcode. */
+data class PhotoSuggestion(
+    val title: String,
+    val author: String? = null,
+    val classification: Classification = Classification(Category.Misc),
+)
+
+/** Identifying failed; [message] is short and fit to show the user. */
 class IdentifyException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
+/** Uses Claude to say what an item is. Calls throw [IdentifyException] if the request fails. */
 interface PhotoIdentifier {
     /**
-     * Suggests a name for the item in [photoPath] using the Anthropic [key], or null
-     * if it couldn't be recognised. Throws [IdentifyException] if the request fails.
+     * Names and classifies the item in [photoPath] using the Anthropic [key], or
+     * returns null if it couldn't be recognised. [tagNames] are reused for its tag.
      */
-    suspend fun identify(photoPath: String, category: Category, key: String): PhotoSuggestion?
+    suspend fun identify(photoPath: String, key: String, tagNames: List<String>): PhotoSuggestion?
+
+    /** Classifies a product known by its barcode-database [name] and [category]. */
+    suspend fun classify(key: String, name: String, category: String?, tagNames: List<String>): Classification?
 
     /** Returns null if the Anthropic key works, otherwise why it doesn't. */
     suspend fun checkAnthropicKey(key: String): String?
 }
 
-/** Asks Claude what the photographed item is. */
+/** Asks Claude what the item is. */
 class ClaudePhotoIdentifier(private val claude: ClaudeVision = ClaudeVision()) : PhotoIdentifier {
 
-    override suspend fun identify(photoPath: String, category: Category, key: String): PhotoSuggestion? {
-        val guess = try {
-            claude.identify(key.trim(), File(photoPath), category)
-        } catch (e: UnauthorizedException) {
-            DebugLog.e("Claude rejected the key", e)
-            throw IdentifyException("Anthropic rejected your key. Check it in Settings.", e)
-        } catch (e: Exception) {
-            DebugLog.e("Claude couldn't identify the photo", e)
-            throw IdentifyException("Couldn't reach Claude.", e)
-        }
-        DebugLog.d("Claude suggested: ${guess?.title} / ${guess?.creator}")
+    override suspend fun identify(photoPath: String, key: String, tagNames: List<String>): PhotoSuggestion? {
+        val guess = ask { claude.identify(key.trim(), File(photoPath), tagNames) }
+        DebugLog.d("Claude suggested: ${guess?.title} / ${guess?.creator} (${guess?.kind}, ${guess?.tag})")
         return guess?.let {
+            val classification = classification(it.kind, it.tag)
             PhotoSuggestion(
                 title = it.title.trim(),
-                author = it.creator.trim().takeIf { author -> category == Category.Book && author.isNotEmpty() },
+                author = it.creator.trim().takeIf { author -> classification.category == Category.Book && author.isNotEmpty() },
+                classification = classification,
             )
         }
     }
 
+    override suspend fun classify(key: String, name: String, category: String?, tagNames: List<String>): Classification? {
+        val guess = ask { claude.classify(key.trim(), name, category, tagNames) }
+        DebugLog.d("Claude classified \"$name\" as ${guess?.kind} (${guess?.tag})")
+        return guess?.let { classification(it.kind, it.tag) }
+    }
+
     override suspend fun checkAnthropicKey(key: String): String? = claude.checkKey(key.trim())
+
+    private suspend fun <T> ask(call: suspend () -> T): T = try {
+        call()
+    } catch (e: UnauthorizedException) {
+        DebugLog.e("Claude rejected the key", e)
+        throw IdentifyException("Anthropic rejected your key. Check it in Settings.", e)
+    } catch (e: Exception) {
+        DebugLog.e("Couldn't reach Claude", e)
+        throw IdentifyException("Couldn't reach Claude.", e)
+    }
+}
+
+/** Maps Claude's "movie" / "book" / "other" and tag to a [Classification]. */
+internal fun classification(kind: String, tag: String): Classification {
+    val category = when (kind.trim().lowercase()) {
+        "movie" -> Category.Movie
+        "book" -> Category.Book
+        else -> Category.Misc
+    }
+    return Classification(category, tag.trim().takeIf { category == Category.Misc && it.isNotEmpty() })
 }

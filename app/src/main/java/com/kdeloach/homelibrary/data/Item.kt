@@ -35,26 +35,29 @@ data class Item(
     val tmdbType: String? = null,
     /** Free-form notes from the user. */
     val notes: String? = null,
-    /** [Category] key; null for items saved before categories existed, which are movies. */
+    /** [Category] key: what the item was identified as. */
     val category: String? = null,
     /** Author, for books. */
     val author: String? = null,
 )
 
-/** Which tab an item lives in; decides how it's looked up. */
-enum class Category(val key: String, val label: String) {
-    /** Barcode database, then TMDB. */
-    Movie("movie", "Movies"),
+/**
+ * What an item was identified as. Decides its tab, how it's looked up and the
+ * tag it starts with ([tagName], for movies and books).
+ */
+enum class Category(val key: String, val label: String, val tagName: String?) {
+    /** TMDB for title and poster. */
+    Movie("movie", "Movies", "Movies"),
 
-    /** Open Library by ISBN, then the barcode database. */
-    Book("book", "Books"),
+    /** Open Library, then Google Books. */
+    Book("book", "Books", "Books"),
 
-    /** Barcode database only: product name and photos. */
-    Misc("misc", "Misc"),
+    /** Anything else: product name and photos from the barcode database. */
+    Misc("misc", "Other", null),
     ;
 
     companion object {
-        fun of(key: String?): Category = entries.firstOrNull { it.key == key } ?: Movie
+        fun of(key: String?): Category = entries.firstOrNull { it.key == key } ?: Misc
     }
 }
 

@@ -33,6 +33,8 @@ sealed interface MetadataResult {
         val author: String? = null,
         /** Other covers to try, in order, if [coverUrl] can't be saved. */
         val moreCoverUrls: List<String> = emptyList(),
+        /** The barcode database's category for the product, e.g. "Media > DVDs & Videos". */
+        val productCategory: String? = null,
     ) : MetadataResult
 
     data class NotFound(val message: String) : MetadataResult
@@ -206,6 +208,7 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
                     tmdbType = null,
                     query = upc.name.trim(),
                     boxArtUrls = upc.images,
+                    productCategory = upc.category,
                 )
                 is UpcOutcome.Failed -> upc.result
             }
@@ -352,7 +355,7 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
     }
 
     private sealed interface UpcOutcome {
-        data class Name(val name: String, val images: List<String>) : UpcOutcome
+        data class Name(val name: String, val images: List<String>, val category: String?) : UpcOutcome
         data class Failed(val result: MetadataResult) : UpcOutcome
     }
 
@@ -364,7 +367,11 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
                 val product = json.decodeFromString<UpcResponse>(response.body)
                     .items.firstOrNull { !it.title.isNullOrBlank() }
                 if (product?.title != null) {
-                    UpcOutcome.Name(product.title, product.images.mapNotNull(::secureImageUrl).distinct())
+                    UpcOutcome.Name(
+                        product.title,
+                        product.images.mapNotNull(::secureImageUrl).distinct(),
+                        product.category?.trim()?.ifBlank { null },
+                    )
                 } else {
                     notFound
                 }
@@ -452,7 +459,11 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
 internal data class UpcResponse(val items: List<UpcItem> = emptyList())
 
 @Serializable
-internal data class UpcItem(val title: String? = null, val images: List<String> = emptyList())
+internal data class UpcItem(
+    val title: String? = null,
+    val images: List<String> = emptyList(),
+    val category: String? = null,
+)
 
 /** Android blocks plain-http downloads, so try retail image links over https. */
 internal fun secureImageUrl(url: String): String? {

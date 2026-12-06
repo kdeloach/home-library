@@ -17,6 +17,7 @@ import com.kdeloach.homelibrary.metadata.TmdbSearchResult
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.settings.MetadataSettings
 import com.kdeloach.homelibrary.settings.SettingsStore
+import com.kdeloach.homelibrary.photo.Classification
 import com.kdeloach.homelibrary.photo.IdentifyException
 import com.kdeloach.homelibrary.photo.PhotoIdentifier
 import com.kdeloach.homelibrary.photo.PhotoSuggestion
@@ -121,9 +122,15 @@ private class FakeTagPhotos : TagPhotoStore {
 private class FakePhotoIdentifier : PhotoIdentifier {
     var suggestion: PhotoSuggestion? = PhotoSuggestion("Dune", "Frank Herbert")
     var failure: String? = null
-    override suspend fun identify(photoPath: String, category: Category, key: String): PhotoSuggestion? {
+    override suspend fun identify(photoPath: String, key: String, tagNames: List<String>): PhotoSuggestion? {
         failure?.let { throw IdentifyException(it) }
         return suggestion
+    }
+    var classification: Classification? = null
+    val classified = mutableListOf<Pair<String, List<String>>>()
+    override suspend fun classify(key: String, name: String, category: String?, tagNames: List<String>): Classification? {
+        classified += name to tagNames
+        return classification
     }
     override suspend fun checkAnthropicKey(key: String): String? = if (key == "good") null else "bad key"
 }
@@ -165,9 +172,12 @@ private class FakeLookup(var result: MetadataResult) : MetadataLookup {
     )
     override suspend fun searchBook(query: String): MetadataResult = titleSearch
     var productResult: MetadataResult = MetadataResult.Found(
-        "HDMI cable 2m", null, null, null, null, "HDMI cable 2m", boxArtUrls = listOf("https://shop/hdmi.jpg"),
+        "The Matrix (1999) [Blu-ray]", null, null, null, null, "The Matrix (1999) [Blu-ray]",
+        boxArtUrls = listOf("https://shop/dead.jpg", "https://shop/case.jpg"),
+        productCategory = "Media > DVDs & Videos",
     )
-    override suspend fun lookupProduct(barcode: String): MetadataResult = productResult
+    val productLookups = mutableListOf<String>()
+    override suspend fun lookupProduct(barcode: String): MetadataResult = productResult.also { productLookups += barcode }
     override suspend fun bookCoversFor(isbn: String): ArtworkResult = ArtworkResult.Found(listOf("https://covers/1.jpg"))
     override suspend fun boxArtFor(barcode: String): ArtworkResult = ArtworkResult.Found(listOf("https://shop/1.jpg"))
 }
@@ -220,8 +230,8 @@ class LibraryViewModelTest {
     private fun scanned() = viewModel.status.value as ScanStatus.Scanned
 
     /** Scans [result] and taps Save. */
-    private fun scanAndSave(result: ScanResult.Success = scan, category: Category = Category.Movie) {
-        viewModel.onScanResult(result, category)
+    private fun scanAndSave(result: ScanResult.Success = scan) {
+        viewModel.onScanResult(result)
         viewModel.saveScan()
     }
 
@@ -232,7 +242,7 @@ class LibraryViewModelTest {
         assertTrue(!scanned().saved)
 
         viewModel.saveScan()
-        assertEquals(Item(1, "883929140855", "UPC-A", "Product", 1_000L, category = "movie"), dao.items.value.single())
+        assertEquals(Item(1, "883929140855", "UPC-A", "Product", 1_000L, category = "misc"), dao.items.value.single())
         assertTrue(scanned().saved)
         assertEquals(LookupState.Disabled, scanned().lookup)
         assertTrue(scanned().isNew)
@@ -240,12 +250,16 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun lookupOnWithoutKey_doesNotLookUp() {
+    fun lookupOnWithoutTmdbKey_namesMovieFromBarcodeDatabase() {
         viewModel.setLookupOn(true)
-        viewModel.onScanResult(scan)
+        scanAndSave()
 
-        assertEquals(LookupState.Disabled, scanned().lookup)
-        assertTrue(lookup.lookedUp.isEmpty())
+        val saved = dao.items.value.single()
+        assertEquals("movie", saved.category)
+        assertEquals("The Matrix", saved.title)
+        assertEquals(1999, saved.year)
+        assertNull(saved.tmdbId)
+        assertTrue(lookup.titleLookups.isEmpty())
     }
 
     @Test
@@ -267,7 +281,7 @@ class LibraryViewModelTest {
 
     @Test
     fun lookupNotFound_keepsItemAndReportsIt() {
-        lookup.result = MetadataResult.NotFound("nope")
+        lookup.productResult = MetadataResult.NotFound("nope")
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
         scanAndSave(scan)
@@ -295,7 +309,7 @@ class LibraryViewModelTest {
         scanAndSave(scan)
         scanAndSave(scan)
 
-        assertEquals(1, lookup.lookedUp.size)
+        assertEquals(1, lookup.productLookups.size)
         assertTrue(scanned().lookup is LookupState.Done)
     }
 
@@ -330,7 +344,7 @@ class LibraryViewModelTest {
         val saved = dao.items.value.single()
         assertEquals("The Matrix Reloaded", saved.title)
         assertEquals("Disc 2 scratched", saved.notes)
-        assertEquals(setOf(ItemTag(1, tagNamed("Bin 3").id)), tagDao.links.value)
+        assertEquals(setOf(ItemTag(1, tagNamed("Bin 3").id), ItemTag(1, tagNamed("Movies").id)), tagDao.links.value)
         assertEquals(setOf(saved.coverPath, saved.boxArtPath), covers.files)
     }
 
@@ -581,14 +595,14 @@ class LibraryViewModelTest {
 
         // The next scan starts with the carried tag.
         viewModel.onScanResult(ScanResult.Success("5051892000001", "EAN-13", "Product"))
-        assertEquals(setOf(bin.id), scanned().draftTagIds)
+        assertEquals(setOf(bin.id), scanned().draftTags.ids)
         viewModel.saveScan()
         assertTrue(ItemTag(2, bin.id) in tagDao.links.value)
 
         // Plain Save, then leaving: nothing carries over.
         viewModel.endScanSession()
         viewModel.onScanResult(ScanResult.Success("5051892000002", "EAN-13", "Product"))
-        assertTrue(scanned().draftTagIds.isEmpty())
+        assertTrue(scanned().draftTags.ids.isEmpty())
     }
 
     @Test
@@ -728,7 +742,7 @@ class LibraryViewModelTest {
     @Test
     fun bookScan_usesOpenLibraryWithoutTmdbKey() {
         viewModel.setLookupOn(true)
-        scanAndSave(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
+        scanAndSave(ScanResult.Success("9780441013593", "EAN-13", "ISBN"))
 
         val saved = dao.items.value.single()
         assertEquals("book", saved.category)
@@ -736,7 +750,7 @@ class LibraryViewModelTest {
         assertEquals("Frank Herbert", saved.author)
         assertEquals("/covers/draft1-poster-1000.jpg", saved.coverPath)
         assertEquals(listOf("9780441013593"), lookup.bookLookups)
-        assertTrue(lookup.lookedUp.isEmpty())
+        assertTrue(lookup.productLookups.isEmpty())
     }
 
     @Test
@@ -747,7 +761,7 @@ class LibraryViewModelTest {
             "Dune", 1965, "https://covers/dune.jpg", null, null, "Dune",
             moreCoverUrls = listOf("https://books.google/dune.jpg"),
         )
-        scanAndSave(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
+        scanAndSave(ScanResult.Success("9780441013593", "EAN-13", "ISBN"))
 
         val saved = dao.items.value.single()
         assertEquals("https://books.google/dune.jpg", saved.coverUrl)
@@ -758,7 +772,7 @@ class LibraryViewModelTest {
     fun bookScan_noUsableCover_keepsNoCoverLink() {
         viewModel.setLookupOn(true)
         covers.brokenUrls += "https://covers/dune.jpg"
-        scanAndSave(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
+        scanAndSave(ScanResult.Success("9780441013593", "EAN-13", "ISBN"))
 
         val saved = dao.items.value.single()
         assertNull(saved.coverUrl)
@@ -768,20 +782,16 @@ class LibraryViewModelTest {
     @Test
     fun miscScan_savesProductPhotoAsArtwork() {
         viewModel.setLookupOn(true)
-        scanAndSave(ScanResult.Success("0123456789012", "UPC-A", "Product"), Category.Misc)
+        lookup.productResult = MetadataResult.Found(
+            "HDMI cable 2m", null, null, null, null, "HDMI cable 2m", boxArtUrls = listOf("https://shop/hdmi.jpg"),
+        )
+        scanAndSave(ScanResult.Success("0123456789012", "UPC-A", "Product"))
 
         val saved = dao.items.value.single()
         assertEquals("misc", saved.category)
         assertEquals("HDMI cable 2m", saved.title)
         assertEquals("https://shop/hdmi.jpg", saved.boxArtUrl)
         assertEquals("/covers/draft1-box-1000.jpg", saved.boxArtPath)
-    }
-
-    @Test
-    fun movieScan_stillNeedsTmdbKey() {
-        viewModel.setLookupOn(true)
-        viewModel.onScanResult(scan, Category.Movie)
-        assertEquals(LookupState.Disabled, scanned().lookup)
     }
 
     @Test
@@ -799,7 +809,7 @@ class LibraryViewModelTest {
     fun photo_suggestionIsShownThenSavedWithPhotoAsPicture() = kotlinx.coroutines.test.runTest(dispatcher) {
         photos.suggestion = PhotoSuggestion("HDMI cable 2m")
         viewModel.setAnthropicKey("good")
-        viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
+        viewModel.identifyPhoto("/item-photos/1.jpg")
         assertEquals(
             PhotoAddState.Suggested(PhotoSuggestion("HDMI cable 2m")),
             viewModel.photoAdd.value!!.state,
@@ -823,13 +833,13 @@ class LibraryViewModelTest {
     fun photo_nothingRecognised_asksToTypeName() = kotlinx.coroutines.test.runTest(dispatcher) {
         photos.suggestion = null
         viewModel.setAnthropicKey("good")
-        viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
+        viewModel.identifyPhoto("/item-photos/1.jpg")
         assertEquals(PhotoAddState.NotFound, viewModel.photoAdd.value!!.state)
     }
 
     @Test
     fun photo_withoutAnthropicKey_asksToTypeName() = kotlinx.coroutines.test.runTest(dispatcher) {
-        viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
+        viewModel.identifyPhoto("/item-photos/1.jpg")
         assertEquals(PhotoAddState.NoKey, viewModel.photoAdd.value!!.state)
     }
 
@@ -837,7 +847,7 @@ class LibraryViewModelTest {
     fun photo_claudeError_isShown() = kotlinx.coroutines.test.runTest(dispatcher) {
         photos.failure = "Couldn't reach Claude."
         viewModel.setAnthropicKey("good")
-        viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
+        viewModel.identifyPhoto("/item-photos/1.jpg")
         assertEquals(PhotoAddState.Failed("Couldn't reach Claude."), viewModel.photoAdd.value!!.state)
     }
 
@@ -845,7 +855,9 @@ class LibraryViewModelTest {
     fun photoBook_isLookedUpByTitleAndPhotoReplaced() = kotlinx.coroutines.test.runTest(dispatcher) {
         viewModel.setLookupOn(true)
         covers.files += "/item-photos/1.jpg"
-        viewModel.identifyPhoto(Category.Book, "/item-photos/1.jpg")
+        viewModel.setAnthropicKey("good")
+        photos.suggestion = PhotoSuggestion("Dune", "Frank Herbert", Classification(Category.Book))
+        viewModel.identifyPhoto("/item-photos/1.jpg")
         viewModel.savePhotoAdd("Dune", "Frank Herbert", "") {}
 
         val saved = dao.items.value.single()
@@ -859,10 +871,103 @@ class LibraryViewModelTest {
 
     @Test
     fun photo_tagsApply() = kotlinx.coroutines.test.runTest(dispatcher) {
-        viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
+        viewModel.identifyPhoto("/item-photos/1.jpg")
         viewModel.createTag("Bin 1") { viewModel.setPhotoTag(it, true) }
         viewModel.savePhotoAdd("Catan", null, "") {}
         assertEquals(setOf(ItemTag(1, 1)), tagDao.links.value)
+    }
+
+    @Test
+    fun identify_movieIsTaggedMoviesOnSave() {
+        scanWithLookup()
+        assertEquals("Movies", scanned().draftTags.newName)
+        assertTrue(tagDao.tags.value.isEmpty())
+
+        viewModel.saveScan()
+        val movies = tagNamed("Movies")
+        assertEquals(setOf(ItemTag(1, movies.id)), tagDao.links.value)
+        assertEquals("movie", dao.items.value.single().category)
+    }
+
+    @Test
+    fun identify_reusesExistingTypeTagIgnoringCase() {
+        viewModel.createTag("movies")
+        scanWithLookup()
+        assertEquals(setOf(1L), scanned().draftTags.ids)
+        viewModel.saveScan()
+        assertEquals(1, tagDao.tags.value.size)
+        assertEquals(setOf(ItemTag(1, 1)), tagDao.links.value)
+    }
+
+    @Test
+    fun identify_otherItemGetsClaudesTag() {
+        viewModel.setLookupOn(true)
+        viewModel.setAnthropicKey("good")
+        viewModel.createTag("Cables")
+        lookup.productResult = MetadataResult.Found("HDMI cable 2m", null, null, null, null, "HDMI cable 2m")
+        photos.classification = Classification(Category.Misc, "cables")
+        scanAndSave()
+
+        assertEquals(listOf("HDMI cable 2m" to listOf("Cables")), photos.classified)
+        val saved = dao.items.value.single()
+        assertEquals("misc", saved.category)
+        assertEquals("HDMI cable 2m", saved.title)
+        assertEquals(setOf(ItemTag(1, 1)), tagDao.links.value)
+    }
+
+    @Test
+    fun identify_withoutClaude_usesBarcodeRules() {
+        viewModel.setLookupOn(true)
+        lookup.productResult = MetadataResult.Found("Cordless drill", null, null, null, null, "Cordless drill")
+        viewModel.onScanResult(scan)
+        assertEquals(Category.Misc, scanned().item.kind)
+        assertTrue(photos.classified.isEmpty())
+        assertEquals(DraftTags(), scanned().draftTags)
+    }
+
+    @Test
+    fun changingType_swapsTypeTagAndLooksUpAgain() {
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        lookup.productResult = MetadataResult.Found("Heat (1995) DVD player edition", null, null, null, null, "x")
+        viewModel.onScanResult(scan)
+        assertEquals(Category.Misc, scanned().item.kind)
+
+        viewModel.setScanType(Category.Movie)
+        assertEquals(Category.Movie, scanned().item.kind)
+        assertEquals("Movies", scanned().draftTags.newName)
+        assertEquals("The Matrix", scanned().item.title)
+        assertEquals(1, lookup.titleLookups.size)
+
+        viewModel.setScanType(Category.Misc)
+        assertNull(scanned().draftTags.newName)
+    }
+
+    @Test
+    fun scanAnother_doesNotCarryTheTypeTag() {
+        scanWithLookup()
+        viewModel.createTag("Bin 3") { viewModel.setScanTag(it, true) }
+        viewModel.scanAnother {}
+        viewModel.onScanResult(ScanResult.Success("5051892000001", "EAN-13", "Product"))
+        assertEquals(setOf(tagNamed("Bin 3").id), scanned().draftTags.carried())
+        assertEquals(setOf(tagNamed("Bin 3").id, tagNamed("Movies").id), scanned().draftTags.ids)
+    }
+
+    @Test
+    fun photo_typeTagComesFromClaude() = kotlinx.coroutines.test.runTest(dispatcher) {
+        viewModel.setAnthropicKey("good")
+        photos.suggestion = PhotoSuggestion("DeWalt drill", classification = Classification(Category.Misc, "Tools"))
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        assertEquals("Tools", viewModel.photoAdd.value!!.tags.newName)
+
+        viewModel.setPhotoType(Category.Book)
+        assertEquals("Books", viewModel.photoAdd.value!!.tags.newName)
+        viewModel.setPhotoType(Category.Misc)
+        assertEquals("Tools", viewModel.photoAdd.value!!.tags.newName)
+
+        viewModel.savePhotoAdd("DeWalt drill", null, "") {}
+        assertEquals(setOf(ItemTag(1, tagNamed("Tools").id)), tagDao.links.value)
+        assertEquals("misc", dao.items.value.single().category)
     }
 
     @Test

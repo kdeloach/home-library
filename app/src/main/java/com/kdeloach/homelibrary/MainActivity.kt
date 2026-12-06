@@ -97,7 +97,7 @@ private fun App(viewModel: LibraryViewModel) {
     var stackText by rememberSaveable { mutableStateOf(Category.Movie.key) }
     val stack = stackText.split('|')
     val top = stack.last()
-    // The tab under everything else; scans are filed under its category.
+    // The tab under everything else.
     val tabCategory = Category.of(stack.first())
     fun push(route: String) {
         if (top != route) stackText = "$stackText|$route"
@@ -121,22 +121,20 @@ private fun App(viewModel: LibraryViewModel) {
     }
     // Camera for adding items without a barcode.
     var photoUri by rememberSaveable { mutableStateOf<String?>(null) }
-    var photoCategory by rememberSaveable { mutableStateOf(Category.Movie.key) }
     val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val uri = photoUri
         photoUri = null
-        if (saved && uri != null) viewModel.startPhotoAdd(Category.of(photoCategory), Uri.parse(uri))
+        if (saved && uri != null) viewModel.startPhotoAdd(Uri.parse(uri))
     }
-    val photo = { category: Category ->
+    val photo = {
         val uri = viewModel.newCameraUri()
         photoUri = uri.toString()
-        photoCategory = category.key
         takePhoto.launch(uri)
     }
 
     val scan = {
         startBarcodeScan(context) { result ->
-            viewModel.onScanResult(result, Category.of(stackText.split('|').first()))
+            viewModel.onScanResult(result)
             // Cancelling keeps you where you were.
             if (result !is ScanResult.Cancelled && stackText.split('|').last() != SCAN) stackText = "$stackText|$SCAN"
         }
@@ -195,11 +193,14 @@ private fun App(viewModel: LibraryViewModel) {
             var pickingPhotoTags by rememberSaveable { mutableStateOf(false) }
             PhotoAddContent(
                 add = photoAdd,
-                onSave = { title, author, notes -> viewModel.savePhotoAdd(title, author, notes, onSaved = openScan) },
-                tags = tags.map { it.tag }.filter { it.id in photoAdd.tagIds },
+                onSave = { title, author, notes, another ->
+                    viewModel.savePhotoAdd(title, author, notes, another, onSaved = if (another) photo else openScan)
+                },
+                tags = photoAdd.tags.chips(tags.map { it.tag }),
+                onTypeChange = viewModel::setPhotoType,
                 onAddTag = { pickingPhotoTags = true },
                 onRemoveTag = { viewModel.setPhotoTag(it.id, false) },
-                onRetake = { photo(photoAdd.category) },
+                onRetake = photo,
                 onCancel = viewModel::cancelPhotoAdd,
                 onOpenSettings = {
                     viewModel.cancelPhotoAdd()
@@ -210,7 +211,7 @@ private fun App(viewModel: LibraryViewModel) {
             if (pickingPhotoTags) {
                 TagPickerSheet(
                     tags = tags,
-                    selected = photoAdd.tagIds,
+                    selected = photoAdd.tags.ids,
                     onToggle = viewModel::setPhotoTag,
                     onCreate = { name -> viewModel.createTag(name) { viewModel.setPhotoTag(it, true) } },
                     onDismiss = { pickingPhotoTags = false },
@@ -248,7 +249,7 @@ private fun App(viewModel: LibraryViewModel) {
                     savedId?.let { viewModel.tagsForItem(it) } ?: flowOf(emptyList<Tag>())
                 }.collectAsStateWithLifecycle(initialValue = emptyList())
                 val scanTags = if (scanned != null && !scanned.saved) {
-                    tags.map { it.tag }.filter { it.id in scanned.draftTagIds }
+                    scanned.draftTags.chips(tags.map { it.tag })
                 } else {
                     savedTags
                 }
@@ -267,6 +268,7 @@ private fun App(viewModel: LibraryViewModel) {
                     onAddTag = { picking = true },
                     onRemoveTag = { viewModel.setScanTag(it.id, false) },
                     onNotesChange = viewModel::setScanNotes,
+                    onTypeChange = viewModel::setScanType,
                 )
                 if (picking) {
                     TagPickerSheet(
@@ -337,7 +339,7 @@ private fun App(viewModel: LibraryViewModel) {
                         onItemClick = { push("$ITEM${it.id}") },
                         modifier = modifier,
                         onItemShown = viewModel::ensureArtwork,
-                        onPhotoClick = { photo(tabCategory) },
+                        onPhotoClick = photo,
                     )
                 }
             }

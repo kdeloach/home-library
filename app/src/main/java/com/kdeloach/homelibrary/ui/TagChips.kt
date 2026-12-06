@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Tag
 
 /** An item's tags as chips (tap one to remove it), plus an "Add tag" chip. */
@@ -58,5 +60,32 @@ fun TagsField(tags: List<Tag>, onAdd: () -> Unit, onRemove: (Tag) -> Unit, modif
     Column(modifier = modifier.fillMaxWidth()) {
         Text("Tags", style = MaterialTheme.typography.titleSmall)
         TagChips(tags = tags, onAdd = onAdd, onRemove = onRemove)
+    }
+}
+
+/** "Type": Movie, Book or Other. Decides the item's tab and how it's looked up. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TypePicker(selected: Category, onSelect: (Category) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text("Type", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Category.entries.forEach { category ->
+                FilterChip(
+                    selected = category == selected,
+                    onClick = { onSelect(category) },
+                    enabled = enabled,
+                    label = {
+                        Text(
+                            when (category) {
+                                Category.Movie -> "Movie"
+                                Category.Book -> "Book"
+                                Category.Misc -> "Other"
+                            },
+                        )
+                    },
+                )
+            }
+        }
     }
 }
