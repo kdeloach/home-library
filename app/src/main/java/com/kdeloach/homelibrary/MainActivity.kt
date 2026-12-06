@@ -214,7 +214,7 @@ private fun App(viewModel: LibraryViewModel) {
                     tags = tags,
                     selected = photoAdd.tags.ids,
                     onToggle = viewModel::setPhotoTag,
-                    onCreate = { name -> viewModel.createTag(name) { viewModel.setPhotoTag(it, true) } },
+                    onCreate = { name, parentId -> viewModel.createTag(name, parentId) { viewModel.setPhotoTag(it, true) } },
                     onDismiss = { pickingPhotoTags = false },
                 )
             }
@@ -275,7 +275,7 @@ private fun App(viewModel: LibraryViewModel) {
                         tags = tags,
                         selected = scanTags.map { it.id }.toSet(),
                         onToggle = viewModel::setScanTag,
-                        onCreate = { name -> viewModel.createTag(name) { viewModel.setScanTag(it, true) } },
+                        onCreate = { name, parentId -> viewModel.createTag(name, parentId) { viewModel.setScanTag(it, true) } },
                         onDismiss = { picking = false },
                     )
                 }
@@ -308,7 +308,7 @@ private fun App(viewModel: LibraryViewModel) {
                         tags = tags,
                         selected = itemTags.map { it.id }.toSet(),
                         onToggle = { tagId, on -> viewModel.setItemTag(id, tagId, on) },
-                        onCreate = { name -> viewModel.createTag(name) { viewModel.setItemTag(id, it, true) } },
+                        onCreate = { name, parentId -> viewModel.createTag(name, parentId) { viewModel.setItemTag(id, it, true) } },
                         onDismiss = { picking = false },
                     )
                 }
