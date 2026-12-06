@@ -108,7 +108,7 @@ fun FullImageDialog(item: Item, onDismiss: () -> Unit) {
     val model = remember(item.boxArtPath, item.boxArtUrl, item.coverPath, item.coverUrl) { coverImageModel(item) }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    val zoom = rememberTransformableState { zoomChange, panChange, _ ->
+    val zoom = rememberTransformableState { _: Offset, zoomChange: Float, panChange: Offset, _: Float ->
         scale = (scale * zoomChange).coerceIn(1f, 5f)
         offset = if (scale == 1f) Offset.Zero else offset + panChange
     }
