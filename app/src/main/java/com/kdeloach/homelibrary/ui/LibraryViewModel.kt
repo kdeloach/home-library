@@ -37,8 +37,6 @@ import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagWithCount
 import com.kdeloach.homelibrary.photo.Classification
 import com.kdeloach.homelibrary.photo.IdentifyException
-import com.kdeloach.homelibrary.photo.guessCategory
-import com.kdeloach.homelibrary.photo.isIsbn
 import com.kdeloach.homelibrary.metadata.cleanProductTitle
 import com.kdeloach.homelibrary.photo.PhotoIdentifier
 import com.kdeloach.homelibrary.photo.PhotoSuggestion
@@ -80,6 +78,8 @@ sealed interface ScanStatus {
         val productName: String? = null,
         /** Claude's tag for an "other" item, reapplied if the type is switched back. */
         val suggestedTag: String? = null,
+        /** Claude wasn't sure what type this is, so the user should check it. */
+        val typeUnsure: Boolean = false,
     ) : ScanStatus
     data class Failed(val message: String) : ScanStatus
     data object Cancelled : ScanStatus
@@ -126,8 +126,10 @@ data class PhotoAdd(
     val photoPath: String? = null,
     val state: PhotoAddState = PhotoAddState.Identifying,
     val saving: Boolean = false,
-    /** What the item was identified as (the user can change it). */
-    val category: Category = Category.Misc,
+    /** What the item was identified as (the user can change it); null until Claude or the user says. */
+    val category: Category? = null,
+    /** Claude wasn't sure what type this is, so the user should check it. */
+    val typeUnsure: Boolean = false,
     val tags: DraftTags = DraftTags(),
     /** Claude's tag for an "other" item, reapplied if the type is switched back. */
     val suggestedTag: String? = null,
@@ -194,7 +196,12 @@ class LibraryViewModel(
     /** The user corrected what the scanned item is: swap its type tag and look it up as that. */
     fun setScanType(category: Category) {
         val scanned = _status.value as? ScanStatus.Scanned ?: return
-        if (scanned.saved || scanned.saving || scanned.item.kind == category) return
+        if (scanned.saved || scanned.saving) return
+        if (scanned.item.category == category.key) {
+            // Confirming Claude's guess.
+            _status.update { s -> if (s is ScanStatus.Scanned && s.key == scanned.key) s.copy(typeUnsure = false) else s }
+            return
+        }
         viewModelScope.launch {
             setType(scanned.key, category, scanned.suggestedTag)
             if (!settings.value.lookupOn || scanned.lookup == LookupState.InProgress) return@launch
@@ -228,7 +235,8 @@ class LibraryViewModel(
         _status.value = scanned.copy(saving = true)
         viewModelScope.launch {
             val id = try {
-                dao.insert(scanned.item)
+                // An item whose type was never picked is filed under Other.
+                dao.insert(scanned.item.copy(category = scanned.item.category ?: Category.Misc.key))
             } catch (e: Exception) {
                 DebugLog.e("Couldn't save scanned item", e)
                 _status.update { s ->
@@ -798,18 +806,21 @@ class LibraryViewModel(
         _photoAdd.update { add -> if (add?.photoPath != path) add else add.copy(state = state) }
         if (state is PhotoAddState.Suggested) {
             val found = state.suggestion.classification
-            applyPhotoType(found.category, found.tag)
+            applyPhotoType(found.category, found.tag, found.sure)
         }
     }
 
     /** The user corrected what the photographed item is. */
     fun setPhotoType(category: Category) {
         val add = _photoAdd.value ?: return
-        if (add.category == category) return
+        if (add.category == category) {
+            _photoAdd.update { it?.copy(typeUnsure = false) }
+            return
+        }
         viewModelScope.launch { applyPhotoType(category, add.suggestedTag) }
     }
 
-    private suspend fun applyPhotoType(category: Category, suggestedTag: String?) {
+    private suspend fun applyPhotoType(category: Category, suggestedTag: String?, sure: Boolean = true) {
         val name = category.tagName ?: suggestedTag
         val existing = name?.let { findTag(it) }
         _photoAdd.update { add ->
@@ -817,6 +828,7 @@ class LibraryViewModel(
                 category = category,
                 tags = add.tags.withType(name, existing),
                 suggestedTag = suggestedTag ?: add.suggestedTag,
+                typeUnsure = !sure,
             )
         }
     }
@@ -841,6 +853,7 @@ class LibraryViewModel(
         val add = _photoAdd.value ?: return
         if (title.isBlank() || add.saving) return
         _photoAdd.value = add.copy(saving = true)
+        val category = add.category ?: Category.Misc
         viewModelScope.launch {
             val item = Item(
                 barcode = "",
@@ -848,8 +861,8 @@ class LibraryViewModel(
                 barcodeType = "Photo",
                 addedAt = clock(),
                 title = title.trim(),
-                author = author?.trim()?.ifBlank { null }.takeIf { add.category == Category.Book },
-                category = add.category.key,
+                author = author?.trim()?.ifBlank { null }.takeIf { category == Category.Book },
+                category = category.key,
                 coverPath = add.photoPath,
                 notes = notes.trim().ifBlank { null },
             )
@@ -861,7 +874,7 @@ class LibraryViewModel(
                 return@launch
             }
             val tags = linkDraftTags(saved.id, add.tags)
-            val lookUp = add.category != Category.Misc && settings.value.lookupEnabledFor(add.category)
+            val lookUp = category != Category.Misc && settings.value.lookupEnabledFor(category)
             if (another) {
                 _carriedTagIds.value = tags.carried()
             } else {
@@ -951,14 +964,12 @@ class LibraryViewModel(
             }
             return
         }
-        // Without a lookup, only the barcode itself says what this is (an ISBN is a book).
-        val guess = guessCategory(result.rawValue, null, null)
+        // The type stays unset until Claude or the user says what this is.
         val draft = Item(
             barcode = result.rawValue,
             barcodeFormat = result.format,
             barcodeType = result.valueType,
             addedAt = clock(),
-            category = guess.key,
         )
         val key = nextDraftKey--
         _status.value = ScanStatus.Scanned(
@@ -969,45 +980,45 @@ class LibraryViewModel(
             draftTags = DraftTags(_carriedTagIds.value),
             key = key,
         )
-        setType(key, guess, null)
         if (current.lookupOn) identifyBarcode(draft, key)
     }
 
-    /** Works out what a barcode is (ISBN, or the barcode database plus Claude or rules), then looks it up. */
+    /** Works out what a barcode is (the barcode database, then Claude's guess), then looks it up. */
     private suspend fun identifyBarcode(item: Item, key: Long) {
-        if (isIsbn(item.barcode)) {
-            setType(key, Category.Book, null)
-            enrich(item.copy(category = Category.Book.key), key, null)
-            return
-        }
         val product = try {
             metadataLookup.lookupProduct(item.barcode)
         } catch (e: Exception) {
             MetadataResult.Error("Lookup failed: ${e.localizedMessage ?: e::class.simpleName}")
         }
         DebugLog.d("Product lookup: $product")
-        if (product !is MetadataResult.Found) {
-            applyLookup(key, item, product.problem()) { it }
+        val found = product as? MetadataResult.Found
+        found?.let { p -> _status.update { s -> if (s is ScanStatus.Scanned && s.key == key) s.copy(productName = p.title) else s } }
+        val classification = classifyBarcode(item.barcode, found)
+        DebugLog.d("Identified ${item.barcode} as $classification")
+        if (classification == null) {
+            // No guess: show what the barcode database knows and let the user pick the type.
+            if (found == null) applyLookup(key, item, product.problem()) { it } else enrich(item, key, found)
             return
         }
-        val classification = classifyProduct(item.barcode, product)
-        DebugLog.d("Identified ${item.barcode} as $classification")
-        setType(key, classification.category, classification.tag)
-        _status.update { s -> if (s is ScanStatus.Scanned && s.key == key) s.copy(productName = product.title) else s }
-        enrich(item.copy(category = classification.category.key), key, product)
+        setType(key, classification.category, classification.tag, classification.sure)
+        // Only books can be looked up by barcode alone (it may be an ISBN); others need the database's name.
+        if (found == null && classification.category != Category.Book) {
+            applyLookup(key, item.copy(category = classification.category.key), product.problem()) { it }
+            return
+        }
+        enrich(item.copy(category = classification.category.key), key, found)
     }
 
-    /** Claude's classification when there's a key, otherwise the barcode rules. */
-    private suspend fun classifyProduct(barcode: String, product: MetadataResult.Found): Classification {
+    /** Claude's best guess at what the barcode is, or null without a key or an answer. */
+    private suspend fun classifyBarcode(barcode: String, product: MetadataResult.Found?): Classification? {
         val key = settings.value.anthropicKey
-        if (key.isNotBlank()) {
-            try {
-                photoIdentifier.classify(key, product.title, product.productCategory, tagNames())?.let { return it }
-            } catch (e: Exception) {
-                DebugLog.e("Claude couldn't classify the product; using barcode rules", e)
-            }
+        if (key.isBlank()) return null
+        return try {
+            photoIdentifier.classify(key, barcode, product?.title, product?.productCategory, tagNames())
+        } catch (e: Exception) {
+            DebugLog.e("Claude couldn't classify the barcode", e)
+            null
         }
-        return Classification(guessCategory(barcode, product.title, product.productCategory))
     }
 
     /**
@@ -1030,10 +1041,12 @@ class LibraryViewModel(
                 } else {
                     fromProduct
                 }
-                Category.Book -> if (isIsbn(item.barcode)) {
-                    metadataLookup.lookupBook(item.barcode)
-                } else {
-                    fromProduct?.let { metadataLookup.searchBook(it.title) as? MetadataResult.Found ?: it }
+                Category.Book -> {
+                    // The barcode may be an ISBN; if the book catalogs don't know it, search by name.
+                    val byBarcode = item.barcode.takeIf { it.isNotBlank() }?.let { metadataLookup.lookupBook(it) }
+                    byBarcode as? MetadataResult.Found
+                        ?: fromProduct?.let { metadataLookup.searchBook(it.title) as? MetadataResult.Found ?: it }
+                        ?: byBarcode
                 }
                 Category.Misc -> fromProduct
             } ?: MetadataResult.NotFound("This barcode isn't in the barcode database.")
@@ -1084,7 +1097,7 @@ class LibraryViewModel(
      * Records what the scan with [key] is: its category and type tag (the
      * category's tag, else [suggestedTag], reusing an existing tag by name).
      */
-    private suspend fun setType(key: Long, category: Category, suggestedTag: String?) {
+    private suspend fun setType(key: Long, category: Category, suggestedTag: String?, sure: Boolean = true) {
         val name = category.tagName ?: suggestedTag
         val existing = name?.let { findTag(it) }
         var savedId: Long? = null
@@ -1095,6 +1108,7 @@ class LibraryViewModel(
                     item = s.item.copy(category = category.key),
                     draftTags = if (s.saved) s.draftTags else s.draftTags.withType(name, existing),
                     suggestedTag = suggestedTag ?: s.suggestedTag,
+                    typeUnsure = !sure,
                 )
             } else {
                 s

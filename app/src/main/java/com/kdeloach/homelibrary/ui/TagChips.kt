@@ -66,9 +66,19 @@ fun TagsField(tags: List<Tag>, onAdd: () -> Unit, onRemove: (Tag) -> Unit, modif
 /** "Type": Movie, Book or Other. Decides the item's tab and how it's looked up. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TypePicker(selected: Category, onSelect: (Category) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun TypePicker(
+    selected: Category?,
+    onSelect: (Category) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    /** Asks the user to choose or check the type, when Claude had no guess or wasn't sure. */
+    prompt: String? = null,
+) {
     Column(modifier = modifier.fillMaxWidth()) {
         Text("Type", style = MaterialTheme.typography.titleSmall)
+        if (prompt != null) {
+            Text(prompt, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Category.entries.forEach { category ->
                 FilterChip(
@@ -88,4 +98,11 @@ fun TypePicker(selected: Category, onSelect: (Category) -> Unit, modifier: Modif
             }
         }
     }
+}
+
+/** The hint above the type chips: pick one if there's no guess, check it if Claude wasn't sure. */
+fun typePrompt(noGuess: Boolean, unsure: Boolean): String? = when {
+    noGuess -> "What is it? Pick a type."
+    unsure -> "Claude isn’t sure. Check the type."
+    else -> null
 }

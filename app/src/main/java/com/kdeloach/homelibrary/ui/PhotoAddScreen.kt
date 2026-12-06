@@ -112,7 +112,7 @@ fun PhotoAddContent(
                 if (!identifying) {
                     OutlinedTextField(
                         state = title,
-                        label = { Text(if (add.category == Category.Misc) "Name" else "Title") },
+                        label = { Text(if (add.category == Category.Movie || add.category == Category.Book) "Title" else "Name") },
                         lineLimits = TextFieldLineLimits.SingleLine,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -124,7 +124,12 @@ fun PhotoAddContent(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    TypePicker(selected = add.category, onSelect = onTypeChange, enabled = !add.saving)
+                    TypePicker(
+                        selected = add.category,
+                        onSelect = onTypeChange,
+                        enabled = !add.saving,
+                        prompt = typePrompt(add.category == null, add.typeUnsure),
+                    )
                 }
                 TagsField(tags, onAddTag, onRemoveTag)
                 OutlinedTextField(

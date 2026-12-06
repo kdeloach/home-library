@@ -5,8 +5,12 @@ import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.debug.DebugLog
 import java.io.File
 
-/** What an item was identified as: its [category] and, for other items, a [tag] for its sort. */
-data class Classification(val category: Category, val tag: String? = null)
+/**
+ * Claude's best guess at what an item is: its [category] and, for other items,
+ * a [tag] for its sort. [sure] is false when it could be more than one type,
+ * so the user should check.
+ */
+data class Classification(val category: Category, val tag: String? = null, val sure: Boolean = true)
 
 /** A suggested name and type for an item photographed without a barcode. */
 data class PhotoSuggestion(
@@ -26,8 +30,8 @@ interface PhotoIdentifier {
      */
     suspend fun identify(photoPath: String, key: String, tagNames: List<String>): PhotoSuggestion?
 
-    /** Classifies a product known by its barcode-database [name] and [category]. */
-    suspend fun classify(key: String, name: String, category: String?, tagNames: List<String>): Classification?
+    /** Classifies an item from its [barcode] and, if the barcode database knows it, its [name] and [category]. */
+    suspend fun classify(key: String, barcode: String, name: String?, category: String?, tagNames: List<String>): Classification?
 
     /** Returns null if the Anthropic key works, otherwise why it doesn't. */
     suspend fun checkAnthropicKey(key: String): String?
@@ -40,7 +44,7 @@ class ClaudePhotoIdentifier(private val claude: ClaudeVision = ClaudeVision()) :
         val guess = ask { claude.identify(key.trim(), File(photoPath), tagNames) }
         DebugLog.d("Claude suggested: ${guess?.title} / ${guess?.creator} (${guess?.kind}, ${guess?.tag})")
         return guess?.let {
-            val classification = classification(it.kind, it.tag)
+            val classification = classification(it.kind, it.tag, it.sure)
             PhotoSuggestion(
                 title = it.title.trim(),
                 author = it.creator.trim().takeIf { author -> classification.category == Category.Book && author.isNotEmpty() },
@@ -49,10 +53,16 @@ class ClaudePhotoIdentifier(private val claude: ClaudeVision = ClaudeVision()) :
         }
     }
 
-    override suspend fun classify(key: String, name: String, category: String?, tagNames: List<String>): Classification? {
-        val guess = ask { claude.classify(key.trim(), name, category, tagNames) }
-        DebugLog.d("Claude classified \"$name\" as ${guess?.kind} (${guess?.tag})")
-        return guess?.let { classification(it.kind, it.tag) }
+    override suspend fun classify(
+        key: String,
+        barcode: String,
+        name: String?,
+        category: String?,
+        tagNames: List<String>,
+    ): Classification? {
+        val guess = ask { claude.classify(key.trim(), barcode, name, category, tagNames) }
+        DebugLog.d("Claude classified $barcode \"$name\" as ${guess?.kind} (${guess?.tag}, sure: ${guess?.sure})")
+        return guess?.let { classification(it.kind, it.tag, it.sure) }
     }
 
     override suspend fun checkAnthropicKey(key: String): String? = claude.checkKey(key.trim())
@@ -69,11 +79,11 @@ class ClaudePhotoIdentifier(private val claude: ClaudeVision = ClaudeVision()) :
 }
 
 /** Maps Claude's "movie" / "book" / "other" and tag to a [Classification]. */
-internal fun classification(kind: String, tag: String): Classification {
+internal fun classification(kind: String, tag: String, sure: Boolean = true): Classification {
     val category = when (kind.trim().lowercase()) {
         "movie" -> Category.Movie
         "book" -> Category.Book
         else -> Category.Misc
     }
-    return Classification(category, tag.trim().takeIf { category == Category.Misc && it.isNotEmpty() })
+    return Classification(category, tag.trim().takeIf { category == Category.Misc && it.isNotEmpty() }, sure)
 }

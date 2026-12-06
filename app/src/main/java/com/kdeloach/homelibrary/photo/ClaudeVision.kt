@@ -29,15 +29,21 @@ class PhotoGuess {
 
     /** For other items, a tag naming what sort of thing it is; otherwise empty. */
     var tag: String = ""
+
+    /** False when the item could reasonably be more than one kind. */
+    var sure: Boolean = true
 }
 
-/** Claude's answer about a product name from the barcode database. */
+/** Claude's answer about a barcode. */
 class ProductGuess {
     /** "movie", "book" or "other". */
     var kind: String = ""
 
     /** For other items, a tag naming what sort of thing it is; otherwise empty. */
     var tag: String = ""
+
+    /** False when the item could reasonably be more than one kind. */
+    var sure: Boolean = true
 }
 
 /** Asks Claude Haiku what an item is. */
@@ -83,11 +89,15 @@ class ClaudeVision {
             ?.takeIf { it.found && it.title.isNotBlank() }
     }
 
-    /** Classifies a product from its barcode-database [name] and [category]. */
-    suspend fun classify(key: String, name: String, category: String?, tagNames: List<String>): ProductGuess? =
+    /** Classifies an item from its [barcode] and, if known, its barcode-database [name] and [category]. */
+    suspend fun classify(key: String, barcode: String, name: String?, category: String?, tagNames: List<String>): ProductGuess? =
         withContext(Dispatchers.IO) {
-            val prompt = "A barcode on an item in someone's home collection is listed in a product database as " +
-                "\"$name\"" + (category?.let { " in the category \"$it\"" } ?: "") + ". " +
+            val listing = if (name == null) {
+                "A product database doesn't know it."
+            } else {
+                "A product database lists it as \"$name\"" + (category?.let { " in the category \"$it\"" } ?: "") + "."
+            }
+            val prompt = "An item in someone's home collection has the barcode $barcode. $listing " +
                 KIND_AND_TAG + tagList(tagNames)
             val params = MessageCreateParams.builder()
                 .model(MODEL)
@@ -120,6 +130,7 @@ class ClaudeVision {
         const val KIND_AND_TAG = "Set kind to \"movie\" for a film or TV show on disc, \"book\" for a book, " +
             "otherwise \"other\". For other items, set tag to a short plural name for what sort of thing it is " +
             "(for example Tools, Board games, Furniture), using one of the user's existing tags when one fits; " +
-            "for movies and books leave tag empty."
+            "for movies and books leave tag empty. Give your best guess, but set sure to false if it could " +
+            "reasonably be more than one kind, so the user checks it."
     }
 }

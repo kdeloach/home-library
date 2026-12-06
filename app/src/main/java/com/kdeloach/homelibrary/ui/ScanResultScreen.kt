@@ -79,9 +79,11 @@ fun ScanResultContent(
                     ScannedItem(status, canPickMatch, onPickMatch, onOpenSettings)
                     if (!status.saved) {
                         TypePicker(
-                            selected = status.item.kind,
+                            selected = status.item.category?.let { Category.of(it) },
                             onSelect = onTypeChange,
                             enabled = !status.saving && status.lookup != LookupState.InProgress,
+                            prompt = typePrompt(status.item.category == null, status.typeUnsure)
+                                .takeIf { status.lookup != LookupState.InProgress },
                         )
                     }
                     TagsField(tags, onAddTag, onRemoveTag)

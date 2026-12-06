@@ -139,9 +139,15 @@ private class FakePhotoIdentifier : PhotoIdentifier {
         failure?.let { throw IdentifyException(it) }
         return suggestion
     }
-    var classification: Classification? = null
-    val classified = mutableListOf<Pair<String, List<String>>>()
-    override suspend fun classify(key: String, name: String, category: String?, tagNames: List<String>): Classification? {
+    var classification: Classification? = Classification(Category.Movie)
+    val classified = mutableListOf<Pair<String?, List<String>>>()
+    override suspend fun classify(
+        key: String,
+        barcode: String,
+        name: String?,
+        category: String?,
+        tagNames: List<String>,
+    ): Classification? {
         classified += name to tagNames
         return classification
     }
@@ -242,6 +248,12 @@ class LibraryViewModelTest {
 
     private fun scanned() = viewModel.status.value as ScanStatus.Scanned
 
+    /** Sets an Anthropic key so Claude (the fake) classifies scans as [classification]. */
+    private fun useClaude(classification: Classification? = Classification(Category.Movie)) {
+        viewModel.setAnthropicKey("good")
+        photos.classification = classification
+    }
+
     /** Scans [result] and taps Save. */
     private fun scanAndSave(result: ScanResult.Success = scan) {
         viewModel.onScanResult(result)
@@ -265,6 +277,7 @@ class LibraryViewModelTest {
     @Test
     fun lookupOnWithoutTmdbKey_namesMovieFromBarcodeDatabase() {
         viewModel.setLookupOn(true)
+        useClaude()
         scanAndSave()
 
         val saved = dao.items.value.single()
@@ -279,6 +292,7 @@ class LibraryViewModelTest {
     fun lookupEnabled_fillsInTitleAndCover() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         scanAndSave(scan)
 
         val saved = dao.items.value.single()
@@ -297,6 +311,7 @@ class LibraryViewModelTest {
         lookup.productResult = MetadataResult.NotFound("nope")
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         scanAndSave(scan)
 
         assertNull(dao.items.value.single().title)
@@ -308,6 +323,7 @@ class LibraryViewModelTest {
         scanAndSave(scan)
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         scanAndSave(scan)
 
         assertEquals(1, dao.items.value.size)
@@ -319,6 +335,7 @@ class LibraryViewModelTest {
     fun duplicateScanWithTitle_doesNotLookUpAgain() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         scanAndSave(scan)
         scanAndSave(scan)
 
@@ -330,6 +347,7 @@ class LibraryViewModelTest {
     fun preview_isLookedUpButNotSaved_andDiscardDeletesItsArtwork() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         viewModel.onScanResult(scan)
 
         assertTrue(dao.items.value.isEmpty())
@@ -345,6 +363,7 @@ class LibraryViewModelTest {
     fun preview_notesTagsAndMatchAreSavedWithIt() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         viewModel.onScanResult(scan)
         viewModel.createTag("Bin 3") { viewModel.setScanTag(it, true) }
         viewModel.setScanNotes("Disc 2 scratched")
@@ -394,6 +413,7 @@ class LibraryViewModelTest {
         covers.failDownloads = true
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         scanAndSave(scan)
 
         val saved = dao.items.value.single()
@@ -406,6 +426,7 @@ class LibraryViewModelTest {
     fun delete_removesSavedCover() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         scanAndSave(scan)
         viewModel.delete(dao.items.value.single())
 
@@ -442,6 +463,7 @@ class LibraryViewModelTest {
 
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         lookup.result = MetadataResult.NotFound("no")
         viewModel.ensureArtwork(sample)
         viewModel.ensureArtwork(sample)
@@ -452,6 +474,7 @@ class LibraryViewModelTest {
     fun ensureArtwork_titleLookupFillsPoster() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         val sample = Item(5, "SAMPLE-001", "Sample", "Movie", 0, title = "The Matrix", year = 1999, category = "movie")
         dao.items.value = listOf(sample)
 
@@ -477,6 +500,7 @@ class LibraryViewModelTest {
     private fun scanWithLookup() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         scanAndSave(scan)
     }
 
@@ -668,6 +692,7 @@ class LibraryViewModelTest {
         dao.items.value = listOf(Item(1, scan.rawValue, "UPC-A", "Product", 0, notes = "Shelf B"))
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         scanAndSave(scan)
         assertEquals("The Matrix", dao.items.value.single().title)
         assertEquals("Shelf B", dao.items.value.single().notes)
@@ -811,6 +836,7 @@ class LibraryViewModelTest {
     @Test
     fun bookScan_usesOpenLibraryWithoutTmdbKey() {
         viewModel.setLookupOn(true)
+        useClaude(Classification(Category.Book))
         scanAndSave(ScanResult.Success("9780441013593", "EAN-13", "ISBN"))
 
         val saved = dao.items.value.single()
@@ -819,12 +845,12 @@ class LibraryViewModelTest {
         assertEquals("Frank Herbert", saved.author)
         assertEquals("/covers/draft1-poster-1000.jpg", saved.coverPath)
         assertEquals(listOf("9780441013593"), lookup.bookLookups)
-        assertTrue(lookup.productLookups.isEmpty())
     }
 
     @Test
     fun bookScan_blankCover_triesNextCover() {
         viewModel.setLookupOn(true)
+        useClaude(Classification(Category.Book))
         covers.brokenUrls += "https://covers/dune.jpg"
         lookup.bookResult = MetadataResult.Found(
             "Dune", 1965, "https://covers/dune.jpg", null, null, "Dune",
@@ -840,6 +866,7 @@ class LibraryViewModelTest {
     @Test
     fun bookScan_noUsableCover_keepsNoCoverLink() {
         viewModel.setLookupOn(true)
+        useClaude(Classification(Category.Book))
         covers.brokenUrls += "https://covers/dune.jpg"
         scanAndSave(ScanResult.Success("9780441013593", "EAN-13", "ISBN"))
 
@@ -950,6 +977,7 @@ class LibraryViewModelTest {
     fun identify_movieIsTaggedMoviesOnSave() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         viewModel.onScanResult(scan)
         assertEquals("Movies", scanned().draftTags.newName)
         assertTrue(tagDao.tags.value.isEmpty())
@@ -987,20 +1015,71 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun identify_withoutClaude_usesBarcodeRules() {
+    fun identify_withoutClaude_userPicksType() {
         viewModel.setLookupOn(true)
-        lookup.productResult = MetadataResult.Found("Cordless drill", null, null, null, null, "Cordless drill")
-        viewModel.onScanResult(scan)
-        assertEquals(Category.Misc, scanned().item.kind)
+        lookup.productResult = MetadataResult.Found("The Matrix [Blu-ray]", null, null, null, null, "The Matrix [Blu-ray]")
+        viewModel.onScanResult(ScanResult.Success("9780441013593", "EAN-13", "ISBN"))
+        // No rules: even a disc name or an ISBN isn't typed without Claude.
+        assertNull(scanned().item.category)
+        assertEquals("The Matrix [Blu-ray]", scanned().item.title)
         assertTrue(photos.classified.isEmpty())
+        assertTrue(lookup.bookLookups.isEmpty())
         assertEquals(DraftTags(), scanned().draftTags)
+
+        viewModel.saveScan()
+        assertEquals("misc", dao.items.value.single().category)
+    }
+
+    @Test
+    fun identify_claudeUnsure_asksUserToCheck() {
+        viewModel.setLookupOn(true)
+        useClaude(Classification(Category.Book, sure = false))
+        viewModel.onScanResult(scan)
+        assertEquals("book", scanned().item.category)
+        assertTrue(scanned().typeUnsure)
+
+        viewModel.setScanType(Category.Book)
+        assertTrue(!scanned().typeUnsure)
+        assertEquals("book", scanned().item.category)
+    }
+
+    @Test
+    fun identify_unknownBarcode_isStillAskedOfClaude() {
+        viewModel.setLookupOn(true)
+        useClaude(Classification(Category.Book))
+        lookup.productResult = MetadataResult.NotFound("not in database")
+        viewModel.onScanResult(ScanResult.Success("9780441013593", "EAN-13", "ISBN"))
+        assertEquals(listOf(null to emptyList<String>()), photos.classified)
+        assertEquals("book", scanned().item.category)
+        assertEquals("Dune", scanned().item.title)
+    }
+
+    @Test
+    fun photo_claudeUnsure_asksUserToCheck() = kotlinx.coroutines.test.runTest(dispatcher) {
+        viewModel.setAnthropicKey("good")
+        photos.suggestion = PhotoSuggestion("Dune", classification = Classification(Category.Movie, sure = false))
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        assertEquals(Category.Movie, viewModel.photoAdd.value!!.category)
+        assertTrue(viewModel.photoAdd.value!!.typeUnsure)
+        viewModel.setPhotoType(Category.Book)
+        assertTrue(!viewModel.photoAdd.value!!.typeUnsure)
+    }
+
+    @Test
+    fun photo_withoutClaude_hasNoType() = kotlinx.coroutines.test.runTest(dispatcher) {
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        assertNull(viewModel.photoAdd.value!!.category)
+        viewModel.savePhotoAdd("Catan", null, "") {}
+        assertEquals("misc", dao.items.value.single().category)
     }
 
     @Test
     fun changingType_swapsTypeTagAndLooksUpAgain() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
+        useClaude()
         lookup.productResult = MetadataResult.Found("Heat (1995) DVD player edition", null, null, null, null, "x")
+        photos.classification = Classification(Category.Misc)
         viewModel.onScanResult(scan)
         assertEquals(Category.Misc, scanned().item.kind)
 
