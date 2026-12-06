@@ -4,7 +4,7 @@ import com.kdeloach.homelibrary.data.Item
 
 enum class SortKey { Title, Year, Added }
 
-/** Items matching [query] (title, year or barcode), sorted by [key]. */
+/** Items matching [query] (title, author, notes, year or barcode), sorted by [key]. */
 fun filterAndSort(items: List<Item>, query: String, key: SortKey, ascending: Boolean): List<Item> {
     val q = query.trim().lowercase()
     val matching = if (q.isEmpty()) {
@@ -12,6 +12,7 @@ fun filterAndSort(items: List<Item>, query: String, key: SortKey, ascending: Boo
     } else {
         items.filter { item ->
             item.title?.lowercase()?.contains(q) == true ||
+                item.author?.lowercase()?.contains(q) == true ||
                 item.barcode.contains(q) ||
                 item.notes?.lowercase()?.contains(q) == true ||
                 item.year?.toString()?.contains(q) == true

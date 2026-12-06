@@ -78,7 +78,7 @@ fun SettingsContent(
             Column(modifier = Modifier.weight(1f)) {
                 Text("Look up title and cover art", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Uses TMDB to fill in the title, year and poster after a scan.",
+                    "Fills in the title and a picture after a scan. Movies also need a TMDB key.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -98,7 +98,7 @@ fun SettingsContent(
 
         if (settings.lookupOn && settings.tmdbKey.isBlank()) {
             Text(
-                "Add a TMDB key to start looking up titles.",
+                "Add a TMDB key to look up movies. Books and Misc work without one.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -137,8 +137,11 @@ fun SettingsContent(
 
         Text("How lookups work", style = MaterialTheme.typography.titleSmall)
         Text(
-            "The barcode is sent to UPCitemdb to find the product name (free, about 100 lookups a day), " +
-                "then the name is searched on TMDB for the title, year and poster.",
+            "Movies: the barcode is sent to UPCitemdb to find the product name (free, about 100 lookups " +
+                "a day), then the name is searched on TMDB for the title, year and poster.\n" +
+                "Books: the ISBN is looked up on Open Library for the title, author and cover, falling back " +
+                "to UPCitemdb.\n" +
+                "Misc: UPCitemdb's product name and photo.",
             style = MaterialTheme.typography.bodyMedium,
         )
         HorizontalDivider()

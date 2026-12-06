@@ -35,7 +35,30 @@ data class Item(
     val tmdbType: String? = null,
     /** Free-form notes from the user. */
     val notes: String? = null,
+    /** [Category] key; null for items saved before categories existed, which are movies. */
+    val category: String? = null,
+    /** Author, for books. */
+    val author: String? = null,
 )
+
+/** Which tab an item lives in; decides how it's looked up. */
+enum class Category(val key: String, val label: String) {
+    /** Barcode database, then TMDB. */
+    Movie("movie", "Movies"),
+
+    /** Open Library by ISBN, then the barcode database. */
+    Book("book", "Books"),
+
+    /** Barcode database only: product name and photos. */
+    Misc("misc", "Misc"),
+    ;
+
+    companion object {
+        fun of(key: String?): Category = entries.firstOrNull { it.key == key } ?: Movie
+    }
+}
+
+val Item.kind: Category get() = Category.of(category)
 
 /**
  * What to show as the item's cover: box art first, then the poster; a saved

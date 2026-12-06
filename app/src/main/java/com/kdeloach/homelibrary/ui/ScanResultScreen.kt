@@ -34,7 +34,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Item
+import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 
@@ -120,12 +122,13 @@ private fun ScannedItem(
         item = item,
         placeholder = if (status.lookup == LookupState.InProgress) "Finding cover art…" else "No cover art",
         modifier = Modifier
-            .width(200.dp)
-            .aspectRatio(COVER_ASPECT)
+            .width(if (item.kind == Category.Misc) 220.dp else 200.dp)
+            .aspectRatio(tileAspect(item.kind))
             .shadow(6.dp, RoundedCornerShape(4.dp)),
     )
     if (item.title != null) {
         Text(titleWithYear(item), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        item.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
         SelectionContainer {
             Text(
                 listOfNotNull(
@@ -153,7 +156,13 @@ private fun ScannedItem(
             Text("Looking up title…", style = MaterialTheme.typography.bodyMedium)
         }
         LookupState.Disabled -> {
-            Note("Want the title and cover art? Turn on online lookup with a free TMDB key in Settings.")
+            Note(
+                if (item.kind == Category.Movie) {
+                    "Want the title and cover art? Turn on online lookup with a free TMDB key in Settings."
+                } else {
+                    "Want the title and a picture? Turn on online lookup in Settings."
+                },
+            )
             OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open settings") }
         }
         is LookupState.Done -> if (canPickMatch) {

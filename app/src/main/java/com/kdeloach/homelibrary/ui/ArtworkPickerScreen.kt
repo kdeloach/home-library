@@ -39,7 +39,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
+import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Item
+import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 
 /** "Choose artwork": pick retail box art or a TMDB poster for an item. */
@@ -66,7 +68,13 @@ fun ArtworkPickerContent(
                 ArtworkChoices.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 is ArtworkChoices.Failed -> PickerMessage(choices.message)
                 is ArtworkChoices.Loaded -> if (choices.urls.isEmpty()) {
-                    PickerMessage("TMDB has no posters for this title.")
+                    PickerMessage(
+                        when (item.kind) {
+                            Category.Movie -> "TMDB has no posters for this title."
+                            Category.Book -> "Open Library has no covers for this book."
+                            Category.Misc -> "The barcode database has no photos of this product."
+                        },
+                    )
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(104.dp),
@@ -77,6 +85,8 @@ fun ArtworkPickerContent(
                         items(choices.urls, key = { it }) { url ->
                             ArtworkTile(
                                 url = url,
+                                aspect = tileAspect(item.kind),
+                                fit = item.kind == Category.Misc,
                                 selected = url == (selected ?: current),
                                 onClick = { selected = url },
                             )
@@ -87,7 +97,11 @@ fun ArtworkPickerContent(
         }
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(
-                picker.error ?: "Posters from TMDB.",
+                picker.error ?: when (item.kind) {
+                    Category.Movie -> "Posters from TMDB."
+                    Category.Book -> "Covers of every edition, from Open Library."
+                    Category.Misc -> "Product photos from the barcode database."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (picker.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -110,12 +124,12 @@ fun ArtworkPickerContent(
 }
 
 @Composable
-private fun ArtworkTile(url: String, selected: Boolean, onClick: () -> Unit) {
+private fun ArtworkTile(url: String, aspect: Float, fit: Boolean, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(4.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(COVER_ASPECT)
+            .aspectRatio(aspect)
             .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
             .padding(if (selected) 5.dp else 0.dp)
             .clip(shape)
@@ -125,7 +139,7 @@ private fun ArtworkTile(url: String, selected: Boolean, onClick: () -> Unit) {
         SubcomposeAsyncImage(
             model = url,
             contentDescription = null,
-            contentScale = ContentScale.Crop,
+            contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
             loading = { Box(Modifier.fillMaxSize()) },
             error = {
                 // Retail image links are often dead.

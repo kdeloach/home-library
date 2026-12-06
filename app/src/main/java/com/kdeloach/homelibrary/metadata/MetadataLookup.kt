@@ -28,6 +28,8 @@ sealed interface MetadataResult {
         val alternatives: List<TmdbMatch> = emptyList(),
         /** Retail product photos (e.g. the Blu-ray case) from the barcode database, best first. */
         val boxArtUrls: List<String> = emptyList(),
+        /** Book author(s), when known. */
+        val author: String? = null,
     ) : MetadataResult
 
     data class NotFound(val message: String) : MetadataResult
@@ -60,6 +62,18 @@ interface MetadataLookup {
 
     /** All TMDB posters for a title. */
     suspend fun postersFor(tmdbId: Long, tmdbType: String, tmdbKey: String): ArtworkResult
+
+    /** Finds a book by ISBN on Open Library, falling back to the barcode database. */
+    suspend fun lookupBook(isbn: String): MetadataResult
+
+    /** Finds a product's name and photos in the barcode database. */
+    suspend fun lookupProduct(barcode: String): MetadataResult
+
+    /** Covers of every edition of the book with this ISBN, on Open Library. */
+    suspend fun bookCoversFor(isbn: String): ArtworkResult
+
+    /** Product photos for [barcode] (repeats the barcode lookup, which has a daily limit). */
+    suspend fun boxArtFor(barcode: String): ArtworkResult
 }
 
 /**
@@ -135,6 +149,100 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         } catch (e: Exception) {
             ArtworkResult.Error("Couldn't reach TMDB: ${e.describe()}")
         }
+    }
+
+    override suspend fun lookupBook(isbn: String): MetadataResult {
+        val openLibrary = try {
+            findOnOpenLibrary(isbn)
+        } catch (e: Exception) {
+            MetadataResult.Error("Couldn't reach Open Library: ${e.describe()}")
+        }
+        if (openLibrary is MetadataResult.Found) return openLibrary
+        // Not on Open Library (or it's down): try the barcode database.
+        return when (val product = lookupProduct(isbn)) {
+            is MetadataResult.Found -> {
+                val clean = cleanProductTitle(product.title)
+                product.copy(title = clean.title, year = clean.year, query = clean.title)
+            }
+            is MetadataResult.NotFound -> openLibrary as? MetadataResult.Error
+                ?: MetadataResult.NotFound("This book isn't on Open Library or in the barcode database.")
+            is MetadataResult.Error -> product
+        }
+    }
+
+    override suspend fun lookupProduct(barcode: String): MetadataResult {
+        if (!barcode.matches(Regex("""\d{8,14}"""))) {
+            return MetadataResult.NotFound("Only product barcodes (UPC/EAN) can be looked up.")
+        }
+        return try {
+            when (val upc = findProductName(barcode)) {
+                is UpcOutcome.Name -> MetadataResult.Found(
+                    title = upc.name.trim(),
+                    year = null,
+                    coverUrl = null,
+                    tmdbId = null,
+                    tmdbType = null,
+                    query = upc.name.trim(),
+                    boxArtUrls = upc.images,
+                )
+                is UpcOutcome.Failed -> upc.result
+            }
+        } catch (e: Exception) {
+            MetadataResult.Error("Couldn't reach the barcode database: ${e.describe()}")
+        }
+    }
+
+    override suspend fun bookCoversFor(isbn: String): ArtworkResult {
+        val clean = isbn.filter { it.isDigit() || it == 'X' }
+        return try {
+            val edition = http.get("$OPEN_LIBRARY/isbn/$clean.json", OPEN_LIBRARY_HEADERS)
+            if (edition.code == 404) return ArtworkResult.Error("This ISBN isn't on Open Library.")
+            if (edition.code !in 200..299) {
+                return ArtworkResult.Error("Open Library returned an error (HTTP ${edition.code}).")
+            }
+            val book = json.decodeFromString<OlEdition>(edition.body)
+            val ids = book.covers.toMutableList()
+            book.works.firstOrNull()?.key?.let { work ->
+                val editions = http.get("$OPEN_LIBRARY$work/editions.json?limit=100", OPEN_LIBRARY_HEADERS)
+                if (editions.code in 200..299) {
+                    json.decodeFromString<OlEditions>(editions.body).entries.forEach { ids += it.covers }
+                }
+            }
+            // Open Library uses -1 for "no cover".
+            ArtworkResult.Found(ids.filter { it > 0 }.distinct().map(::openLibraryCover))
+        } catch (e: Exception) {
+            ArtworkResult.Error("Couldn't reach Open Library: ${e.describe()}")
+        }
+    }
+
+    override suspend fun boxArtFor(barcode: String): ArtworkResult = when (val product = lookupProduct(barcode)) {
+        is MetadataResult.Found -> ArtworkResult.Found(product.boxArtUrls)
+        is MetadataResult.NotFound -> ArtworkResult.Error(product.message)
+        is MetadataResult.Error -> ArtworkResult.Error(product.message)
+    }
+
+    private suspend fun findOnOpenLibrary(isbn: String): MetadataResult {
+        val clean = isbn.filter { it.isDigit() || it == 'X' }
+        val response = http.get(
+            "$OPEN_LIBRARY/api/books?bibkeys=ISBN:$clean&format=json&jscmd=data",
+            OPEN_LIBRARY_HEADERS,
+        )
+        if (response.code !in 200..299) {
+            return MetadataResult.Error("Open Library returned an error (HTTP ${response.code}).")
+        }
+        val book = json.decodeFromString<Map<String, OlBook>>(response.body).values.firstOrNull()
+            ?: return MetadataResult.NotFound("This ISBN isn't on Open Library.")
+        val title = listOfNotNull(book.title, book.subtitle).joinToString(": ").ifBlank { null }
+            ?: return MetadataResult.NotFound("This ISBN isn't on Open Library.")
+        return MetadataResult.Found(
+            title = title,
+            year = book.publishDate?.let { Regex("""(1[5-9]|20)\d\d""").find(it)?.value?.toInt() },
+            coverUrl = book.cover?.let { it.large ?: it.medium }?.let(::secureImageUrl),
+            tmdbId = null,
+            tmdbType = null,
+            query = title,
+            author = book.authors.mapNotNull { it.name }.joinToString(", ").ifBlank { null },
+        )
     }
 
     private sealed interface UpcOutcome {
@@ -225,6 +333,10 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         const val UPCITEMDB_LOOKUP = "https://api.upcitemdb.com/prod/trial/lookup"
         const val TMDB_API = "https://api.themoviedb.org/3"
         const val TMDB_IMAGES = "https://image.tmdb.org/t/p/w342"
+        const val OPEN_LIBRARY = "https://openlibrary.org"
+
+        // Open Library asks apps to identify themselves.
+        val OPEN_LIBRARY_HEADERS = mapOf("User-Agent" to "HomeLibrary/1.0 (Android app)")
         val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     }
 }
@@ -267,3 +379,29 @@ internal data class TmdbImagesResponse(val posters: List<TmdbImage> = emptyList(
 
 @Serializable
 internal data class TmdbImage(@SerialName("file_path") val filePath: String)
+
+internal fun openLibraryCover(id: Long) = "https://covers.openlibrary.org/b/id/$id-L.jpg"
+
+@Serializable
+internal data class OlBook(
+    val title: String? = null,
+    val subtitle: String? = null,
+    val authors: List<OlAuthor> = emptyList(),
+    @SerialName("publish_date") val publishDate: String? = null,
+    val cover: OlCover? = null,
+)
+
+@Serializable
+internal data class OlAuthor(val name: String? = null)
+
+@Serializable
+internal data class OlCover(val medium: String? = null, val large: String? = null)
+
+@Serializable
+internal data class OlEdition(val covers: List<Long> = emptyList(), val works: List<OlKey> = emptyList())
+
+@Serializable
+internal data class OlKey(val key: String)
+
+@Serializable
+internal data class OlEditions(val entries: List<OlEdition> = emptyList())

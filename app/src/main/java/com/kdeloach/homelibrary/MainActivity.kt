@@ -36,7 +36,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Item
+import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.debug.DebugLog
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.scan.startBarcodeScan
@@ -47,6 +49,7 @@ import com.kdeloach.homelibrary.ui.LibraryContent
 import com.kdeloach.homelibrary.ui.LibraryViewModel
 import com.kdeloach.homelibrary.ui.MatchPickerContent
 import com.kdeloach.homelibrary.ui.ScanResultContent
+import com.kdeloach.homelibrary.ui.ScanStatus
 import com.kdeloach.homelibrary.ui.SettingsContent
 import com.kdeloach.homelibrary.ui.TagDetailContent
 import com.kdeloach.homelibrary.ui.TagPickerSheet
@@ -77,9 +80,8 @@ class MainActivity : ComponentActivity() {
 
 /**
  * Screens, kept as a back stack of route strings so it survives rotation:
- * "library" and "tags" are the bottom-bar tabs; "settings", "scan", "item:ID" and "tag:ID" sit on top.
+ * the category keys ("movie", "book", "misc") and "tags" are the bottom-bar tabs; "settings", "scan", "item:ID" and "tag:ID" sit on top.
  */
-private const val LIBRARY = "library"
 private const val TAGS = "tags"
 private const val SETTINGS = "settings"
 private const val SCAN = "scan"
@@ -89,9 +91,11 @@ private const val TAG = "tag:"
 @Composable
 private fun App(viewModel: LibraryViewModel) {
     val context = LocalContext.current
-    var stackText by rememberSaveable { mutableStateOf(LIBRARY) }
+    var stackText by rememberSaveable { mutableStateOf(Category.Movie.key) }
     val stack = stackText.split('|')
     val top = stack.last()
+    // The tab under everything else; scans are filed under its category.
+    val tabCategory = Category.of(stack.first())
     fun push(route: String) {
         if (top != route) stackText = "$stackText|$route"
     }
@@ -109,7 +113,7 @@ private fun App(viewModel: LibraryViewModel) {
 
     val scan = {
         startBarcodeScan(context) { result ->
-            viewModel.onScanResult(result)
+            viewModel.onScanResult(result, Category.of(stackText.split('|').first()))
             // Cancelling keeps you where you were.
             if (result !is ScanResult.Cancelled && stackText.split('|').last() != SCAN) stackText = "$stackText|$SCAN"
         }
@@ -124,12 +128,23 @@ private fun App(viewModel: LibraryViewModel) {
         bottomBar = {
             if (picker == null && artPicker == null && stack.size == 1) {
                 NavigationBar {
-                    NavigationBarItem(
-                        selected = top == LIBRARY,
-                        onClick = { stackText = LIBRARY },
-                        icon = { Icon(AppIcons.Library, contentDescription = null) },
-                        label = { Text("Library") },
-                    )
+                    for (category in Category.entries) {
+                        NavigationBarItem(
+                            selected = top == category.key,
+                            onClick = { stackText = category.key },
+                            icon = {
+                                Icon(
+                                    when (category) {
+                                        Category.Movie -> AppIcons.Movie
+                                        Category.Book -> AppIcons.Book
+                                        Category.Misc -> AppIcons.Misc
+                                    },
+                                    contentDescription = null,
+                                )
+                            },
+                            label = { Text(category.label) },
+                        )
+                    }
                     NavigationBarItem(
                         selected = top == TAGS,
                         onClick = { stackText = TAGS },
@@ -164,7 +179,7 @@ private fun App(viewModel: LibraryViewModel) {
         }
         when {
             top == SCAN -> BackHandler(onBack = leaveScan)
-            top == TAGS -> BackHandler { stackText = LIBRARY }
+            stack.size == 1 && top != Category.Movie.key -> BackHandler { stackText = Category.Movie.key }
             stack.size > 1 -> BackHandler { pop() }
         }
         when {
@@ -179,7 +194,8 @@ private fun App(viewModel: LibraryViewModel) {
                 var picking by rememberSaveable { mutableStateOf(false) }
                 ScanResultContent(
                     status = scanStatus,
-                    canPickMatch = settings.lookupEnabled,
+                    canPickMatch = settings.lookupEnabled &&
+                        (scanStatus as? ScanStatus.Scanned)?.item?.kind == Category.Movie,
                     onPickMatch = { viewModel.openMatchPicker() },
                     onOpenSettings = { push(SETTINGS) },
                     onScanAnother = scan,
@@ -210,7 +226,7 @@ private fun App(viewModel: LibraryViewModel) {
                     ItemContent(
                         item = shown,
                         tags = itemTags,
-                        canChooseArtwork = settings.lookupEnabled,
+                        canChooseArtwork = settings.lookupEnabledFor(shown.kind),
                         onBack = ::pop,
                         onAddTag = { picking = true },
                         onRemoveTag = { viewModel.setItemTag(id, it.id, false) },
@@ -246,16 +262,21 @@ private fun App(viewModel: LibraryViewModel) {
             )
             else -> {
                 val items by viewModel.items.collectAsStateWithLifecycle()
-                LibraryContent(
-                    items = items,
-                    listView = settings.listView,
-                    onListViewChange = viewModel::setListView,
-                    onScanClick = scan,
-                    onOpenSettings = { push(SETTINGS) },
-                    onItemClick = { push("$ITEM${it.id}") },
-                    modifier = modifier,
-                    onItemShown = viewModel::ensureArtwork,
-                )
+                val tabItems = remember(items, tabCategory) { items.filter { it.kind == tabCategory } }
+                // Each tab gets a fresh search box and sort.
+                key(tabCategory) {
+                    LibraryContent(
+                        category = tabCategory,
+                        items = tabItems,
+                        listView = settings.listView,
+                        onListViewChange = viewModel::setListView,
+                        onScanClick = scan,
+                        onOpenSettings = { push(SETTINGS) },
+                        onItemClick = { push("$ITEM${it.id}") },
+                        modifier = modifier,
+                        onItemShown = viewModel::ensureArtwork,
+                    )
+                }
             }
         }
     }

@@ -28,7 +28,8 @@
 - Artwork is fetched lazily as covers scroll into view (`LibraryViewModel.ensureArtwork`), never in bulk at startup.
 
 ## Project conventions
-- Navigation is a small saveable back stack of route strings in `MainActivity.App` (`library`, `tags`, `settings`, `scan`, `item:ID`, `tag:ID`); the bottom bar shows only on the two tabs.
+- Navigation is a small saveable back stack of route strings in `MainActivity.App` (`movie`, `book`, `misc`, `tags`, `settings`, `scan`, `item:ID`, `tag:ID`); the bottom bar shows only on the four tabs. Scans are filed under the tab at the bottom of the stack.
+- Items have a `Category` (Movies: UPCitemdb then TMDB; Books: Open Library then UPCitemdb; Misc: UPCitemdb only). A null `category` means a movie saved before categories existed.
 - Database changes need a manual `Migration` in `data/AppDatabase.kt` (schemas aren't exported).
 - Kotlin + Jetpack Compose + Material 3; dependency versions live in `gradle/libs.versions.toml`.
 - Package: `com.kdeloach.homelibrary`.

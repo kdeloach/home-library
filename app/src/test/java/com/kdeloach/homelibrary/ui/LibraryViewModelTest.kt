@@ -1,6 +1,7 @@
 package com.kdeloach.homelibrary.ui
 
 import android.net.Uri
+import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.ItemDao
 import com.kdeloach.homelibrary.data.ItemTag
@@ -140,6 +141,17 @@ private class FakeLookup(var result: MetadataResult) : MetadataLookup {
     override suspend fun checkTmdbKey(tmdbKey: String): String? = if (tmdbKey == "good") null else "bad key"
     var posters: ArtworkResult = ArtworkResult.Found(listOf("https://img/p1.jpg", "https://img/p2.jpg"))
     override suspend fun postersFor(tmdbId: Long, tmdbType: String, tmdbKey: String): ArtworkResult = posters
+    var bookResult: MetadataResult = MetadataResult.Found(
+        "Dune", 1965, "https://covers/dune.jpg", null, null, "Dune", author = "Frank Herbert",
+    )
+    val bookLookups = mutableListOf<String>()
+    override suspend fun lookupBook(isbn: String): MetadataResult = bookResult.also { bookLookups += isbn }
+    var productResult: MetadataResult = MetadataResult.Found(
+        "HDMI cable 2m", null, null, null, null, "HDMI cable 2m", boxArtUrls = listOf("https://shop/hdmi.jpg"),
+    )
+    override suspend fun lookupProduct(barcode: String): MetadataResult = productResult
+    override suspend fun bookCoversFor(isbn: String): ArtworkResult = ArtworkResult.Found(listOf("https://covers/1.jpg"))
+    override suspend fun boxArtFor(barcode: String): ArtworkResult = ArtworkResult.Found(listOf("https://shop/1.jpg"))
 }
 
 private class FakeCoverStore : CoverStore {
@@ -192,7 +204,7 @@ class LibraryViewModelTest {
     fun lookupOff_savesItemAndShowsHelp() {
         viewModel.onScanResult(scan)
 
-        assertEquals(Item(1, "883929140855", "UPC-A", "Product", 1_000L), dao.items.value.single())
+        assertEquals(Item(1, "883929140855", "UPC-A", "Product", 1_000L, category = "movie"), dao.items.value.single())
         assertEquals(LookupState.Disabled, scanned().lookup)
         assertTrue(scanned().isNew)
         assertTrue(lookup.lookedUp.isEmpty())
@@ -641,5 +653,49 @@ class LibraryViewModelTest {
         val picker = viewModel.artworkPicker.value!!
         assertTrue(picker.error != null)
         assertTrue(!picker.saving)
+    }
+
+    @Test
+    fun bookScan_usesOpenLibraryWithoutTmdbKey() {
+        viewModel.setLookupOn(true)
+        viewModel.onScanResult(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
+
+        val saved = dao.items.value.single()
+        assertEquals("book", saved.category)
+        assertEquals("Dune", saved.title)
+        assertEquals("Frank Herbert", saved.author)
+        assertEquals("/covers/1.jpg", saved.coverPath)
+        assertEquals(listOf("9780441013593"), lookup.bookLookups)
+        assertTrue(lookup.lookedUp.isEmpty())
+    }
+
+    @Test
+    fun miscScan_savesProductPhotoAsArtwork() {
+        viewModel.setLookupOn(true)
+        viewModel.onScanResult(ScanResult.Success("0123456789012", "UPC-A", "Product"), Category.Misc)
+
+        val saved = dao.items.value.single()
+        assertEquals("misc", saved.category)
+        assertEquals("HDMI cable 2m", saved.title)
+        assertEquals("https://shop/hdmi.jpg", saved.boxArtUrl)
+        assertEquals("/covers/1-box.jpg", saved.boxArtPath)
+    }
+
+    @Test
+    fun movieScan_stillNeedsTmdbKey() {
+        viewModel.setLookupOn(true)
+        viewModel.onScanResult(scan, Category.Movie)
+        assertEquals(LookupState.Disabled, scanned().lookup)
+    }
+
+    @Test
+    fun artworkPicker_offersBookCoversAndProductPhotos() {
+        val book = Item(1, "9780441013593", "EAN-13", "ISBN", 0, category = "book")
+        val misc = Item(2, "0123456789012", "UPC-A", "Product", 0, category = "misc")
+        dao.items.value = listOf(book, misc)
+        viewModel.openArtworkPicker(book)
+        assertEquals(ArtworkChoices.Loaded(listOf("https://covers/1.jpg")), viewModel.artworkPicker.value!!.posters)
+        viewModel.openArtworkPicker(misc)
+        assertEquals(ArtworkChoices.Loaded(listOf("https://shop/1.jpg")), viewModel.artworkPicker.value!!.posters)
     }
 }

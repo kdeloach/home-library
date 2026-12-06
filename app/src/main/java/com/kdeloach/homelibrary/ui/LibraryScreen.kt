@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 
@@ -57,6 +58,7 @@ import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryContent(
+    category: Category,
     items: List<Item>,
     listView: Boolean,
     onListViewChange: (Boolean) -> Unit,
@@ -78,7 +80,7 @@ fun LibraryContent(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp),
             ) {
-                Text("Home Library", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Text(category.label, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                 IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, contentDescription = "Settings") }
             }
             Row(
@@ -87,7 +89,7 @@ fun LibraryContent(
             ) {
                 TextField(
                     state = query,
-                    placeholder = { Text("Search your library") },
+                    placeholder = { Text("Search ${category.label.lowercase()}") },
                     leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
                     trailingIcon = if (queryText.isNotEmpty()) {
                         { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
@@ -120,7 +122,13 @@ fun LibraryContent(
             }
 
             when {
-                items.isEmpty() -> EmptyMessage("No items yet. Tap + to scan a barcode.")
+                items.isEmpty() -> EmptyMessage(
+                    when (category) {
+                        Category.Movie -> "No movies yet. Tap + to scan a barcode."
+                        Category.Book -> "No books yet. Tap + to scan the ISBN barcode on the back."
+                        Category.Misc -> "Nothing here yet. Tap + to scan any product barcode."
+                    },
+                )
                 shown.isEmpty() -> EmptyMessage("Nothing matches “${queryText.trim()}”.")
                 listView -> LibraryTable(
                     items = shown,
@@ -137,7 +145,7 @@ fun LibraryContent(
                     onClick = onItemClick,
                     onShown = onItemShown,
                 )
-                else -> LibraryShelf(items = shown, onClick = onItemClick, onShown = onItemShown)
+                else -> LibraryShelf(aspect = tileAspect(category), items = shown, onClick = onItemClick, onShown = onItemShown)
             }
         }
 
@@ -167,7 +175,7 @@ private fun EmptyMessage(text: String) {
 private val FabClearance = 88.dp
 
 @Composable
-private fun LibraryShelf(items: List<Item>, onClick: (Item) -> Unit, onShown: (Item) -> Unit) {
+private fun LibraryShelf(aspect: Float, items: List<Item>, onClick: (Item) -> Unit, onShown: (Item) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 104.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = FabClearance),
@@ -181,7 +189,7 @@ private fun LibraryShelf(items: List<Item>, onClick: (Item) -> Unit, onShown: (I
                 item = item,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(COVER_ASPECT)
+                    .aspectRatio(aspect)
                     .shadow(4.dp, RoundedCornerShape(4.dp))
                     .clickable { onClick(item) },
             )
@@ -233,7 +241,11 @@ private fun LibraryTable(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        if (item.title != null) item.barcode else item.barcodeFormat,
+                        when {
+                            item.title == null -> item.barcodeFormat
+                            item.author != null -> item.author
+                            else -> item.barcode
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -299,7 +311,7 @@ private val previewItems = listOf("The Matrix" to 1999, "Inception" to 2010, "Ja
 @Composable
 private fun ShelfPreview() {
     HomeLibraryTheme {
-        LibraryContent(previewItems, listView = false, {}, {}, {}, onItemClick = {})
+        LibraryContent(Category.Movie, previewItems, listView = false, {}, {}, {}, onItemClick = {})
     }
 }
 
@@ -307,6 +319,6 @@ private fun ShelfPreview() {
 @Composable
 private fun ListPreview() {
     HomeLibraryTheme {
-        LibraryContent(previewItems, listView = true, {}, {}, {}, onItemClick = {})
+        LibraryContent(Category.Movie, previewItems, listView = true, {}, {}, {}, onItemClick = {})
     }
 }

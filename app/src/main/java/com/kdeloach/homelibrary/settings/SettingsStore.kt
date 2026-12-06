@@ -1,6 +1,7 @@
 package com.kdeloach.homelibrary.settings
 
 import android.content.Context
+import com.kdeloach.homelibrary.data.Category
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,8 +16,12 @@ data class MetadataSettings(
     /** Library shows a list (table) instead of the shelf of covers. */
     val listView: Boolean = false,
 ) {
-    /** Lookups only run when switched on and a key is present. */
+    /** Movie lookups only run when switched on and a TMDB key is present. */
     val lookupEnabled: Boolean get() = lookupOn && tmdbKey.isNotBlank()
+
+    /** Books and Misc need no key, only the switch. */
+    fun lookupEnabledFor(category: Category): Boolean =
+        if (category == Category.Movie) lookupEnabled else lookupOn
 }
 
 interface SettingsStore {

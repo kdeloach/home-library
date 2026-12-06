@@ -11,7 +11,7 @@ import androidx.sqlite.execSQL
 
 // Schema export is off for now; enable it with the Room Gradle plugin's
 // schemaDirectory (and check schemas in) before the first public release.
-@Database(entities = [Item::class, Tag::class, ItemTag::class], version = 5, exportSchema = false)
+@Database(entities = [Item::class, Tag::class, ItemTag::class], version = 6, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
     abstract fun tagDao(): TagDao
@@ -21,7 +21,7 @@ abstract class AppDatabase : RoomDatabase() {
             Room.databaseBuilder<AppDatabase>(context.applicationContext, "home-library.db")
                 // Use the platform's SQLite rather than bundling a copy.
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }
@@ -68,5 +68,13 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
                 "FOREIGN KEY(`tagId`) REFERENCES `tags`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         )
         connection.execSQL("CREATE INDEX IF NOT EXISTS `index_item_tags_tagId` ON `item_tags` (`tagId`)")
+    }
+}
+
+/** Version 6 adds categories (Movies, Books, Misc) and book authors. Existing items stay movies (null). */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE items ADD COLUMN category TEXT")
+        connection.execSQL("ALTER TABLE items ADD COLUMN author TEXT")
     }
 }

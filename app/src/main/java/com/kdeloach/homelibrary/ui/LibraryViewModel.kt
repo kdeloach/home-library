@@ -2,7 +2,9 @@ package com.kdeloach.homelibrary.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Item
+import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.data.ItemDao
 import com.kdeloach.homelibrary.debug.DebugLog
 import com.kdeloach.homelibrary.metadata.CoverStore
@@ -248,7 +250,7 @@ class LibraryViewModel(
         val needsDownload = needsLocalCopy(item.boxArtUrl, item.boxArtPath) || needsLocalCopy(item.coverUrl, item.coverPath)
         val current = settings.value
         val needsSearch = item.title != null && item.tmdbId == null && item.coverUrl == null &&
-            item.boxArtUrl == null && current.lookupEnabled && item.id !in artworkSearched
+            item.boxArtUrl == null && item.kind == Category.Movie && current.lookupEnabled && item.id !in artworkSearched
         if (!needsDownload && !needsSearch) return
 
         artworkInFlight += item.id
@@ -348,15 +350,19 @@ class LibraryViewModel(
     private val _artworkPicker = MutableStateFlow<ArtworkPicker?>(null)
     val artworkPicker: StateFlow<ArtworkPicker?> = _artworkPicker.asStateFlow()
 
-    /** Opens "Choose artwork" for [item], listing its TMDB posters. */
+    /** Opens "Choose artwork" for [item]: TMDB posters, Open Library covers or product photos. */
     fun openArtworkPicker(item: Item) {
         _artworkPicker.value = ArtworkPicker(item)
         val key = settings.value.tmdbKey
         viewModelScope.launch {
-            val posters = if (item.tmdbId != null && item.tmdbType != null) {
-                metadataLookup.postersFor(item.tmdbId, item.tmdbType, key).toChoices()
-            } else {
-                ArtworkChoices.Failed("This item has no TMDB match, so there are no posters to choose from.")
+            val posters = when (item.kind) {
+                Category.Movie -> if (item.tmdbId != null && item.tmdbType != null) {
+                    metadataLookup.postersFor(item.tmdbId, item.tmdbType, key).toChoices()
+                } else {
+                    ArtworkChoices.Failed("This item has no TMDB match, so there are no posters to choose from.")
+                }
+                Category.Book -> metadataLookup.bookCoversFor(item.barcode).toChoices()
+                Category.Misc -> metadataLookup.boxArtFor(item.barcode).toChoices()
             }
             _artworkPicker.update { if (it?.item?.id == item.id) it.copy(posters = posters) else it }
         }
@@ -371,7 +377,7 @@ class LibraryViewModel(
         _artworkPicker.value = null
     }
 
-    /** Saves poster [url] as the item's artwork, dropping any box art (which would otherwise show first). */
+    /** Saves [url] as the item's artwork, dropping any box art (which would otherwise show first). */
     fun chooseArtwork(url: String) {
         val picker = _artworkPicker.value ?: return
         val itemId = picker.item.id
@@ -483,10 +489,11 @@ class LibraryViewModel(
         }
     }
 
-    fun onScanResult(result: ScanResult) {
-        DebugLog.d("Scan result: $result")
+    /** Handles a scan made from the [category] tab; new items are filed under it. */
+    fun onScanResult(result: ScanResult, category: Category = Category.Movie) {
+        DebugLog.d("Scan result ($category): $result")
         when (result) {
-            is ScanResult.Success -> viewModelScope.launch { saveAndLookUp(result) }
+            is ScanResult.Success -> viewModelScope.launch { saveAndLookUp(result, category) }
             is ScanResult.Failure -> _status.value = ScanStatus.Failed(result.message)
             ScanResult.Cancelled -> _status.value = ScanStatus.Cancelled
         }
@@ -528,7 +535,7 @@ class LibraryViewModel(
         }
     }
 
-    private suspend fun saveAndLookUp(result: ScanResult.Success) {
+    private suspend fun saveAndLookUp(result: ScanResult.Success, category: Category) {
         val (item, isNew) = try {
             val existing = dao.findByBarcode(result.rawValue)
             if (existing != null) {
@@ -539,6 +546,7 @@ class LibraryViewModel(
                     barcodeFormat = result.format,
                     barcodeType = result.valueType,
                     addedAt = clock(),
+                    category = category.key,
                 )
                 item.copy(id = dao.insert(item)) to true
             }
@@ -552,7 +560,7 @@ class LibraryViewModel(
         val current = settings.value
         when {
             item.title != null -> _status.value = ScanStatus.Scanned(item, isNew, LookupState.Done())
-            !current.lookupEnabled -> _status.value = ScanStatus.Scanned(item, isNew, LookupState.Disabled)
+            !current.lookupEnabledFor(item.kind) -> _status.value = ScanStatus.Scanned(item, isNew, LookupState.Disabled)
             else -> {
                 _status.value = ScanStatus.Scanned(item, isNew, LookupState.InProgress)
                 lookUp(item, isNew, current.tmdbKey)
@@ -563,7 +571,11 @@ class LibraryViewModel(
     private suspend fun lookUp(item: Item, isNew: Boolean, tmdbKey: String) {
         DebugLog.d("Looking up item ${item.id}, barcode ${item.barcode}")
         val result = try {
-            metadataLookup.lookup(item.barcode, tmdbKey)
+            when (item.kind) {
+                Category.Movie -> metadataLookup.lookup(item.barcode, tmdbKey)
+                Category.Book -> metadataLookup.lookupBook(item.barcode)
+                Category.Misc -> metadataLookup.lookupProduct(item.barcode)
+            }
         } catch (e: Exception) {
             DebugLog.e("Lookup crashed", e)
             MetadataResult.Error("Lookup failed: ${e.localizedMessage ?: e::class.simpleName}")
@@ -583,6 +595,7 @@ class LibraryViewModel(
                     boxArtPath = boxArt?.second,
                     tmdbId = found.tmdbId,
                     tmdbType = found.tmdbType,
+                    author = found.author ?: latest.author,
                 )
                 DebugLog.d("Saved poster: ${updated.coverPath}, box art: ${updated.boxArtUrl} -> ${updated.boxArtPath}")
                 try {

@@ -149,4 +149,59 @@ class OnlineMetadataLookupTest {
         )
         assertTrue(http.requests.single().first.startsWith("https://api.themoviedb.org/3/movie/603/images?"))
     }
+
+    @Test
+    fun lookupBook_readsOpenLibrary() = runTest {
+        val ol = HttpResponse(
+            200,
+            """{"ISBN:9780441013593":{"title":"Dune","authors":[{"name":"Frank Herbert"}],"publish_date":"August 2, 2005",
+               "cover":{"medium":"https://covers.openlibrary.org/b/id/1-M.jpg","large":"https://covers.openlibrary.org/b/id/1-L.jpg"}}}""",
+        )
+        val http = FakeHttp { url -> if ("openlibrary" in url) ol else upcFound }
+
+        val result = OnlineMetadataLookup(http).lookupBook("9780441013593")
+
+        assertEquals(
+            MetadataResult.Found(
+                "Dune", 2005, "https://covers.openlibrary.org/b/id/1-L.jpg", null, null, "Dune", author = "Frank Herbert",
+            ),
+            result,
+        )
+        assertEquals(1, http.requests.size)
+    }
+
+    @Test
+    fun lookupBook_fallsBackToBarcodeDatabase() = runTest {
+        val http = FakeHttp { url -> if ("openlibrary" in url) HttpResponse(200, "{}") else upcFound }
+
+        val result = OnlineMetadataLookup(http).lookupBook("883929140855") as MetadataResult.Found
+
+        assertEquals("The Matrix", result.title)
+        assertEquals(1999, result.year)
+        assertEquals(listOf("https://shop.example/case.jpg", "https://other.example/case.jpg"), result.boxArtUrls)
+    }
+
+    @Test
+    fun bookCoversFor_collectsEditionCovers() = runTest {
+        val http = FakeHttp { url ->
+            when {
+                "/isbn/" in url -> HttpResponse(200, """{"covers":[10,-1],"works":[{"key":"/works/OL1W"}]}""")
+                "/editions.json" in url -> HttpResponse(200, """{"entries":[{"covers":[10,11]},{}]}""")
+                else -> HttpResponse(404, "")
+            }
+        }
+
+        assertEquals(
+            ArtworkResult.Found(listOf(openLibraryCover(10), openLibraryCover(11))),
+            OnlineMetadataLookup(http).bookCoversFor("9780441013593"),
+        )
+    }
+
+    @Test
+    fun lookupProduct_keepsRawNameAndPhotos() = runTest {
+        val (lookup, _) = lookupWith(upcFound)
+        val result = lookup.lookupProduct("883929140855") as MetadataResult.Found
+        assertEquals("The Matrix (1999) [Blu-ray]", result.title)
+        assertNull(result.tmdbId)
+    }
 }

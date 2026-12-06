@@ -16,7 +16,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Item
+import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.data.coverModel
 import java.io.File
 import java.time.Instant
@@ -26,6 +28,9 @@ import java.time.format.FormatStyle
 
 /** Width:height of a cover tile; between a Blu-ray case (~0.79) and a poster (~0.67). */
 const val COVER_ASPECT = 0.72f
+
+/** Tile shape for a category: square for Misc product photos, cover-shaped otherwise. */
+fun tileAspect(category: Category) = if (category == Category.Misc) 1f else COVER_ASPECT
 
 /** An item's artwork (box art, then poster); shows the title on a plain tile when there's none. */
 @Composable
@@ -48,7 +53,8 @@ fun Cover(
             AsyncImage(
                 model = model,
                 contentDescription = item.title?.let { "Cover of $it" },
-                contentScale = ContentScale.Crop,
+                // Product photos (Misc) are usually on white; show them whole.
+                contentScale = if (item.kind == Category.Misc) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {

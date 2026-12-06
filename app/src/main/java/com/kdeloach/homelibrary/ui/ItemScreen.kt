@@ -2,6 +2,7 @@ package com.kdeloach.homelibrary.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,7 +39,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.dp
+import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Item
+import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.data.Tag
 import kotlinx.coroutines.flow.drop
 
@@ -92,7 +95,8 @@ fun ItemContent(
                     Cover(
                         item,
                         Modifier
-                            .size(width = 120.dp, height = 167.dp)
+                            .width(120.dp)
+                            .aspectRatio(tileAspect(item.kind))
                             .shadow(4.dp, RoundedCornerShape(4.dp))
                             .then(if (canChooseArtwork) Modifier.clickable { artMenuOpen = true } else Modifier),
                     )
@@ -110,11 +114,13 @@ fun ItemContent(
                 Spacer(Modifier.width(16.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(item.title ?: item.barcode, style = MaterialTheme.typography.headlineSmall)
+                    item.author?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                     listOfNotNull(
                         item.year?.toString(),
-                        when (item.tmdbType) {
-                            "movie" -> "Movie"
-                            "tv" -> "TV series"
+                        when {
+                            item.kind == Category.Book -> "Book"
+                            item.tmdbType == "movie" -> "Movie"
+                            item.tmdbType == "tv" -> "TV series"
                             else -> null
                         },
                     ).takeIf { it.isNotEmpty() }?.let {
