@@ -245,13 +245,16 @@ fun TagDetailContent(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = {
-                renameError = null
-                renaming = true
-            }) { Icon(AppIcons.Edit, contentDescription = "Rename tag") }
-            // Only ask when something is tagged; an unused tag just goes.
-            IconButton(onClick = { if (items.isEmpty()) onDelete() else confirmDelete = true }) {
-                Icon(AppIcons.Delete, contentDescription = "Delete tag")
+            // The reserved movie and book tags can't be renamed or deleted.
+            if (tag.reserved == null) {
+                IconButton(onClick = {
+                    renameError = null
+                    renaming = true
+                }) { Icon(AppIcons.Edit, contentDescription = "Rename tag") }
+                // Only ask when something is tagged; an unused tag just goes.
+                IconButton(onClick = { if (items.isEmpty()) onDelete() else confirmDelete = true }) {
+                    Icon(AppIcons.Delete, contentDescription = "Delete tag")
+                }
             }
         }
         LazyVerticalGrid(

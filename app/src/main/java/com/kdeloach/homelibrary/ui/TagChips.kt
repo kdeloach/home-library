@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
@@ -18,7 +17,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Tag
 
 /** An item's tags as chips (tap one to remove it), plus an "Add tag" chip. */
@@ -64,45 +62,21 @@ fun TagsField(tags: List<Tag>, onAdd: () -> Unit, onRemove: (Tag) -> Unit, modif
 }
 
 /** "Type": Movie, Book or Other. Decides the item's tab and how it's looked up. */
-@OptIn(ExperimentalLayoutApi::class)
+/** A hint above an unsaved item's tags, when Claude had no guess or wasn't sure what it is. */
 @Composable
-fun TypePicker(
-    selected: Category?,
-    onSelect: (Category) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    /** Asks the user to choose or check the type, when Claude had no guess or wasn't sure. */
-    prompt: String? = null,
-) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        Text("Type", style = MaterialTheme.typography.titleSmall)
-        if (prompt != null) {
-            Text(prompt, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Category.entries.forEach { category ->
-                FilterChip(
-                    selected = category == selected,
-                    onClick = { onSelect(category) },
-                    enabled = enabled,
-                    label = {
-                        Text(
-                            when (category) {
-                                Category.Movie -> "Movie"
-                                Category.Book -> "Book"
-                                Category.Misc -> "Other"
-                            },
-                        )
-                    },
-                )
-            }
-        }
-    }
+fun TypeHint(noGuess: Boolean, unsure: Boolean, modifier: Modifier = Modifier) {
+    val text = typePrompt(noGuess, unsure) ?: return
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = modifier.fillMaxWidth(),
+    )
 }
 
-/** The hint above the type chips: pick one if there's no guess, check it if Claude wasn't sure. */
+/** Tag it movie or book if there's no guess; check the tags if Claude wasn't sure. */
 fun typePrompt(noGuess: Boolean, unsure: Boolean): String? = when {
-    noGuess -> "What is it? Pick a type."
-    unsure -> "Claude isn’t sure. Check the type."
+    noGuess -> "If this is a movie or a book, add the movie or book tag."
+    unsure -> "Claude isn’t sure what this is. Check its tags."
     else -> null
 }

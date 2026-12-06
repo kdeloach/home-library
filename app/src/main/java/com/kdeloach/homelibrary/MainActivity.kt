@@ -199,7 +199,6 @@ private fun App(viewModel: LibraryViewModel) {
                     viewModel.savePhotoAdd(title, author, notes, another, onSaved = if (another) photo else openScan)
                 },
                 tags = photoAdd.tags.chips(tags.map { it.tag }),
-                onTypeChange = viewModel::setPhotoType,
                 onAddTag = { pickingPhotoTags = true },
                 onRemoveTag = { viewModel.setPhotoTag(it.id, false) },
                 onRetake = photo,
@@ -270,7 +269,6 @@ private fun App(viewModel: LibraryViewModel) {
                     onAddTag = { picking = true },
                     onRemoveTag = { viewModel.setScanTag(it.id, false) },
                     onNotesChange = viewModel::setScanNotes,
-                    onTypeChange = viewModel::setScanType,
                 )
                 if (picking) {
                     TagPickerSheet(

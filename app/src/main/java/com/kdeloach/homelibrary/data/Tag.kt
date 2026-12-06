@@ -16,6 +16,8 @@ data class Tag(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val parentId: Long? = null,
+    /** "movie" or "book" for the reserved tags that mark what an item is; they can't be renamed or deleted. */
+    val reserved: String? = null,
     val notes: String? = null,
     /** Absolute path of the tag's photo in app storage, if any. */
     val photoPath: String? = null,

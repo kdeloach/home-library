@@ -34,6 +34,10 @@ interface TagDao {
     @Query("SELECT * FROM tags WHERE name = :name COLLATE NOCASE LIMIT 1")
     suspend fun findByName(name: String): Tag?
 
+    /** The reserved tag for [key] ("movie" or "book"). */
+    @Query("SELECT * FROM tags WHERE reserved = :key LIMIT 1")
+    suspend fun findReserved(key: String): Tag?
+
     /** The tag named [name] (ignoring case) directly under [parentId], or at top level if null. */
     @Query("SELECT * FROM tags WHERE name = :name COLLATE NOCASE AND parentId IS :parentId LIMIT 1")
     suspend fun findChild(name: String, parentId: Long?): Tag?

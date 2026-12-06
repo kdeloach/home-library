@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.Flow
 import android.net.Uri
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
+import com.kdeloach.homelibrary.data.TagTree
 import com.kdeloach.homelibrary.data.TagWithCount
 import com.kdeloach.homelibrary.photo.Classification
 import com.kdeloach.homelibrary.photo.IdentifyException
@@ -41,7 +42,9 @@ import com.kdeloach.homelibrary.metadata.cleanProductTitle
 import com.kdeloach.homelibrary.photo.PhotoIdentifier
 import com.kdeloach.homelibrary.photo.PhotoSuggestion
 import com.kdeloach.homelibrary.tags.TagPhotoStore
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import com.kdeloach.homelibrary.debug.SAMPLE_BARCODE_PREFIX
 import com.kdeloach.homelibrary.debug.SampleMovies
@@ -166,6 +169,59 @@ class LibraryViewModel(
     /** Pending debounced text saves, keyed by what they edit, so only the latest text is written. */
     private val pendingSaves = mutableMapOf<String, Job>()
 
+    init {
+        // The movie and book tags always exist.
+        viewModelScope.launch {
+            try {
+                reservedTag(Category.Movie)
+                reservedTag(Category.Book)
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't create the movie and book tags", e)
+            }
+        }
+    }
+
+    private val reservedLock = Mutex()
+
+    /**
+     * The reserved tag for [category] ("movie" or "book"), created if missing; null
+     * for other items. A top-level tag that already has the name becomes it.
+     */
+    private suspend fun reservedTag(category: Category): Tag? {
+        val key = category.tagName ?: return null
+        return reservedLock.withLock {
+            tagDao.findReserved(key)
+                ?: tagDao.findChild(key, null)?.copy(name = key, reserved = key)?.also { tagDao.update(it) }
+                ?: Tag(name = key, reserved = key, createdAt = clock()).let { it.copy(id = tagDao.insert(it)) }
+        }
+    }
+
+    /** What items with tags [tagIds] are: a movie or book if tagged movie or book (or a sub-tag of one). */
+    private suspend fun kindOf(tagIds: Set<Long>): Category {
+        val all = tagDao.observeTagsWithCounts().first().map { it.tag }
+        val tree = TagTree(all)
+        val tagged = all.filter { it.id in tagIds }
+        fun has(category: Category): Boolean {
+            val reserved = all.firstOrNull { it.reserved == category.tagName } ?: return false
+            return tagged.any { it.id == reserved.id || tree.isUnder(it, reserved.id) }
+        }
+        return when {
+            has(Category.Movie) -> Category.Movie
+            has(Category.Book) -> Category.Book
+            else -> Category.Misc
+        }
+    }
+
+    /** Updates a saved item's [Category] to match its tags. */
+    private suspend fun syncKind(itemId: Long) {
+        try {
+            val kind = kindOf(tagDao.observeTagsForItem(itemId).first().map { it.id }.toSet())
+            updateFresh(itemId) { if (it.category == kind.key) it else it.copy(category = kind.key) }
+        } catch (e: Exception) {
+            DebugLog.e("Couldn't update item $itemId's kind", e)
+        }
+    }
+
     fun item(id: Long): Flow<Item?> = dao.observeById(id)
     fun tag(id: Long): Flow<Tag?> = tagDao.observeTag(id)
     fun tagsForItem(itemId: Long): Flow<List<Tag>> = tagDao.observeTagsForItem(itemId)
@@ -178,6 +234,7 @@ class LibraryViewModel(
     fun setItemTag(itemId: Long, tagId: Long, on: Boolean) {
         viewModelScope.launch {
             if (on) tagDao.addLink(itemId, tagId) else tagDao.removeLink(itemId, tagId)
+            syncKind(itemId)
         }
     }
 
@@ -187,29 +244,39 @@ class LibraryViewModel(
         if (scanned.saved) {
             if (tagId != NEW_TAG_ID) setItemTag(scanned.item.id, tagId, on)
         } else {
+            var tags: DraftTags? = null
             _status.update { s ->
-                if (s is ScanStatus.Scanned && s.key == scanned.key && !s.saved) s.copy(draftTags = s.draftTags.toggle(tagId, on)) else s
+                if (s is ScanStatus.Scanned && s.key == scanned.key && !s.saved) {
+                    s.copy(draftTags = s.draftTags.toggle(tagId, on), typeUnsure = false).also { tags = it.draftTags }
+                } else {
+                    s
+                }
             }
+            tags?.let { draftTags -> viewModelScope.launch { followTags(scanned.key, draftTags) } }
         }
     }
 
-    /** The user corrected what the scanned item is: swap its type tag and look it up as that. */
-    fun setScanType(category: Category) {
-        val scanned = _status.value as? ScanStatus.Scanned ?: return
-        if (scanned.saved || scanned.saving) return
-        if (scanned.item.category == category.key) {
-            // Confirming Claude's guess.
-            _status.update { s -> if (s is ScanStatus.Scanned && s.key == scanned.key) s.copy(typeUnsure = false) else s }
-            return
+    /**
+     * After the user changes an unsaved scan's tags: if that makes it a movie or
+     * book (or no longer one), look it up again as that.
+     */
+    private suspend fun followTags(key: Long, tags: DraftTags) {
+        val kind = kindOf(tags.ids)
+        val before = (_status.value as? ScanStatus.Scanned)?.takeIf { it.key == key && !it.saved } ?: return
+        if (before.item.category == kind.key) return
+        val changed = Category.of(before.item.category) != kind
+        val latest = before.copy(item = before.item.copy(category = kind.key))
+        val lookUp = changed && settings.value.lookupOn && before.lookup != LookupState.InProgress
+        _status.update { s ->
+            if (s is ScanStatus.Scanned && s.key == key) {
+                s.copy(item = s.item.copy(category = kind.key), lookup = if (lookUp) LookupState.InProgress else s.lookup)
+            } else {
+                s
+            }
         }
-        viewModelScope.launch {
-            setType(scanned.key, category, scanned.suggestedTag)
-            if (!settings.value.lookupOn || scanned.lookup == LookupState.InProgress) return@launch
-            val latest = (_status.value as? ScanStatus.Scanned)?.takeIf { it.key == scanned.key } ?: return@launch
-            _status.value = latest.copy(lookup = LookupState.InProgress)
-            val name = latest.productName ?: latest.item.title
-            enrich(latest.item, latest.key, name?.let { MetadataResult.Found(it, null, null, null, null, it) })
-        }
+        if (!lookUp) return
+        val name = latest.productName ?: latest.item.title
+        enrich(latest.item, key, name?.let { MetadataResult.Found(it, null, null, null, null, it) })
     }
 
     /** Notes typed on the scan screen. */
@@ -285,6 +352,7 @@ class LibraryViewModel(
             }
         }
         for (tagId in resolved.ids) tagDao.addLink(itemId, tagId)
+        syncKind(itemId)
         return resolved
     }
 
@@ -348,6 +416,10 @@ class LibraryViewModel(
         val trimmed = name.trim().ifEmpty { return }
         viewModelScope.launch {
             val tag = tagDao.getTag(id) ?: return@launch
+            if (tag.reserved != null) {
+                onResult(false)
+                return@launch
+            }
             val clash = tagDao.findChild(trimmed, tag.parentId)
             if (clash != null && clash.id != id) {
                 onResult(false)
@@ -372,7 +444,9 @@ class LibraryViewModel(
     /** Deletes a tag and its sub-tags. Their items stay in the library. */
     fun deleteTag(id: Long) {
         viewModelScope.launch {
-            val tag = tagDao.getTag(id) ?: return@launch
+            val tag = tagDao.getTag(id)?.takeIf { it.reserved == null } ?: return@launch
+            // Items under a sub-tag of movie or book may stop being one.
+            val affected = tagDao.observeItemsForTag(id).first().map { it.id }
             for (doomed in listOf(tag) + tagDao.descendantsOf(tag.id)) {
                 tagDao.deleteLinksForTag(doomed.id)
                 tagDao.deleteById(doomed.id)
@@ -381,6 +455,7 @@ class LibraryViewModel(
                 _photoAdd.update { add -> add?.copy(tags = add.tags.toggle(doomed.id, false)) }
                 _status.update { s -> if (s is ScanStatus.Scanned) s.copy(draftTags = s.draftTags.toggle(doomed.id, false)) else s }
             }
+            affected.forEach { syncKind(it) }
         }
     }
 
@@ -527,6 +602,9 @@ class LibraryViewModel(
                 }
             }
             dao.insertAll(samples)
+            reservedTag(Category.Movie)?.let { movie ->
+                dao.itemsWithBarcodePrefix(SAMPLE_BARCODE_PREFIX).forEach { tagDao.addLink(it.id, movie.id) }
+            }
             DebugLog.d("Added ${samples.size} sample movies")
         }
     }
@@ -810,19 +888,8 @@ class LibraryViewModel(
         }
     }
 
-    /** The user corrected what the photographed item is. */
-    fun setPhotoType(category: Category) {
-        val add = _photoAdd.value ?: return
-        if (add.category == category) {
-            _photoAdd.update { it?.copy(typeUnsure = false) }
-            return
-        }
-        viewModelScope.launch { applyPhotoType(category, add.suggestedTag) }
-    }
-
     private suspend fun applyPhotoType(category: Category, suggestedTag: String?, sure: Boolean = true) {
-        val name = category.tagName ?: suggestedTag
-        val existing = name?.let { findTag(it) }
+        val (name, existing) = typeTag(category, suggestedTag)
         _photoAdd.update { add ->
             add?.copy(
                 category = category,
@@ -834,7 +901,13 @@ class LibraryViewModel(
     }
 
     fun setPhotoTag(tagId: Long, on: Boolean) {
-        _photoAdd.update { add -> add?.copy(tags = add.tags.toggle(tagId, on)) }
+        var tags: DraftTags? = null
+        _photoAdd.update { add -> add?.copy(tags = add.tags.toggle(tagId, on), typeUnsure = false).also { tags = it?.tags } }
+        val changed = tags ?: return
+        viewModelScope.launch {
+            val kind = kindOf(changed.ids)
+            _photoAdd.update { add -> if (add?.tags == changed) add.copy(category = kind) else add }
+        }
     }
 
     fun cancelPhotoAdd() {
@@ -1098,8 +1171,7 @@ class LibraryViewModel(
      * category's tag, else [suggestedTag], reusing an existing tag by name).
      */
     private suspend fun setType(key: Long, category: Category, suggestedTag: String?, sure: Boolean = true) {
-        val name = category.tagName ?: suggestedTag
-        val existing = name?.let { findTag(it) }
+        val (name, existing) = typeTag(category, suggestedTag)
         var savedId: Long? = null
         _status.update { s ->
             if (s is ScanStatus.Scanned && s.key == key) {
@@ -1114,7 +1186,23 @@ class LibraryViewModel(
                 s
             }
         }
-        savedId?.let { id -> updateFresh(id) { it.copy(category = category.key) } }
+        savedId?.let { id ->
+            // Already saved (the lookup finished late, or it was in the library): tag it now.
+            try {
+                (existing?.id ?: name?.let { ensureTag(it) })?.let { tagDao.addLink(id, it) }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't tag item $id", e)
+            }
+            syncKind(id)
+        }
+    }
+
+    /** The tag that says what an item is: movie or book, else [suggestedTag] (an existing tag, or a name to create). */
+    private suspend fun typeTag(category: Category, suggestedTag: String?): Pair<String?, Tag?> = try {
+        reservedTag(category)?.let { it.name to it } ?: (suggestedTag to suggestedTag?.let { findTag(it) })
+    } catch (e: Exception) {
+        DebugLog.e("Couldn't find the tag for $category", e)
+        (category.tagName ?: suggestedTag) to null
     }
 
     private suspend fun findTag(name: String): Tag? = try {

@@ -53,7 +53,6 @@ fun PhotoAddContent(
     tags: List<Tag> = emptyList(),
     onAddTag: () -> Unit = {},
     onRemoveTag: (Tag) -> Unit = {},
-    onTypeChange: (Category) -> Unit = {},
 ) {
     // Notes survive a retake and the suggestion arriving.
     val notes = rememberTextFieldState()
@@ -124,12 +123,7 @@ fun PhotoAddContent(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    TypePicker(
-                        selected = add.category,
-                        onSelect = onTypeChange,
-                        enabled = !add.saving,
-                        prompt = typePrompt(add.category == null, add.typeUnsure),
-                    )
+                    TypeHint(noGuess = add.category == null, unsure = add.typeUnsure)
                 }
                 TagsField(tags, onAddTag, onRemoveTag)
                 OutlinedTextField(

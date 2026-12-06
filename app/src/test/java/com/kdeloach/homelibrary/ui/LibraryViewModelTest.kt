@@ -87,6 +87,7 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
     override fun observeTag(id: Long): Flow<Tag?> = tags.map { list -> list.firstOrNull { it.id == id } }
     override suspend fun getTag(id: Long): Tag? = tags.value.firstOrNull { it.id == id }
     override suspend fun findByName(name: String): Tag? = tags.value.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    override suspend fun findReserved(key: String): Tag? = tags.value.firstOrNull { it.reserved == key }
     override suspend fun findChild(name: String, parentId: Long?): Tag? =
         tags.value.firstOrNull { it.parentId == parentId && it.name.equals(name, ignoreCase = true) }
     override fun observeTagsForItem(itemId: Long): Flow<List<Tag>> = combine(tags, links) { tags, links ->
@@ -376,7 +377,7 @@ class LibraryViewModelTest {
         val saved = dao.items.value.single()
         assertEquals("The Matrix Reloaded", saved.title)
         assertEquals("Disc 2 scratched", saved.notes)
-        assertEquals(setOf(ItemTag(1, tagNamed("Bin 3").id), ItemTag(1, tagNamed("Movies").id)), tagDao.links.value)
+        assertEquals(setOf(ItemTag(1, tagNamed("Bin 3").id), ItemTag(1, tagNamed("movie").id)), tagDao.links.value)
         assertEquals(setOf(saved.coverPath, saved.boxArtPath), covers.files)
     }
 
@@ -620,6 +621,9 @@ class LibraryViewModelTest {
 
     private fun tagNamed(name: String) = tagDao.tags.value.single { it.name == name }
 
+    /** Tags other than the reserved movie (id 1) and book (id 2) tags. */
+    private fun userTags() = tagDao.tags.value.filter { it.reserved == null }
+
     @Test
     fun tags_carryOverOnlyWithScanAnother() {
         viewModel.onScanResult(scan)
@@ -657,8 +661,8 @@ class LibraryViewModelTest {
         viewModel.createTag("Box 1") { ids += it }
         viewModel.createTag("  box 1 ") { ids += it }
         viewModel.createTag("   ") { ids += it }
-        assertEquals(listOf(1L, 1L), ids)
-        assertEquals(1, tagDao.tags.value.size)
+        assertEquals(listOf(3L, 3L), ids)
+        assertEquals(1, userTags().size)
     }
 
     @Test
@@ -666,10 +670,24 @@ class LibraryViewModelTest {
         viewModel.createTag("Box 1")
         viewModel.createTag("Box 2")
         val results = mutableListOf<Boolean>()
-        viewModel.renameTag(2, "BOX 1") { results += it }
-        viewModel.renameTag(2, "Shelf") { results += it }
-        assertEquals(listOf(false, true), results)
-        assertEquals(listOf("Box 1", "Shelf"), tagDao.tags.value.map { it.name })
+        viewModel.renameTag(4, "BOX 1") { results += it }
+        viewModel.renameTag(4, "Shelf") { results += it }
+        viewModel.renameTag(4, "Movie") { results += it }
+        assertEquals(listOf(false, true, false), results)
+        assertEquals(listOf("Box 1", "Shelf"), userTags().map { it.name })
+    }
+
+    @Test
+    fun reservedTags_alwaysExistAndCantBeRenamedOrDeleted() {
+        assertEquals(listOf("movie" to "movie", "book" to "book"), tagDao.tags.value.map { it.name to it.reserved })
+        val ids = mutableListOf<Long>()
+        viewModel.createTag("Movie") { ids += it }
+        assertEquals(listOf(1L), ids)
+        val results = mutableListOf<Boolean>()
+        viewModel.renameTag(1, "Films") { results += it }
+        viewModel.deleteTag(2)
+        assertEquals(listOf(false), results)
+        assertEquals(listOf("movie", "book"), tagDao.tags.value.map { it.name })
     }
 
     @Test
@@ -705,8 +723,8 @@ class LibraryViewModelTest {
         // Uri can't be built in JVM tests, so attach the photo directly.
         runBlocking { tagDao.update(tagNamed("Bin").copy(photoPath = "/tag-photos/1.jpg")) }
 
-        viewModel.deleteTag(1)
-        assertTrue(tagDao.tags.value.isEmpty())
+        viewModel.deleteTag(3)
+        assertTrue(userTags().isEmpty())
         assertTrue(tagDao.links.value.isEmpty())
         assertEquals(1, dao.items.value.size)
         assertEquals(listOf("/tag-photos/1.jpg"), tagPhotos.deleted)
@@ -715,57 +733,60 @@ class LibraryViewModelTest {
     @Test
     fun createTag_slashIsJustPartOfTheName() {
         viewModel.createTag("Movies/Fiction")
-        assertEquals(listOf("Movies/Fiction"), tagDao.tags.value.map { it.name })
-        assertNull(tagDao.tags.value.single().parentId)
+        assertEquals(listOf("Movies/Fiction"), userTags().map { it.name })
+        assertNull(userTags().single().parentId)
     }
 
     @Test
     fun createTag_subTagNamesAreUniqueOnlyAmongSiblings() {
         val ids = mutableListOf<Long>()
-        viewModel.createTag("Movies")
-        viewModel.createTag("Books")
-        viewModel.createTag("Favorite", parentId = 1) { ids += it }
-        viewModel.createTag("favorite ", parentId = 1) { ids += it }
-        viewModel.createTag("Favorite", parentId = 2) { ids += it }
+        viewModel.createTag("Films")
+        viewModel.createTag("Novels")
+        viewModel.createTag("Favorite", parentId = 3) { ids += it }
+        viewModel.createTag("favorite ", parentId = 3) { ids += it }
+        viewModel.createTag("Favorite", parentId = 4) { ids += it }
         viewModel.createTag("Favorite") { ids += it }
-        assertEquals(listOf(3L, 3L, 4L, 5L), ids)
-        assertEquals(listOf(null, null, 1L, 2L, null), tagDao.tags.value.map { it.parentId })
+        assertEquals(listOf(5L, 5L, 6L, 7L), ids)
+        assertEquals(listOf(null, null, 3L, 4L, null), userTags().map { it.parentId })
     }
 
     @Test
     fun renameTag_refusesASiblingsName() {
-        viewModel.createTag("Movies")
-        viewModel.createTag("Fiction", parentId = 1)
-        viewModel.createTag("Kids", parentId = 1)
+        viewModel.createTag("Films")
+        viewModel.createTag("Fiction", parentId = 3)
+        viewModel.createTag("Kids", parentId = 3)
         viewModel.createTag("Fiction")
         val results = mutableListOf<Boolean>()
-        viewModel.renameTag(3, "fiction") { results += it }
-        viewModel.renameTag(4, "Kids") { results += it }
-        viewModel.renameTag(2, "Sci-fi / fantasy") { results += it }
+        viewModel.renameTag(5, "fiction") { results += it }
+        viewModel.renameTag(6, "Kids") { results += it }
+        viewModel.renameTag(4, "Sci-fi / fantasy") { results += it }
         assertEquals(listOf(false, true, true), results)
-        assertEquals(listOf("Movies", "Sci-fi / fantasy", "Kids", "Kids"), tagDao.tags.value.map { it.name })
+        assertEquals(listOf("Films", "Sci-fi / fantasy", "Kids", "Kids"), userTags().map { it.name })
     }
 
     @Test
     fun parentTag_countsAndListsSubTagItems() = kotlinx.coroutines.test.runTest(dispatcher) {
         scanAndSave(scan)
-        viewModel.createTag("Movies")
         viewModel.createTag("Fiction", parentId = 1) { viewModel.setItemTag(1, it, true) }
-        assertEquals(listOf(1, 1), tagDao.observeTagsWithCounts().first().map { it.itemCount })
+        val counts = tagDao.observeTagsWithCounts().first().associate { it.tag.name to it.itemCount }
+        assertEquals(mapOf("book" to 0, "Fiction" to 1, "movie" to 1), counts)
         assertEquals(1, tagDao.observeItemsForTag(1).first().size)
+        // Tagged with a sub-tag of movie, so it's a movie.
+        assertEquals("movie", dao.items.value.single().category)
     }
 
     @Test
     fun deleteTag_removesSubTagsButKeepsSiblings() {
         scanAndSave(scan)
-        viewModel.createTag("Movies")
         viewModel.createTag("Fiction", parentId = 1)
-        viewModel.createTag("Sci-fi", parentId = 2) { viewModel.setItemTag(1, it, true) }
-        viewModel.createTag("Books")
-        viewModel.deleteTag(1)
-        assertEquals(listOf("Books"), tagDao.tags.value.map { it.name })
+        viewModel.createTag("Sci-fi", parentId = 3) { viewModel.setItemTag(1, it, true) }
+        viewModel.createTag("Kids", parentId = 1)
+        assertEquals("movie", dao.items.value.single().category)
+        viewModel.deleteTag(3)
+        assertEquals(listOf("Kids"), userTags().map { it.name })
         assertTrue(tagDao.links.value.isEmpty())
         assertEquals(1, dao.items.value.size)
+        assertEquals("misc", dao.items.value.single().category)
     }
 
     @Test
@@ -774,7 +795,7 @@ class LibraryViewModelTest {
         viewModel.createTag("Bin") { viewModel.setItemTag(1, it, true) }
         viewModel.delete(dao.items.value.single())
         assertTrue(tagDao.links.value.isEmpty())
-        assertEquals(1, tagDao.tags.value.size)
+        assertEquals(1, userTags().size)
     }
 
     private fun savedMatrix(): Item {
@@ -970,32 +991,33 @@ class LibraryViewModelTest {
         viewModel.identifyPhoto("/item-photos/1.jpg")
         viewModel.createTag("Bin 1") { viewModel.setPhotoTag(it, true) }
         viewModel.savePhotoAdd("Catan", null, "") {}
-        assertEquals(setOf(ItemTag(1, 1)), tagDao.links.value)
+        assertEquals(setOf(ItemTag(1, 3)), tagDao.links.value)
     }
 
     @Test
-    fun identify_movieIsTaggedMoviesOnSave() {
+    fun identify_movieIsTaggedMovieOnSave() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
         useClaude()
         viewModel.onScanResult(scan)
-        assertEquals("Movies", scanned().draftTags.newName)
-        assertTrue(tagDao.tags.value.isEmpty())
+        val movie = tagNamed("movie")
+        assertEquals(setOf(movie.id), scanned().draftTags.ids)
+        assertNull(scanned().draftTags.newName)
+        assertTrue(tagDao.links.value.isEmpty())
 
         viewModel.saveScan()
-        val movies = tagNamed("Movies")
-        assertEquals(setOf(ItemTag(1, movies.id)), tagDao.links.value)
+        assertEquals(setOf(ItemTag(1, movie.id)), tagDao.links.value)
         assertEquals("movie", dao.items.value.single().category)
     }
 
     @Test
-    fun identify_reusesExistingTypeTagIgnoringCase() {
-        viewModel.createTag("movies")
-        scanWithLookup()
-        assertEquals(setOf(1L), scanned().draftTags.ids)
-        viewModel.saveScan()
-        assertEquals(1, tagDao.tags.value.size)
-        assertEquals(setOf(ItemTag(1, 1)), tagDao.links.value)
+    fun taggingSavedItem_movieOrBook_changesItsTab() {
+        scanAndSave()
+        assertEquals("misc", dao.items.value.single().category)
+        viewModel.setItemTag(1, 2, true)
+        assertEquals("book", dao.items.value.single().category)
+        viewModel.setItemTag(1, 2, false)
+        assertEquals("misc", dao.items.value.single().category)
     }
 
     @Test
@@ -1007,11 +1029,11 @@ class LibraryViewModelTest {
         photos.classification = Classification(Category.Misc, "cables")
         scanAndSave()
 
-        assertEquals(listOf("HDMI cable 2m" to listOf("Cables")), photos.classified)
+        assertEquals(listOf("HDMI cable 2m" to listOf("book", "Cables", "movie")), photos.classified)
         val saved = dao.items.value.single()
         assertEquals("misc", saved.category)
         assertEquals("HDMI cable 2m", saved.title)
-        assertEquals(setOf(ItemTag(1, 1)), tagDao.links.value)
+        assertEquals(setOf(ItemTag(1, 3)), tagDao.links.value)
     }
 
     @Test
@@ -1038,7 +1060,7 @@ class LibraryViewModelTest {
         assertEquals("book", scanned().item.category)
         assertTrue(scanned().typeUnsure)
 
-        viewModel.setScanType(Category.Book)
+        viewModel.setScanTag(2, true)
         assertTrue(!scanned().typeUnsure)
         assertEquals("book", scanned().item.category)
     }
@@ -1061,7 +1083,7 @@ class LibraryViewModelTest {
         viewModel.identifyPhoto("/item-photos/1.jpg")
         assertEquals(Category.Movie, viewModel.photoAdd.value!!.category)
         assertTrue(viewModel.photoAdd.value!!.typeUnsure)
-        viewModel.setPhotoType(Category.Book)
+        viewModel.setPhotoTag(1, true)
         assertTrue(!viewModel.photoAdd.value!!.typeUnsure)
     }
 
@@ -1074,23 +1096,23 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun changingType_swapsTypeTagAndLooksUpAgain() {
+    fun taggingDraftMovie_looksItUpAsAMovie() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
         useClaude()
         lookup.productResult = MetadataResult.Found("Heat (1995) DVD player edition", null, null, null, null, "x")
-        photos.classification = Classification(Category.Misc)
+        photos.classification = Classification(Category.Misc, "Players")
         viewModel.onScanResult(scan)
         assertEquals(Category.Misc, scanned().item.kind)
 
-        viewModel.setScanType(Category.Movie)
+        viewModel.setScanTag(1, true)
         assertEquals(Category.Movie, scanned().item.kind)
-        assertEquals("Movies", scanned().draftTags.newName)
         assertEquals("The Matrix", scanned().item.title)
         assertEquals(1, lookup.titleLookups.size)
 
-        viewModel.setScanType(Category.Misc)
-        assertNull(scanned().draftTags.newName)
+        viewModel.setScanTag(1, false)
+        assertEquals(Category.Misc, scanned().item.kind)
+        assertEquals("Players", scanned().draftTags.newName)
     }
 
     @Test
@@ -1100,7 +1122,7 @@ class LibraryViewModelTest {
         viewModel.scanAnother {}
         viewModel.onScanResult(ScanResult.Success("5051892000001", "EAN-13", "Product"))
         assertEquals(setOf(tagNamed("Bin 3").id), scanned().draftTags.carried())
-        assertEquals(setOf(tagNamed("Bin 3").id, tagNamed("Movies").id), scanned().draftTags.ids)
+        assertEquals(setOf(tagNamed("Bin 3").id, tagNamed("movie").id), scanned().draftTags.ids)
     }
 
     @Test
@@ -1109,11 +1131,12 @@ class LibraryViewModelTest {
         photos.suggestion = PhotoSuggestion("DeWalt drill", classification = Classification(Category.Misc, "Tools"))
         viewModel.identifyPhoto("/item-photos/1.jpg")
         assertEquals("Tools", viewModel.photoAdd.value!!.tags.newName)
+        assertEquals(Category.Misc, viewModel.photoAdd.value!!.category)
 
-        viewModel.setPhotoType(Category.Book)
-        assertEquals("Books", viewModel.photoAdd.value!!.tags.newName)
-        viewModel.setPhotoType(Category.Misc)
-        assertEquals("Tools", viewModel.photoAdd.value!!.tags.newName)
+        viewModel.setPhotoTag(2, true)
+        assertEquals(Category.Book, viewModel.photoAdd.value!!.category)
+        viewModel.setPhotoTag(2, false)
+        assertEquals(Category.Misc, viewModel.photoAdd.value!!.category)
 
         viewModel.savePhotoAdd("DeWalt drill", null, "") {}
         assertEquals(setOf(ItemTag(1, tagNamed("Tools").id)), tagDao.links.value)

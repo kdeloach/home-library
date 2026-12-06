@@ -35,22 +35,22 @@ data class Item(
     val tmdbType: String? = null,
     /** Free-form notes from the user. */
     val notes: String? = null,
-    /** [Category] key: what the item was identified as. */
+    /** [Category] key, kept in step with the item's movie/book tags (it decides the tab). */
     val category: String? = null,
     /** Author, for books. */
     val author: String? = null,
 )
 
 /**
- * What an item was identified as. Decides its tab, how it's looked up and the
- * tag it starts with ([tagName], for movies and books).
+ * What an item is, from its tags: tagged with the reserved "movie" or "book" tag
+ * ([tagName]) or a sub-tag of one. Decides its tab and how it's looked up.
  */
 enum class Category(val key: String, val label: String, val tagName: String?) {
     /** TMDB for title and poster. */
-    Movie("movie", "Movies", "Movies"),
+    Movie("movie", "Movies", "movie"),
 
     /** Open Library, then Google Books. */
-    Book("book", "Books", "Books"),
+    Book("book", "Books", "book"),
 
     /** Anything else: product name and photos from the barcode database. */
     Misc("misc", "Other", null),

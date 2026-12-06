@@ -55,7 +55,6 @@ fun ScanResultContent(
     onAddTag: () -> Unit = {},
     onRemoveTag: (Tag) -> Unit = {},
     onNotesChange: (notes: String) -> Unit = {},
-    onTypeChange: (Category) -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
@@ -77,14 +76,8 @@ fun ScanResultContent(
             when (status) {
                 is ScanStatus.Scanned -> {
                     ScannedItem(status, canPickMatch, onPickMatch, onOpenSettings)
-                    if (!status.saved) {
-                        TypePicker(
-                            selected = status.item.category?.let { Category.of(it) },
-                            onSelect = onTypeChange,
-                            enabled = !status.saving && status.lookup != LookupState.InProgress,
-                            prompt = typePrompt(status.item.category == null, status.typeUnsure)
-                                .takeIf { status.lookup != LookupState.InProgress },
-                        )
+                    if (!status.saved && status.lookup != LookupState.InProgress) {
+                        TypeHint(noGuess = status.item.category == null, unsure = status.typeUnsure)
                     }
                     TagsField(tags, onAddTag, onRemoveTag)
                     key(status.key) {
