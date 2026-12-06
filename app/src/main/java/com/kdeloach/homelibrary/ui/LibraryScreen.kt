@@ -38,7 +38,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -67,6 +69,7 @@ fun LibraryContent(
     canPickMatch: Boolean,
     onPickMatchFor: (Item) -> Unit,
     modifier: Modifier = Modifier,
+    onItemShown: (Item) -> Unit = {},
 ) {
     val query = rememberTextFieldState()
     var sortKey by rememberSaveable { mutableStateOf(SortKey.Added) }
@@ -139,8 +142,9 @@ fun LibraryContent(
                         }
                     },
                     onClick = { selectedId = it.id },
+                    onShown = onItemShown,
                 )
-                else -> LibraryShelf(items = shown, onClick = { selectedId = it.id })
+                else -> LibraryShelf(items = shown, onClick = { selectedId = it.id }, onShown = onItemShown)
             }
         }
 
@@ -186,7 +190,7 @@ private fun EmptyMessage(text: String) {
 private val FabClearance = 88.dp
 
 @Composable
-private fun LibraryShelf(items: List<Item>, onClick: (Item) -> Unit) {
+private fun LibraryShelf(items: List<Item>, onClick: (Item) -> Unit, onShown: (Item) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 104.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = FabClearance),
@@ -195,6 +199,7 @@ private fun LibraryShelf(items: List<Item>, onClick: (Item) -> Unit) {
         modifier = Modifier.fillMaxSize(),
     ) {
         items(items, key = { it.id }) { item ->
+            FetchArtworkWhenShown(item, onShown)
             Cover(
                 item = item,
                 modifier = Modifier
@@ -214,6 +219,7 @@ private fun LibraryTable(
     ascending: Boolean,
     onSort: (SortKey) -> Unit,
     onClick: (Item) -> Unit,
+    onShown: (Item) -> Unit,
 ) {
     LazyColumn(
         contentPadding = PaddingValues(bottom = FabClearance),
@@ -232,6 +238,7 @@ private fun LibraryTable(
             HorizontalDivider()
         }
         items(items, key = { it.id }) { item ->
+            FetchArtworkWhenShown(item, onShown)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -265,6 +272,18 @@ private fun LibraryTable(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
         }
+    }
+}
+
+/**
+ * Lazy lists only compose what's on (or about to come on) screen, so this asks
+ * for missing artwork just as an item scrolls into view.
+ */
+@Composable
+private fun FetchArtworkWhenShown(item: Item, onShown: (Item) -> Unit) {
+    val currentOnShown by rememberUpdatedState(onShown)
+    LaunchedEffect(item.id, item.coverUrl, item.boxArtUrl, item.coverPath, item.boxArtPath, item.tmdbId) {
+        currentOnShown(item)
     }
 }
 

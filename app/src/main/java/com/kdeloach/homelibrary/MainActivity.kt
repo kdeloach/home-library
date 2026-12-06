@@ -115,6 +115,15 @@ private fun App(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
                     Toast.makeText(context, "Debug log cleared.", Toast.LENGTH_SHORT).show()
                 },
                 onBack = { showSettings = false },
+                showDeveloperOptions = BuildConfig.DEBUG,
+                onAddSampleMovies = {
+                    viewModel.addSampleMovies()
+                    Toast.makeText(context, "Adding sample movies\u2026", Toast.LENGTH_SHORT).show()
+                },
+                onRemoveSampleMovies = {
+                    viewModel.removeSampleMovies()
+                    Toast.makeText(context, "Removing sample movies\u2026", Toast.LENGTH_SHORT).show()
+                },
                 modifier = modifier,
             )
         }
@@ -142,6 +151,7 @@ private fun App(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
                 canPickMatch = settings.lookupEnabled,
                 onPickMatchFor = viewModel::openMatchPicker,
                 modifier = modifier,
+                onItemShown = viewModel::ensureArtwork,
             )
         }
     }

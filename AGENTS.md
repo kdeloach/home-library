@@ -23,6 +23,10 @@
 - Use `DebugLog.d/e` for new diagnostic logging. Never log API keys or tokens.
 - Android's regex engine (ICU) is stricter than desktop Java's. Escape `[`, `]`, `{` and `}` in patterns; JVM unit tests won't catch this.
 
+## Test data
+- Debug builds show Settings > Developer, which adds/removes 250 sample films from the fixture in `debug/SampleMovies.kt`. Sample barcodes start with `SAMPLE-`.
+- Artwork is fetched lazily as covers scroll into view (`LibraryViewModel.ensureArtwork`), never in bulk at startup.
+
 ## Project conventions
 - Kotlin + Jetpack Compose + Material 3; dependency versions live in `gradle/libs.versions.toml`.
 - Package: `com.kdeloach.homelibrary`.

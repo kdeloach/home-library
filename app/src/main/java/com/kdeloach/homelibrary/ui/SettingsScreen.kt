@@ -48,6 +48,9 @@ fun SettingsContent(
     onShareDebugLog: () -> Unit,
     onClearDebugLog: () -> Unit,
     onBack: () -> Unit,
+    showDeveloperOptions: Boolean = false,
+    onAddSampleMovies: () -> Unit = {},
+    onRemoveSampleMovies: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showKey by rememberSaveable { mutableStateOf(false) }
@@ -157,6 +160,22 @@ fun SettingsContent(
             OutlinedButton(onClick = onShareDebugLog) { Text("Share debug log") }
             Spacer(Modifier.width(12.dp))
             TextButton(onClick = onClearDebugLog) { Text("Clear") }
+        }
+
+        if (showDeveloperOptions) {
+            HorizontalDivider()
+
+            Text("Developer", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Fill the library with 250 well-known films for testing. Covers are found on TMDB as " +
+                    "they scroll into view, so online lookup needs to be on with a key.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row {
+                OutlinedButton(onClick = onAddSampleMovies) { Text("Add sample movies") }
+                Spacer(Modifier.width(12.dp))
+                TextButton(onClick = onRemoveSampleMovies) { Text("Remove samples") }
+            }
         }
 
         HorizontalDivider()

@@ -22,6 +22,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import com.kdeloach.homelibrary.debug.SAMPLE_BARCODE_PREFIX
+import com.kdeloach.homelibrary.debug.SampleMovies
+import com.kdeloach.homelibrary.debug.sampleBarcode
 
 /** Progress of the online title/cover lookup for a scanned item. */
 sealed interface LookupState {
@@ -82,8 +87,115 @@ class LibraryViewModel(
     private val _matchPicker = MutableStateFlow<MatchPicker?>(null)
     val matchPicker: StateFlow<MatchPicker?> = _matchPicker.asStateFlow()
 
-    init {
-        viewModelScope.launch { downloadMissingCovers() }
+    /** Items with artwork work in progress, and items already searched on TMDB this session. */
+    private val artworkInFlight = mutableSetOf<Long>()
+    private val artworkSearched = mutableSetOf<Long>()
+    private val artworkLimit = Semaphore(MAX_ARTWORK_JOBS)
+
+    /**
+     * Called when an item's cover scrolls into view. Saves artwork that's only
+     * online, or (for titled items with no artwork, like sample movies) finds it
+     * on TMDB by title. Nothing is fetched for items that never appear.
+     */
+    fun ensureArtwork(item: Item) {
+        if (item.id in artworkInFlight) return
+        val needsDownload = needsLocalCopy(item.boxArtUrl, item.boxArtPath) || needsLocalCopy(item.coverUrl, item.coverPath)
+        val current = settings.value
+        val needsSearch = item.title != null && item.tmdbId == null && item.coverUrl == null &&
+            item.boxArtUrl == null && current.lookupEnabled && item.id !in artworkSearched
+        if (!needsDownload && !needsSearch) return
+
+        artworkInFlight += item.id
+        viewModelScope.launch {
+            try {
+                artworkLimit.withPermit {
+                    if (needsSearch) {
+                        artworkSearched += item.id
+                        findArtworkByTitle(item, current.tmdbKey)
+                    } else {
+                        saveArtworkLocally(item)
+                    }
+                }
+            } finally {
+                artworkInFlight -= item.id
+            }
+        }
+    }
+
+    private fun needsLocalCopy(url: String?, path: String?) = url != null && (path == null || !coverStore.exists(path))
+
+    private suspend fun saveArtworkLocally(item: Item) {
+        val poster = item.coverUrl?.takeIf { needsLocalCopy(it, item.coverPath) }
+            ?.let { coverStore.save(posterFileName(item.id), it) }
+        val boxArt = item.boxArtUrl?.takeIf { needsLocalCopy(it, item.boxArtPath) }
+            ?.let { coverStore.save(boxArtFileName(item.id), it) }
+        if (poster == null && boxArt == null) return
+        updateFresh(item.id) { it.copy(coverPath = poster ?: it.coverPath, boxArtPath = boxArt ?: it.boxArtPath) }
+    }
+
+    private suspend fun findArtworkByTitle(item: Item, tmdbKey: String) {
+        val title = item.title ?: return
+        when (val found = metadataLookup.lookupTitle(title, item.year, tmdbKey)) {
+            is MetadataResult.Found -> {
+                val poster = found.coverUrl?.let { coverStore.save(posterFileName(item.id), it) }
+                updateFresh(item.id) {
+                    it.copy(
+                        title = found.title,
+                        year = found.year ?: it.year,
+                        coverUrl = found.coverUrl,
+                        coverPath = poster,
+                        tmdbId = found.tmdbId,
+                        tmdbType = found.tmdbType,
+                    )
+                }
+            }
+            else -> DebugLog.d("No artwork for item ${item.id} ($title): $found")
+        }
+    }
+
+    /** Applies [change] to the latest saved copy of the item, so concurrent edits aren't lost. */
+    private suspend fun updateFresh(id: Long, change: (Item) -> Item) {
+        try {
+            val latest = dao.getById(id) ?: return
+            dao.update(change(latest))
+        } catch (e: Exception) {
+            DebugLog.e("Couldn't save artwork for item $id", e)
+        }
+    }
+
+    /** Developer option: fills the library with well-known films for testing. */
+    fun addSampleMovies() {
+        viewModelScope.launch {
+            val now = clock()
+            val existing = dao.itemsWithBarcodePrefix(SAMPLE_BARCODE_PREFIX).map { it.barcode }.toSet()
+            val samples = SampleMovies.all.mapIndexedNotNull { index, (title, year) ->
+                val barcode = sampleBarcode(index)
+                if (barcode in existing) {
+                    null
+                } else {
+                    // Earlier entries count as newer, so the list keeps its order when sorted by date added.
+                    Item(
+                        barcode = barcode, barcodeFormat = "Sample", barcodeType = "Movie",
+                        addedAt = now - index, title = title, year = year,
+                    )
+                }
+            }
+            dao.insertAll(samples)
+            DebugLog.d("Added ${samples.size} sample movies")
+        }
+    }
+
+    /** Developer option: removes the sample movies and their artwork. */
+    fun removeSampleMovies() {
+        viewModelScope.launch {
+            val samples = dao.itemsWithBarcodePrefix(SAMPLE_BARCODE_PREFIX)
+            for (item in samples) {
+                dao.deleteById(item.id)
+                item.coverPath?.let { coverStore.delete(it) }
+                item.boxArtPath?.let { coverStore.delete(it) }
+            }
+            DebugLog.d("Removed ${samples.size} sample movies")
+        }
     }
 
     /** Opens the match picker for the item on the scan card. */
@@ -294,35 +406,8 @@ class LibraryViewModel(
         return null
     }
 
-    /**
-     * Saves a local copy of any cover that only exists online, e.g. items looked
-     * up before covers were stored locally, or after a restore from backup
-     * (cover files are excluded from cloud backup).
-     */
-    private suspend fun downloadMissingCovers() {
-        val withArt = try {
-            dao.itemsWithCoverUrl()
-        } catch (e: Exception) {
-            return
-        }
-        for (item in withArt) {
-            val poster = item.coverUrl
-                ?.takeIf { item.coverPath == null || !coverStore.exists(item.coverPath) }
-                ?.let { coverStore.save(posterFileName(item.id), it) }
-            val boxArt = item.boxArtUrl
-                ?.takeIf { item.boxArtPath == null || !coverStore.exists(item.boxArtPath) }
-                ?.let { coverStore.save(boxArtFileName(item.id), it) }
-            if (poster == null && boxArt == null) continue
-            try {
-                dao.update(item.copy(coverPath = poster ?: item.coverPath, boxArtPath = boxArt ?: item.boxArtPath))
-            } catch (e: Exception) {
-                poster?.let { coverStore.delete(it) }
-                boxArt?.let { coverStore.delete(it) }
-            }
-        }
-    }
-
     private companion object {
         const val MAX_BOX_ART_TRIES = 3
+        const val MAX_ARTWORK_JOBS = 4
     }
 }

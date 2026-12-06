@@ -36,7 +36,12 @@ private class FakeItemDao : ItemDao {
         items.value = listOf(item.copy(id = id)) + items.value
         return id
     }
-    override suspend fun itemsWithCoverUrl(): List<Item> = items.value.filter { it.coverUrl != null }
+    override suspend fun getById(id: Long): Item? = items.value.firstOrNull { it.id == id }
+    override suspend fun itemsWithBarcodePrefix(prefix: String): List<Item> =
+        items.value.filter { it.barcode.startsWith(prefix) }
+    override suspend fun insertAll(items: List<Item>) {
+        items.forEach { insert(it) }
+    }
     override suspend fun update(item: Item) {
         items.value = items.value.map { if (it.id == item.id) item else it }
     }
@@ -56,6 +61,11 @@ private class FakeLookup(var result: MetadataResult) : MetadataLookup {
     val lookedUp = mutableListOf<String>()
     override suspend fun lookup(barcode: String, tmdbKey: String): MetadataResult {
         lookedUp += barcode
+        return result
+    }
+    val titleLookups = mutableListOf<Pair<String, Int?>>()
+    override suspend fun lookupTitle(title: String, year: Int?, tmdbKey: String): MetadataResult {
+        titleLookups += title to year
         return result
     }
     var searchResult: TmdbSearchResult = TmdbSearchResult.Matches(emptyList())
@@ -232,14 +242,65 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun startup_downloadsCoversThatOnlyExistOnline() {
+    fun nothingIsDownloadedAtStartup() {
+        dao.items.value = listOf(Item(7, "1", "UPC-A", "Product", 0, title = "T", coverUrl = "https://img/t.jpg"))
+        LibraryViewModel(dao, settings, lookup, covers, clock = { 1_000L })
+        assertTrue(covers.files.isEmpty())
+    }
+
+    @Test
+    fun ensureArtwork_savesOnlineArtworkLocally() {
         val onlineOnly = Item(7, "1", "UPC-A", "Product", 0, title = "T", coverUrl = "https://img/t.jpg")
-        val missingFile = Item(8, "2", "UPC-A", "Product", 0, title = "U", coverUrl = "https://img/u.jpg", coverPath = "/gone.jpg")
+        val missingFile = Item(8, "2", "UPC-A", "Product", 0, title = "U", boxArtUrl = "https://box/u.jpg", boxArtPath = "/gone.jpg")
         dao.items.value = listOf(onlineOnly, missingFile)
 
-        LibraryViewModel(dao, settings, lookup, covers, clock = { 1_000L })
+        viewModel.ensureArtwork(onlineOnly)
+        viewModel.ensureArtwork(missingFile)
 
-        assertEquals(listOf("/covers/7.jpg", "/covers/8.jpg"), dao.items.value.map { it.coverPath })
+        assertEquals("/covers/7.jpg", dao.items.value[0].coverPath)
+        assertEquals("/covers/8-box.jpg", dao.items.value[1].boxArtPath)
+    }
+
+    @Test
+    fun ensureArtwork_findsArtworkByTitle_onceAndOnlyWhenLookupEnabled() {
+        val sample = Item(5, "SAMPLE-001", "Sample", "Movie", 0, title = "The Matrix", year = 1999)
+        dao.items.value = listOf(sample)
+
+        viewModel.ensureArtwork(sample)
+        assertTrue(lookup.titleLookups.isEmpty())
+
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        lookup.result = MetadataResult.NotFound("no")
+        viewModel.ensureArtwork(sample)
+        viewModel.ensureArtwork(sample)
+        assertEquals(listOf("The Matrix" to 1999), lookup.titleLookups)
+    }
+
+    @Test
+    fun ensureArtwork_titleLookupFillsPoster() {
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        val sample = Item(5, "SAMPLE-001", "Sample", "Movie", 0, title = "The Matrix", year = 1999)
+        dao.items.value = listOf(sample)
+
+        viewModel.ensureArtwork(sample)
+
+        val saved = dao.items.value.single()
+        assertEquals(603L, saved.tmdbId)
+        assertEquals("/covers/5.jpg", saved.coverPath)
+    }
+
+    @Test
+    fun sampleMovies_addOnceAndRemove() {
+        viewModel.addSampleMovies()
+        viewModel.addSampleMovies()
+        assertEquals(250, dao.items.value.size)
+        assertTrue(dao.items.value.all { it.barcode.startsWith("SAMPLE-") && it.title != null })
+
+        viewModel.onScanResult(scan)
+        viewModel.removeSampleMovies()
+        assertEquals(listOf("883929140855"), dao.items.value.map { it.barcode })
     }
 
     private fun scanWithLookup() {

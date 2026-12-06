@@ -43,6 +43,9 @@ interface MetadataLookup {
     /** Finds a title and cover for a product barcode. */
     suspend fun lookup(barcode: String, tmdbKey: String): MetadataResult
 
+    /** Finds TMDB metadata for a known [title], preferring a result from [year]. */
+    suspend fun lookupTitle(title: String, year: Int?, tmdbKey: String): MetadataResult
+
     /** Searches TMDB for movies and TV shows matching [query]. */
     suspend fun searchTmdb(query: String, tmdbKey: String): TmdbSearchResult
 
@@ -78,6 +81,12 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         } catch (e: Exception) {
             MetadataResult.Error("Couldn't reach TMDB: ${e.describe()}")
         }
+    }
+
+    override suspend fun lookupTitle(title: String, year: Int?, tmdbKey: String): MetadataResult = try {
+        matchOnTmdb(CleanTitle(title, year), tmdbKey)
+    } catch (e: Exception) {
+        MetadataResult.Error("Couldn't reach TMDB: ${e.describe()}")
     }
 
     override suspend fun searchTmdb(query: String, tmdbKey: String): TmdbSearchResult = try {
