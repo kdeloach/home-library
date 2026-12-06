@@ -149,16 +149,4 @@ class OnlineMetadataLookupTest {
         )
         assertTrue(http.requests.single().first.startsWith("https://api.themoviedb.org/3/movie/603/images?"))
     }
-
-    @Test
-    fun boxArtFor_repeatsBarcodeLookup() = runTest {
-        val (lookup, http) = lookupWith(upcFound)
-
-        assertEquals(
-            ArtworkResult.Found(listOf("https://shop.example/case.jpg", "https://other.example/case.jpg")),
-            lookup.boxArtFor("883929140855"),
-        )
-        assertEquals(1, http.requests.size)
-        assertTrue(lookup.boxArtFor("SAMPLE-1") is ArtworkResult.Error)
-    }
 }

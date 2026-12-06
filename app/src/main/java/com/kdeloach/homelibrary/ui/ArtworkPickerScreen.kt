@@ -25,8 +25,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,45 +46,27 @@ import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 @Composable
 fun ArtworkPickerContent(
     picker: ArtworkPicker,
-    onChoose: (url: String, boxArt: Boolean) -> Unit,
+    onChoose: (url: String) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val item = picker.item
-    var boxArtTab by rememberSaveable(item.id) { mutableStateOf(item.boxArtUrl != null || item.coverUrl == null) }
     var selected by rememberSaveable(item.id) { mutableStateOf<String?>(null) }
-    val current = if (boxArtTab) item.boxArtUrl else item.coverUrl.takeIf { item.boxArtUrl == null }
-    val choices = if (boxArtTab) picker.boxArt else picker.posters
+    // Box art shows ahead of the poster, so no poster is "current" while there's box art.
+    val current = item.coverUrl.takeIf { item.boxArtUrl == null }
+    val choices = picker.posters
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
             IconButton(onClick = onCancel) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
             Text("Choose artwork", style = MaterialTheme.typography.titleLarge)
         }
-        PrimaryTabRow(selectedTabIndex = if (boxArtTab) 0 else 1) {
-            Tab(
-                selected = boxArtTab,
-                onClick = {
-                    boxArtTab = true
-                    selected = null
-                },
-                text = { Text(tabLabel("Box art", picker.boxArt)) },
-            )
-            Tab(
-                selected = !boxArtTab,
-                onClick = {
-                    boxArtTab = false
-                    selected = null
-                },
-                text = { Text(tabLabel("Posters", picker.posters)) },
-            )
-        }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (choices) {
                 ArtworkChoices.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 is ArtworkChoices.Failed -> PickerMessage(choices.message)
                 is ArtworkChoices.Loaded -> if (choices.urls.isEmpty()) {
-                    PickerMessage(if (boxArtTab) "No box art found for this barcode." else "TMDB has no posters for this title.")
+                    PickerMessage("TMDB has no posters for this title.")
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(104.dp),
@@ -107,7 +87,7 @@ fun ArtworkPickerContent(
         }
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(
-                picker.error ?: "Box art comes from the barcode lookup; posters from TMDB.",
+                picker.error ?: "Posters from TMDB.",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (picker.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -116,7 +96,7 @@ fun ArtworkPickerContent(
                 val choice = selected
                 Button(
                     enabled = choice != null && choice != current && !picker.saving,
-                    onClick = { if (choice != null) onChoose(choice, boxArtTab) },
+                    onClick = { if (choice != null) onChoose(choice) },
                 ) {
                     if (picker.saving) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -128,9 +108,6 @@ fun ArtworkPickerContent(
         }
     }
 }
-
-private fun tabLabel(name: String, choices: ArtworkChoices) =
-    if (choices is ArtworkChoices.Loaded) "$name · ${choices.urls.size}" else name
 
 @Composable
 private fun ArtworkTile(url: String, selected: Boolean, onClick: () -> Unit) {
@@ -196,16 +173,12 @@ private fun PickerMessage(text: String) {
 private fun ArtworkPickerPreview() {
     val item = Item(
         id = 1, barcode = "883929140855", barcodeFormat = "UPC-A", barcodeType = "Product", addedAt = 0,
-        title = "The Matrix", boxArtUrl = "https://example.com/b.jpg",
+        title = "The Matrix", coverUrl = "https://example.com/b.jpg",
     )
     HomeLibraryTheme {
         ArtworkPickerContent(
-            picker = ArtworkPicker(
-                item,
-                boxArt = ArtworkChoices.Loaded(listOf("https://example.com/a.jpg", "https://example.com/b.jpg")),
-                posters = ArtworkChoices.Loading,
-            ),
-            onChoose = { _, _ -> },
+            picker = ArtworkPicker(item, ArtworkChoices.Loaded(listOf("https://example.com/a.jpg", "https://example.com/b.jpg"))),
+            onChoose = {},
             onCancel = {},
         )
     }

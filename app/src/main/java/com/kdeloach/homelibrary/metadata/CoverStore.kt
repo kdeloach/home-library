@@ -61,5 +61,4 @@ fun boxArtFileName(itemId: Long) = "$itemId-box.jpg"
  * File name for artwork the user picked. It's new each time so image caches
  * don't keep showing the previous picture.
  */
-fun chosenArtworkFileName(itemId: Long, boxArt: Boolean, time: Long) =
-    "$itemId-${if (boxArt) "box" else "poster"}-$time.jpg"
+fun chosenPosterFileName(itemId: Long, time: Long) = "$itemId-poster-$time.jpg"
