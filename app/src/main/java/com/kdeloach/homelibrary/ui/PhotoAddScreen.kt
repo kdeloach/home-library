@@ -111,8 +111,8 @@ fun PhotoAddContent(
                     }
                     add.match?.coverUrl != null -> Hint(
                         listOfNotNull(
-                            "Cover from ${if (add.match?.tmdbId != null) "TMDB" else "the book catalogs"}",
-                            add.match?.year?.toString(),
+                            "Cover from ${if (add.match.tmdbId != null) "TMDB" else "the book catalogs"}",
+                            add.match.year?.toString(),
                         ).joinToString(" \u00b7 "),
                     )
                     add.matchedTitle != null -> Hint("No official cover found; your photo will be used.")
