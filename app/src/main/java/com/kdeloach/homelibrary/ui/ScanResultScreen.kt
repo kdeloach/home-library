@@ -47,13 +47,14 @@ fun ScanResultContent(
     canPickMatch: Boolean,
     onPickMatch: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSave: () -> Unit,
     onScanAnother: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    sessionTags: List<Tag> = emptyList(),
-    onAddSessionTag: () -> Unit = {},
-    onRemoveSessionTag: (Tag) -> Unit = {},
-    onNotesChange: (itemId: Long, notes: String) -> Unit = { _, _ -> },
+    tags: List<Tag> = emptyList(),
+    onAddTag: () -> Unit = {},
+    onRemoveTag: (Tag) -> Unit = {},
+    onNotesChange: (notes: String) -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
@@ -72,9 +73,9 @@ fun ScanResultContent(
             when (status) {
                 is ScanStatus.Scanned -> {
                     ScannedItem(status, canPickMatch, onPickMatch, onOpenSettings)
-                    key(status.item.id) {
+                    key(status.key) {
                         val notes = rememberTextFieldState(initialText = status.item.notes.orEmpty())
-                        SaveWhenEdited(notes) { onNotesChange(status.item.id, it) }
+                        SaveWhenEdited(notes, onNotesChange)
                         OutlinedTextField(
                             state = notes,
                             label = { Text("Notes") },
@@ -82,6 +83,7 @@ fun ScanResultContent(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                    TagsField(tags, onAddTag, onRemoveTag)
                 }
                 is ScanStatus.Failed -> {
                     Chip("Scan failed", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
@@ -94,13 +96,27 @@ fun ScanResultContent(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
-            SessionTags(sessionTags, onAddSessionTag, onRemoveSessionTag)
-            Button(onClick = onScanAnother, modifier = Modifier.fillMaxWidth()) {
-                Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (status is ScanStatus.Failed) "Try again" else "Scan another")
+            if (status is ScanStatus.Scanned && !status.saved) {
+                // Nothing is added to the library until one of the save buttons.
+                Button(onClick = onScanAnother, enabled = !status.saving, modifier = Modifier.fillMaxWidth()) {
+                    Text("Save and scan another")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onSave, enabled = !status.saving, modifier = Modifier.weight(1f)) {
+                        Text("Save")
+                    }
+                    TextButton(onClick = onBack, enabled = !status.saving, modifier = Modifier.weight(1f)) {
+                        Text("Discard")
+                    }
+                }
+            } else {
+                Button(onClick = onScanAnother, modifier = Modifier.fillMaxWidth()) {
+                    Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (status is ScanStatus.Failed) "Try again" else "Scan another")
+                }
+                TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to library") }
             }
-            TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to library") }
         }
     }
 }
@@ -113,7 +129,9 @@ private fun ScannedItem(
     onOpenSettings: () -> Unit,
 ) {
     val item = status.item
-    if (status.isNew) {
+    if (!status.saved) {
+        Chip("Not in your library yet", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+    } else if (status.isNew) {
         Chip("Added to your library", Color(0xFFC4EED0), Color(0xFF0B3D1E))
     } else {
         Chip("Already in your library", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
@@ -175,26 +193,6 @@ private fun ScannedItem(
     }
 }
 
-/** Tags applied to every scan until the user leaves the scan flow. */
-@Composable
-private fun SessionTags(tags: List<Tag>, onAdd: () -> Unit, onRemove: (Tag) -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
-            Text("Tags for this scan", style = MaterialTheme.typography.titleSmall)
-            Text(
-                "Kept for your next scans until you change them.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            TagChips(tags = tags, onAdd = onAdd, onRemove = onRemove, modifier = Modifier.padding(top = 4.dp))
-        }
-    }
-}
-
 @Composable
 private fun Chip(text: String, container: Color, content: Color) {
     Surface(color = container, contentColor = content, shape = RoundedCornerShape(8.dp)) {
@@ -216,13 +214,14 @@ private fun ScanResultPreview() {
     )
     HomeLibraryTheme {
         ScanResultContent(
-            status = ScanStatus.Scanned(item, isNew = true, LookupState.Done()),
+            status = ScanStatus.Scanned(item.copy(id = 0), isNew = true, LookupState.Done(), saved = false, key = -1),
             canPickMatch = true,
             onPickMatch = {},
             onOpenSettings = {},
+            onSave = {},
             onScanAnother = {},
             onBack = {},
-            sessionTags = listOf(Tag(id = 1, name = "Bin 3", createdAt = 0)),
+            tags = listOf(Tag(id = 1, name = "Bin 3", createdAt = 0)),
         )
     }
 }

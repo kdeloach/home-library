@@ -15,6 +15,7 @@ import com.kdeloach.homelibrary.metadata.TmdbSearchResult
 import com.kdeloach.homelibrary.metadata.ArtworkResult
 import com.kdeloach.homelibrary.metadata.boxArtFileName
 import com.kdeloach.homelibrary.metadata.chosenPosterFileName
+import com.kdeloach.homelibrary.metadata.draftFileName
 import com.kdeloach.homelibrary.metadata.posterFileName
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.settings.MetadataSettings
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -59,7 +61,18 @@ sealed interface LookupState {
 
 /** What happened with the most recent scan. */
 sealed interface ScanStatus {
-    data class Scanned(val item: Item, val isNew: Boolean, val lookup: LookupState) : ScanStatus
+    data class Scanned(
+        val item: Item,
+        val isNew: Boolean,
+        val lookup: LookupState,
+        /** False while a new item is only a preview: nothing is in the library until it's saved. */
+        val saved: Boolean = true,
+        /** The unsaved item's tags. */
+        val draftTagIds: Set<Long> = emptySet(),
+        val saving: Boolean = false,
+        /** Identifies this scan, including before the item has a database id. */
+        val key: Long = item.id,
+    ) : ScanStatus
     data class Failed(val message: String) : ScanStatus
     data object Cancelled : ScanStatus
 }
@@ -106,6 +119,7 @@ data class PhotoAdd(
     val photoPath: String? = null,
     val state: PhotoAddState = PhotoAddState.Identifying,
     val saving: Boolean = false,
+    val tagIds: Set<Long> = emptySet(),
 )
 
 /** Result of the "Test key" button in Settings. */
@@ -129,9 +143,12 @@ class LibraryViewModel(
     val tags: StateFlow<List<TagWithCount>> = tagDao.observeTagsWithCounts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** Tags applied to every item scanned in the current scanning session. Not saved. */
-    private val _sessionTagIds = MutableStateFlow<Set<Long>>(emptySet())
-    val sessionTagIds: StateFlow<Set<Long>> = _sessionTagIds.asStateFlow()
+    /** Tags the next new scan starts with: the last item's, carried over by "Scan another". */
+    private val _carriedTagIds = MutableStateFlow<Set<Long>>(emptySet())
+
+    /** Keys of previews that were saved, mapped to their item ids, for lookups that finish late. */
+    private val savedDrafts = mutableMapOf<Long, Long>()
+    private var nextDraftKey = -1L
 
     /** Pending debounced text saves, keyed by what they edit, so only the latest text is written. */
     private val pendingSaves = mutableMapOf<String, Job>()
@@ -151,16 +168,115 @@ class LibraryViewModel(
         }
     }
 
-    /** Adds or removes a tag for this scanning session, and for the item just scanned. */
-    fun setSessionTag(tagId: Long, on: Boolean) {
-        _sessionTagIds.update { if (on) it + tagId else it - tagId }
-        (_status.value as? ScanStatus.Scanned)?.let { setItemTag(it.item.id, tagId, on) }
+    /** Adds or removes a tag on the item on the scan screen (saved or not). */
+    fun setScanTag(tagId: Long, on: Boolean) {
+        val scanned = _status.value as? ScanStatus.Scanned ?: return
+        if (scanned.saved) {
+            setItemTag(scanned.item.id, tagId, on)
+        } else {
+            _status.update { s ->
+                if (s is ScanStatus.Scanned && s.key == scanned.key && !s.saved) {
+                    s.copy(draftTagIds = if (on) s.draftTagIds + tagId else s.draftTagIds - tagId)
+                } else {
+                    s
+                }
+            }
+        }
     }
 
-    /** Leaving the scan flow: forget the last result and the session's tags. */
+    /** Notes typed on the scan screen. */
+    fun setScanNotes(notes: String) {
+        val scanned = _status.value as? ScanStatus.Scanned ?: return
+        if (scanned.saved) {
+            setItemNotes(scanned.item.id, notes)
+        } else {
+            _status.update { s ->
+                if (s is ScanStatus.Scanned && s.key == scanned.key && !s.saved) {
+                    s.copy(item = s.item.copy(notes = notes.ifBlank { null }))
+                } else {
+                    s
+                }
+            }
+        }
+    }
+
+    /**
+     * Adds the previewed item to the library. [onSaved] gets its tags once it's in.
+     */
+    fun saveScan(onSaved: (tagIds: Set<Long>) -> Unit = {}) {
+        val scanned = _status.value as? ScanStatus.Scanned ?: return
+        if (scanned.saved || scanned.saving) return
+        _status.value = scanned.copy(saving = true)
+        viewModelScope.launch {
+            val id = try {
+                dao.insert(scanned.item)
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't save scanned item", e)
+                _status.update { s ->
+                    if (s is ScanStatus.Scanned && s.key == scanned.key) {
+                        s.copy(saving = false, lookup = LookupState.Failed("Couldn't save the item: ${e.localizedMessage}"))
+                    } else {
+                        s
+                    }
+                }
+                return@launch
+            }
+            savedDrafts[scanned.key] = id
+            var shown: ScanStatus.Scanned? = null
+            _status.update { s ->
+                if (s is ScanStatus.Scanned && s.key == scanned.key) {
+                    s.copy(item = s.item.copy(id = id), saved = true, saving = false).also { shown = it }
+                } else {
+                    s
+                }
+            }
+            val latest = shown
+            val tagIds = latest?.draftTagIds ?: scanned.draftTagIds
+            for (tagId in tagIds) tagDao.addLink(id, tagId)
+            // A lookup or edit that landed while saving.
+            if (latest != null && latest.item != scanned.item.copy(id = id)) {
+                try {
+                    dao.update(latest.item)
+                } catch (e: Exception) {
+                    DebugLog.e("Couldn't save item $id", e)
+                }
+            }
+            onSaved(tagIds)
+        }
+    }
+
+    /**
+     * "Scan another": a new item's tags carry over to the next scan. An unsaved
+     * item is saved first. Calls [startScan] when ready.
+     */
+    fun scanAnother(startScan: () -> Unit) {
+        val scanned = _status.value as? ScanStatus.Scanned
+        when {
+            scanned == null || !scanned.isNew -> startScan()
+            !scanned.saved -> saveScan { tagIds ->
+                _carriedTagIds.value = tagIds
+                startScan()
+            }
+            else -> viewModelScope.launch {
+                _carriedTagIds.value = tagDao.observeTagsForItem(scanned.item.id).first().map { it.id }.toSet()
+                startScan()
+            }
+        }
+    }
+
+    /** Leaving the scan flow: drop an unsaved preview, the last result and carried tags. */
     fun endScanSession() {
+        discardPreview()
         _status.value = null
-        _sessionTagIds.value = emptySet()
+        _carriedTagIds.value = emptySet()
+    }
+
+    /** Deletes the artwork downloaded for an unsaved preview. */
+    private fun discardPreview() {
+        val scanned = _status.value as? ScanStatus.Scanned ?: return
+        if (scanned.saved || scanned.saving) return
+        val files = listOfNotNull(scanned.item.coverPath, scanned.item.boxArtPath)
+        if (files.isNotEmpty()) viewModelScope.launch { files.forEach { coverStore.delete(it) } }
     }
 
     /** Creates a tag (or reuses one with the same name, ignoring case) and passes its id to [onReady]. */
@@ -206,7 +322,9 @@ class LibraryViewModel(
             tagDao.deleteLinksForTag(id)
             tagDao.deleteById(id)
             tag.photoPath?.let { tagPhotos.delete(it) }
-            _sessionTagIds.update { it - id }
+            _carriedTagIds.update { it - id }
+            _photoAdd.update { add -> add?.copy(tagIds = add.tagIds - id) }
+            _status.update { s -> if (s is ScanStatus.Scanned) s.copy(draftTagIds = s.draftTagIds - id) else s }
         }
     }
 
@@ -486,6 +604,10 @@ class LibraryViewModel(
         if (match.tmdbId == item.tmdbId && match.tmdbType == item.tmdbType) return
 
         viewModelScope.launch {
+            if (item.id == 0L) {
+                chooseMatchForPreview(match, picker)
+                return@launch
+            }
             val newPath = match.posterUrl?.let { coverStore.save(posterFileName(item.id), it) }
             val latest = try { dao.getById(item.id) } catch (_: Exception) { null } ?: item
             val updated = latest.copy(
@@ -513,11 +635,34 @@ class LibraryViewModel(
         }
     }
 
+    private suspend fun chooseMatchForPreview(match: TmdbMatch, picker: MatchPicker) {
+        val key = (_status.value as? ScanStatus.Scanned)?.takeIf { !it.saved }?.key ?: return
+        val newPath = match.posterUrl?.let { coverStore.save(draftFileName(key, "poster", clock()), it) }
+        val scanned = (_status.value as? ScanStatus.Scanned)?.takeIf { it.key == key && !it.saved && !it.saving }
+        if (scanned == null) {
+            newPath?.let { coverStore.delete(it) }
+            return
+        }
+        _status.value = scanned.copy(
+            item = scanned.item.copy(
+                title = match.title,
+                year = match.year,
+                coverUrl = match.posterUrl,
+                coverPath = newPath,
+                tmdbId = match.tmdbId,
+                tmdbType = match.tmdbType,
+            ),
+            lookup = LookupState.Done(query = picker.query, alternatives = picker.results),
+        )
+        scanned.item.coverPath?.takeIf { it != newPath }?.let { coverStore.delete(it) }
+    }
+
     /** Handles a scan made from the [category] tab; new items are filed under it. */
     fun onScanResult(result: ScanResult, category: Category = Category.Movie) {
         DebugLog.d("Scan result ($category): $result")
+        if (result !is ScanResult.Cancelled) discardPreview()
         when (result) {
-            is ScanResult.Success -> viewModelScope.launch { saveAndLookUp(result, category) }
+            is ScanResult.Success -> viewModelScope.launch { previewAndLookUp(result, category) }
             is ScanResult.Failure -> _status.value = ScanStatus.Failed(result.message)
             ScanResult.Cancelled -> _status.value = ScanStatus.Cancelled
         }
@@ -572,7 +717,8 @@ class LibraryViewModel(
     /** Starts adding an item from a camera photo at [uri] (also used for Retake). */
     fun startPhotoAdd(category: Category, uri: Uri) {
         val previous = _photoAdd.value?.photoPath
-        _photoAdd.value = PhotoAdd(category)
+        // Retake keeps the tags already picked.
+        _photoAdd.value = PhotoAdd(category, tagIds = _photoAdd.value?.tagIds ?: emptySet())
         viewModelScope.launch {
             previous?.let { tagPhotos.delete(it) }
             val path = tagPhotos.importItemPhoto(uri)
@@ -587,11 +733,12 @@ class LibraryViewModel(
     /** Suggests a name for the photo at [path]. */
     internal suspend fun identifyPhoto(category: Category, path: String) {
         val key = settings.value.anthropicKey
+        val tagIds = _photoAdd.value?.tagIds ?: emptySet()
         if (key.isBlank()) {
-            _photoAdd.value = PhotoAdd(category, path, PhotoAddState.NoKey)
+            _photoAdd.value = PhotoAdd(category, path, PhotoAddState.NoKey, tagIds = tagIds)
             return
         }
-        _photoAdd.value = PhotoAdd(category, path)
+        _photoAdd.value = PhotoAdd(category, path, tagIds = tagIds)
         val state = try {
             photoIdentifier.identify(path, category, key)?.let { PhotoAddState.Suggested(it) } ?: PhotoAddState.NotFound
         } catch (e: IdentifyException) {
@@ -601,6 +748,10 @@ class LibraryViewModel(
             PhotoAddState.NotFound
         }
         _photoAdd.update { add -> if (add?.photoPath != path) add else add.copy(state = state) }
+    }
+
+    fun setPhotoTag(tagId: Long, on: Boolean) {
+        _photoAdd.update { add -> add?.copy(tagIds = if (on) add.tagIds + tagId else add.tagIds - tagId) }
     }
 
     fun cancelPhotoAdd() {
@@ -614,7 +765,7 @@ class LibraryViewModel(
      * photo as its picture, then calls [onSaved] once the scan screen can show it.
      * Books and movies are then looked up by title for proper artwork.
      */
-    fun savePhotoAdd(title: String, author: String?, onSaved: () -> Unit) {
+    fun savePhotoAdd(title: String, author: String?, notes: String, onSaved: () -> Unit) {
         val add = _photoAdd.value ?: return
         if (title.isBlank() || add.saving) return
         _photoAdd.value = add.copy(saving = true)
@@ -628,6 +779,7 @@ class LibraryViewModel(
                 author = author?.trim()?.ifBlank { null }.takeIf { add.category == Category.Book },
                 category = add.category.key,
                 coverPath = add.photoPath,
+                notes = notes.trim().ifBlank { null },
             )
             val saved = try {
                 item.copy(id = dao.insert(item))
@@ -636,7 +788,7 @@ class LibraryViewModel(
                 _photoAdd.update { it?.copy(saving = false) }
                 return@launch
             }
-            for (tagId in _sessionTagIds.value) tagDao.addLink(saved.id, tagId)
+            for (tagId in add.tagIds) tagDao.addLink(saved.id, tagId)
             val lookUp = add.category != Category.Misc && settings.value.lookupEnabledFor(add.category)
             _status.value = ScanStatus.Scanned(saved, isNew = true, if (lookUp) LookupState.InProgress else LookupState.Done())
             _photoAdd.value = null
@@ -660,7 +812,7 @@ class LibraryViewModel(
         DebugLog.d("Title lookup for item ${item.id}: $result")
         val (updatedItem, lookup) = when (result) {
             is MetadataResult.Found -> {
-                val saved = saveFirstCover(item.id, result)
+                val saved = saveFirstCover(posterFileName(item.id), result)
                 val cover = saved?.second
                 val latest = dao.getById(item.id) ?: return
                 // Keep the name the user confirmed; add what the lookup knows.
@@ -701,41 +853,50 @@ class LibraryViewModel(
         }
     }
 
-    private suspend fun saveAndLookUp(result: ScanResult.Success, category: Category) {
-        val (item, isNew) = try {
-            val existing = dao.findByBarcode(result.rawValue)
-            if (existing != null) {
-                existing to false
-            } else {
-                val item = Item(
-                    barcode = result.rawValue,
-                    barcodeFormat = result.format,
-                    barcodeType = result.valueType,
-                    addedAt = clock(),
-                    category = category.key,
-                )
-                item.copy(id = dao.insert(item)) to true
-            }
+    /** Shows what was scanned. A new item is only a preview until it's saved. */
+    private suspend fun previewAndLookUp(result: ScanResult.Success, category: Category) {
+        val existing = try {
+            dao.findByBarcode(result.rawValue)
         } catch (e: Exception) {
-            _status.value = ScanStatus.Failed("Couldn't save the item: ${e.localizedMessage ?: e::class.simpleName}")
+            _status.value = ScanStatus.Failed("Couldn't check your library: ${e.localizedMessage ?: e::class.simpleName}")
             return
         }
-
-        for (tagId in _sessionTagIds.value) tagDao.addLink(item.id, tagId)
-
         val current = settings.value
-        when {
-            item.title != null -> _status.value = ScanStatus.Scanned(item, isNew, LookupState.Done())
-            !current.lookupEnabledFor(item.kind) -> _status.value = ScanStatus.Scanned(item, isNew, LookupState.Disabled)
-            else -> {
-                _status.value = ScanStatus.Scanned(item, isNew, LookupState.InProgress)
-                lookUp(item, isNew, current.tmdbKey)
+        if (existing != null) {
+            when {
+                existing.title != null -> _status.value = ScanStatus.Scanned(existing, false, LookupState.Done())
+                !current.lookupEnabledFor(existing.kind) ->
+                    _status.value = ScanStatus.Scanned(existing, false, LookupState.Disabled)
+                else -> {
+                    _status.value = ScanStatus.Scanned(existing, false, LookupState.InProgress)
+                    lookUp(existing, existing.id, current.tmdbKey)
+                }
             }
+            return
         }
+        val draft = Item(
+            barcode = result.rawValue,
+            barcodeFormat = result.format,
+            barcodeType = result.valueType,
+            addedAt = clock(),
+            category = category.key,
+        )
+        val key = nextDraftKey--
+        val lookUpOn = current.lookupEnabledFor(category)
+        _status.value = ScanStatus.Scanned(
+            draft,
+            isNew = true,
+            lookup = if (lookUpOn) LookupState.InProgress else LookupState.Disabled,
+            saved = false,
+            draftTagIds = _carriedTagIds.value,
+            key = key,
+        )
+        if (lookUpOn) lookUp(draft, key, current.tmdbKey)
     }
 
-    private suspend fun lookUp(item: Item, isNew: Boolean, tmdbKey: String) {
-        DebugLog.d("Looking up item ${item.id}, barcode ${item.barcode}")
+    /** Looks up [item] (a preview while its id is 0) for the scan with [key]. */
+    private suspend fun lookUp(item: Item, key: Long, tmdbKey: String) {
+        DebugLog.d("Looking up barcode ${item.barcode}")
         val result = try {
             when (item.kind) {
                 Category.Movie -> metadataLookup.lookup(item.barcode, tmdbKey)
@@ -747,51 +908,59 @@ class LibraryViewModel(
             MetadataResult.Error("Lookup failed: ${e.localizedMessage ?: e::class.simpleName}")
         }
         DebugLog.d("Lookup result: $result")
-        val (updatedItem, lookup) = when (val found = result) {
+        when (val found = result) {
             is MetadataResult.Found -> {
-                val boxArt = saveFirstBoxArt(item.id, found.boxArtUrls)
-                val cover = saveFirstCover(item.id, found)
-                // Start from the saved row so notes typed during the lookup are kept.
-                val latest = try { dao.getById(item.id) } catch (_: Exception) { null } ?: item
-                val updated = latest.copy(
-                    title = found.title,
-                    year = found.year,
-                    // A TMDB poster that didn't download is retried later; other covers
-                    // that fail are often blank placeholders, so they're dropped.
-                    coverUrl = cover?.first ?: found.coverUrl.takeIf { item.kind == Category.Movie },
-                    coverPath = cover?.second,
-                    boxArtUrl = boxArt?.first,
-                    boxArtPath = boxArt?.second,
-                    tmdbId = found.tmdbId,
-                    tmdbType = found.tmdbType,
-                    author = found.author ?: latest.author,
+                val preview = item.id == 0L
+                val time = clock()
+                val boxArt = saveFirstBoxArt(
+                    if (preview) draftFileName(key, "box", time) else boxArtFileName(item.id),
+                    found.boxArtUrls,
                 )
-                DebugLog.d("Saved poster: ${updated.coverPath}, box art: ${updated.boxArtUrl} -> ${updated.boxArtPath}")
-                try {
-                    dao.update(updated)
-                    updated to LookupState.Done(found.query, found.alternatives)
-                } catch (e: Exception) {
-                    DebugLog.e("Couldn't save lookup result", e)
-                    item to LookupState.Failed("Found a title but couldn't save it: ${e.localizedMessage}")
+                val cover = saveFirstCover(if (preview) draftFileName(key, "poster", time) else posterFileName(item.id), found)
+                DebugLog.d("Saved poster: ${cover?.second}, box art: ${boxArt?.first} -> ${boxArt?.second}")
+                applyLookup(key, item, LookupState.Done(found.query, found.alternatives)) {
+                    it.copy(
+                        title = found.title,
+                        year = found.year,
+                        // A TMDB poster that didn't download is retried later; other covers
+                        // that fail are often blank placeholders, so they're dropped.
+                        coverUrl = cover?.first ?: found.coverUrl.takeIf { item.kind == Category.Movie },
+                        coverPath = cover?.second,
+                        boxArtUrl = boxArt?.first,
+                        boxArtPath = boxArt?.second,
+                        tmdbId = found.tmdbId,
+                        tmdbType = found.tmdbType,
+                        author = found.author ?: it.author,
+                    )
                 }
             }
-            is MetadataResult.NotFound -> item to LookupState.NotFound(found.message)
-            is MetadataResult.Error -> item to LookupState.Failed(found.message)
+            is MetadataResult.NotFound -> applyLookup(key, item, LookupState.NotFound(found.message)) { it }
+            is MetadataResult.Error -> applyLookup(key, item, LookupState.Failed(found.message)) { it }
         }
-        // Only update the card if it's still showing this item.
-        _status.update { status ->
-            if (status is ScanStatus.Scanned && status.item.id == item.id) {
-                ScanStatus.Scanned(updatedItem, isNew, lookup)
-            } else {
-                status
-            }
+    }
+
+    /**
+     * Applies a lookup to the scan card for [key] and, once the item is in the
+     * library, to its saved row. Artwork for a preview discarded meanwhile is deleted.
+     */
+    private suspend fun applyLookup(key: Long, item: Item, lookup: LookupState, change: (Item) -> Item) {
+        var shown: ScanStatus.Scanned? = null
+        _status.update { s ->
+            if (s is ScanStatus.Scanned && s.key == key) s.copy(item = change(s.item), lookup = lookup).also { shown = it } else s
+        }
+        val id = shown?.item?.id?.takeIf { it != 0L } ?: savedDrafts[key] ?: item.id.takeIf { it != 0L }
+        if (id != null) {
+            updateFresh(id, change)
+        } else if (shown == null) {
+            val dropped = change(item)
+            listOfNotNull(dropped.coverPath, dropped.boxArtPath).forEach { coverStore.delete(it) }
         }
     }
 
     /** Saves the first of [found]'s covers that downloads as a real picture: its URL and saved path. */
-    private suspend fun saveFirstCover(itemId: Long, found: MetadataResult.Found): Pair<String, String>? {
+    private suspend fun saveFirstCover(fileName: String, found: MetadataResult.Found): Pair<String, String>? {
         for (url in listOfNotNull(found.coverUrl) + found.moreCoverUrls) {
-            val path = coverStore.save(posterFileName(itemId), url)
+            val path = coverStore.save(fileName, url)
             if (path != null) return url to path
         }
         return null
@@ -801,9 +970,9 @@ class LibraryViewModel(
      * Retail image links are often dead or not images, so try a few in order.
      * Returns the working URL and its saved path.
      */
-    private suspend fun saveFirstBoxArt(itemId: Long, urls: List<String>): Pair<String, String>? {
+    private suspend fun saveFirstBoxArt(fileName: String, urls: List<String>): Pair<String, String>? {
         for (url in urls.take(MAX_BOX_ART_TRIES)) {
-            val path = coverStore.save(boxArtFileName(itemId), url)
+            val path = coverStore.save(fileName, url)
             if (path != null) return url to path
         }
         return null

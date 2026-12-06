@@ -68,3 +68,6 @@ fun boxArtFileName(itemId: Long) = "$itemId-box.jpg"
  * don't keep showing the previous picture.
  */
 fun chosenPosterFileName(itemId: Long, time: Long) = "$itemId-poster-$time.jpg"
+
+/** File name for artwork of a scanned item that isn't saved yet ([part] is "poster" or "box"). */
+fun draftFileName(key: Long, part: String, time: Long) = "draft${-key}-$part-$time.jpg"

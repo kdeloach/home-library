@@ -36,6 +36,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.kdeloach.homelibrary.data.Category
+import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.photo.PhotoSuggestion
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 import java.io.File
@@ -44,12 +45,17 @@ import java.io.File
 @Composable
 fun PhotoAddContent(
     add: PhotoAdd,
-    onSave: (title: String, author: String?) -> Unit,
+    onSave: (title: String, author: String?, notes: String) -> Unit,
     onRetake: () -> Unit,
     onCancel: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    tags: List<Tag> = emptyList(),
+    onAddTag: () -> Unit = {},
+    onRemoveTag: (Tag) -> Unit = {},
 ) {
+    // Notes survive a retake and the suggestion arriving.
+    val notes = rememberTextFieldState()
     val suggestion = (add.state as? PhotoAddState.Suggested)?.suggestion
     val identifying = add.state == PhotoAddState.Identifying
     // Fields restart from each new suggestion.
@@ -118,6 +124,13 @@ fun PhotoAddContent(
                         )
                     }
                 }
+                OutlinedTextField(
+                    state = notes,
+                    label = { Text("Notes") },
+                    placeholder = { Text("Add a note\u2026") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TagsField(tags, onAddTag, onRemoveTag)
             }
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -125,7 +138,7 @@ fun PhotoAddContent(
             ) {
                 Button(
                     enabled = !identifying && !add.saving && title.text.isNotBlank(),
-                    onClick = { onSave(title.text.toString(), author.text.toString().takeIf { isBook }) },
+                    onClick = { onSave(title.text.toString(), author.text.toString().takeIf { isBook }, notes.text.toString()) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Save to ${add.category.label}") }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -153,7 +166,8 @@ private fun PhotoAddPreview() {
     HomeLibraryTheme {
         PhotoAddContent(
             add = PhotoAdd(Category.Book, state = PhotoAddState.Suggested(PhotoSuggestion("Dune", "Frank Herbert"))),
-            onSave = { _, _ -> },
+            tags = listOf(Tag(id = 1, name = "Shelf 2", createdAt = 0)),
+            onSave = { _, _, _ -> },
             onRetake = {},
             onCancel = {},
             onOpenSettings = {},
@@ -167,7 +181,7 @@ private fun PhotoAddNoKeyPreview() {
     HomeLibraryTheme {
         PhotoAddContent(
             add = PhotoAdd(Category.Misc, state = PhotoAddState.NoKey),
-            onSave = { _, _ -> },
+            onSave = { _, _, _ -> },
             onRetake = {},
             onCancel = {},
             onOpenSettings = {},

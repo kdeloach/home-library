@@ -37,6 +37,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.kdeloach.homelibrary.data.Category
+import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.debug.DebugLog
@@ -51,6 +52,7 @@ import com.kdeloach.homelibrary.ui.MatchPickerContent
 import com.kdeloach.homelibrary.ui.PhotoAddContent
 import com.kdeloach.homelibrary.ui.ScanResultContent
 import com.kdeloach.homelibrary.ui.ScanStatus
+import kotlinx.coroutines.flow.flowOf
 import com.kdeloach.homelibrary.ui.SettingsContent
 import com.kdeloach.homelibrary.ui.TagDetailContent
 import com.kdeloach.homelibrary.ui.TagPickerSheet
@@ -190,9 +192,13 @@ private fun App(viewModel: LibraryViewModel) {
         }
         if (photoAdd != null) {
             BackHandler(onBack = viewModel::cancelPhotoAdd)
+            var pickingPhotoTags by rememberSaveable { mutableStateOf(false) }
             PhotoAddContent(
                 add = photoAdd,
-                onSave = { title, author -> viewModel.savePhotoAdd(title, author, onSaved = openScan) },
+                onSave = { title, author, notes -> viewModel.savePhotoAdd(title, author, notes, onSaved = openScan) },
+                tags = tags.map { it.tag }.filter { it.id in photoAdd.tagIds },
+                onAddTag = { pickingPhotoTags = true },
+                onRemoveTag = { viewModel.setPhotoTag(it.id, false) },
                 onRetake = { photo(photoAdd.category) },
                 onCancel = viewModel::cancelPhotoAdd,
                 onOpenSettings = {
@@ -201,6 +207,15 @@ private fun App(viewModel: LibraryViewModel) {
                 },
                 modifier = modifier,
             )
+            if (pickingPhotoTags) {
+                TagPickerSheet(
+                    tags = tags,
+                    selected = photoAdd.tagIds,
+                    onToggle = viewModel::setPhotoTag,
+                    onCreate = { name -> viewModel.createTag(name) { viewModel.setPhotoTag(it, true) } },
+                    onDismiss = { pickingPhotoTags = false },
+                )
+            }
             return@Scaffold
         }
         if (artPicker != null) {
@@ -226,7 +241,17 @@ private fun App(viewModel: LibraryViewModel) {
                     LaunchedEffect(Unit) { pop() }
                     return@Scaffold
                 }
-                val sessionIds by viewModel.sessionTagIds.collectAsStateWithLifecycle()
+                val scanned = scanStatus as? ScanStatus.Scanned
+                // A saved item's tags come from the library; a preview's are held until it's saved.
+                val savedId = if (scanned != null && scanned.saved) scanned.item.id else null
+                val savedTags by remember(savedId) {
+                    savedId?.let { viewModel.tagsForItem(it) } ?: flowOf(emptyList<Tag>())
+                }.collectAsStateWithLifecycle(initialValue = emptyList())
+                val scanTags = if (scanned != null && !scanned.saved) {
+                    tags.map { it.tag }.filter { it.id in scanned.draftTagIds }
+                } else {
+                    savedTags
+                }
                 var picking by rememberSaveable { mutableStateOf(false) }
                 ScanResultContent(
                     status = scanStatus,
@@ -234,20 +259,21 @@ private fun App(viewModel: LibraryViewModel) {
                         (scanStatus as? ScanStatus.Scanned)?.item?.kind == Category.Movie,
                     onPickMatch = { viewModel.openMatchPicker() },
                     onOpenSettings = { push(SETTINGS) },
-                    onScanAnother = scan,
+                    onSave = { viewModel.saveScan() },
+                    onScanAnother = { viewModel.scanAnother(scan) },
                     onBack = leaveScan,
                     modifier = modifier,
-                    sessionTags = tags.map { it.tag }.filter { it.id in sessionIds },
-                    onAddSessionTag = { picking = true },
-                    onRemoveSessionTag = { viewModel.setSessionTag(it.id, false) },
-                    onNotesChange = viewModel::setItemNotes,
+                    tags = scanTags,
+                    onAddTag = { picking = true },
+                    onRemoveTag = { viewModel.setScanTag(it.id, false) },
+                    onNotesChange = viewModel::setScanNotes,
                 )
                 if (picking) {
                     TagPickerSheet(
                         tags = tags,
-                        selected = sessionIds,
-                        onToggle = viewModel::setSessionTag,
-                        onCreate = { name -> viewModel.createTag(name) { viewModel.setSessionTag(it, true) } },
+                        selected = scanTags.map { it.id }.toSet(),
+                        onToggle = viewModel::setScanTag,
+                        onCreate = { name -> viewModel.createTag(name) { viewModel.setScanTag(it, true) } },
                         onDismiss = { picking = false },
                     )
                 }

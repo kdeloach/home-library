@@ -219,11 +219,21 @@ class LibraryViewModelTest {
 
     private fun scanned() = viewModel.status.value as ScanStatus.Scanned
 
-    @Test
-    fun lookupOff_savesItemAndShowsHelp() {
-        viewModel.onScanResult(scan)
+    /** Scans [result] and taps Save. */
+    private fun scanAndSave(result: ScanResult.Success = scan, category: Category = Category.Movie) {
+        viewModel.onScanResult(result, category)
+        viewModel.saveScan()
+    }
 
+    @Test
+    fun lookupOff_savesItemOnlyWhenSaveIsTapped() {
+        viewModel.onScanResult(scan)
+        assertTrue(dao.items.value.isEmpty())
+        assertTrue(!scanned().saved)
+
+        viewModel.saveScan()
         assertEquals(Item(1, "883929140855", "UPC-A", "Product", 1_000L, category = "movie"), dao.items.value.single())
+        assertTrue(scanned().saved)
         assertEquals(LookupState.Disabled, scanned().lookup)
         assertTrue(scanned().isNew)
         assertTrue(lookup.lookedUp.isEmpty())
@@ -242,14 +252,14 @@ class LibraryViewModelTest {
     fun lookupEnabled_fillsInTitleAndCover() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
 
         val saved = dao.items.value.single()
         assertEquals("The Matrix", saved.title)
         assertEquals(1999, saved.year)
         assertEquals("https://img/x.jpg", saved.coverUrl)
-        assertEquals("/covers/1.jpg", saved.coverPath)
-        assertTrue("/covers/1.jpg" in covers.files)
+        assertEquals("/covers/draft1-poster-1000.jpg", saved.coverPath)
+        assertTrue("/covers/draft1-poster-1000.jpg" in covers.files)
         assertEquals(603L, saved.tmdbId)
         assertTrue(scanned().lookup is LookupState.Done)
         assertEquals(saved, scanned().item)
@@ -260,7 +270,7 @@ class LibraryViewModelTest {
         lookup.result = MetadataResult.NotFound("nope")
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
 
         assertNull(dao.items.value.single().title)
         assertEquals(LookupState.NotFound("nope"), scanned().lookup)
@@ -268,10 +278,10 @@ class LibraryViewModelTest {
 
     @Test
     fun duplicateScan_isNotSavedTwice_andRetriesLookupWhenUntitled() {
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
 
         assertEquals(1, dao.items.value.size)
         assertTrue(!scanned().isNew)
@@ -282,11 +292,46 @@ class LibraryViewModelTest {
     fun duplicateScanWithTitle_doesNotLookUpAgain() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
-        viewModel.onScanResult(scan)
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
+        scanAndSave(scan)
 
         assertEquals(1, lookup.lookedUp.size)
         assertTrue(scanned().lookup is LookupState.Done)
+    }
+
+    @Test
+    fun preview_isLookedUpButNotSaved_andDiscardDeletesItsArtwork() {
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        viewModel.onScanResult(scan)
+
+        assertTrue(dao.items.value.isEmpty())
+        assertEquals("The Matrix", scanned().item.title)
+        assertTrue(covers.files.isNotEmpty())
+
+        viewModel.endScanSession()
+        assertTrue(dao.items.value.isEmpty())
+        assertTrue(covers.files.isEmpty())
+    }
+
+    @Test
+    fun preview_notesTagsAndMatchAreSavedWithIt() {
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        viewModel.onScanResult(scan)
+        viewModel.createTag("Bin 3") { viewModel.setScanTag(it, true) }
+        viewModel.setScanNotes("Disc 2 scratched")
+        viewModel.openMatchPicker()
+        viewModel.chooseMatch(reloaded)
+        assertTrue(dao.items.value.isEmpty())
+        assertTrue(tagDao.links.value.isEmpty())
+
+        viewModel.saveScan()
+        val saved = dao.items.value.single()
+        assertEquals("The Matrix Reloaded", saved.title)
+        assertEquals("Disc 2 scratched", saved.notes)
+        assertEquals(setOf(ItemTag(1, tagNamed("Bin 3").id)), tagDao.links.value)
+        assertEquals(setOf(saved.coverPath, saved.boxArtPath), covers.files)
     }
 
     @Test
@@ -299,7 +344,7 @@ class LibraryViewModelTest {
 
     @Test
     fun delete_removesItemAndClearsItsStatus() {
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
         viewModel.delete(scanned().item)
 
         assertTrue(dao.items.value.isEmpty())
@@ -322,7 +367,7 @@ class LibraryViewModelTest {
         covers.failDownloads = true
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
 
         val saved = dao.items.value.single()
         assertEquals("The Matrix", saved.title)
@@ -334,7 +379,7 @@ class LibraryViewModelTest {
     fun delete_removesSavedCover() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
         viewModel.delete(dao.items.value.single())
 
         assertTrue(covers.files.isEmpty())
@@ -397,7 +442,7 @@ class LibraryViewModelTest {
         assertEquals(250, dao.items.value.size)
         assertTrue(dao.items.value.all { it.barcode.startsWith("SAMPLE-") && it.title != null })
 
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
         viewModel.removeSampleMovies()
         assertEquals(listOf("883929140855"), dao.items.value.map { it.barcode })
     }
@@ -405,7 +450,7 @@ class LibraryViewModelTest {
     private fun scanWithLookup() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
     }
 
     @Test
@@ -450,7 +495,7 @@ class LibraryViewModelTest {
     fun matchPicker_searchesWhenNoAlternativesKnown() {
         scanWithLookup()
         // Re-scan: item already has a title, so no lookup ran and alternatives are unknown.
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
         lookup.searchResult = TmdbSearchResult.Matches(listOf(reloaded))
         viewModel.openMatchPicker()
 
@@ -479,8 +524,8 @@ class LibraryViewModelTest {
 
         val saved = dao.items.value.single()
         assertEquals("https://shop/case.jpg", saved.boxArtUrl)
-        assertEquals("/covers/1-box.jpg", saved.boxArtPath)
-        assertEquals("/covers/1.jpg", saved.coverPath)
+        assertEquals("/covers/draft1-box-1000.jpg", saved.boxArtPath)
+        assertEquals("/covers/draft1-poster-1000.jpg", saved.coverPath)
     }
 
     @Test
@@ -490,7 +535,7 @@ class LibraryViewModelTest {
 
         val saved = dao.items.value.single()
         assertNull(saved.boxArtUrl)
-        assertEquals("/covers/1.jpg", saved.coverPath)
+        assertEquals("/covers/draft1-poster-1000.jpg", saved.coverPath)
     }
 
     @Test
@@ -501,7 +546,7 @@ class LibraryViewModelTest {
 
         val saved = dao.items.value.single()
         assertEquals("The Matrix Reloaded", saved.title)
-        assertEquals("/covers/1-box.jpg", saved.boxArtPath)
+        assertEquals("/covers/draft1-box-1000.jpg", saved.boxArtPath)
     }
 
     @Test
@@ -525,27 +570,33 @@ class LibraryViewModelTest {
     private fun tagNamed(name: String) = tagDao.tags.value.single { it.name == name }
 
     @Test
-    fun sessionTags_applyToEveryScanUntilTheSessionEnds() {
+    fun tags_carryOverOnlyWithScanAnother() {
         viewModel.onScanResult(scan)
-        viewModel.createTag("Bin 3") { viewModel.setSessionTag(it, true) }
+        viewModel.createTag("Bin 3") { viewModel.setScanTag(it, true) }
         val bin = tagNamed("Bin 3")
-        // Adding a session tag also tags the item just scanned.
-        assertTrue(ItemTag(1, bin.id) in tagDao.links.value)
+        var scans = 0
+        viewModel.scanAnother { scans++ }
+        assertEquals(1, scans)
+        assertEquals(setOf(ItemTag(1, bin.id)), tagDao.links.value)
 
+        // The next scan starts with the carried tag.
         viewModel.onScanResult(ScanResult.Success("5051892000001", "EAN-13", "Product"))
+        assertEquals(setOf(bin.id), scanned().draftTagIds)
+        viewModel.saveScan()
         assertTrue(ItemTag(2, bin.id) in tagDao.links.value)
 
+        // Plain Save, then leaving: nothing carries over.
         viewModel.endScanSession()
-        assertTrue(viewModel.sessionTagIds.value.isEmpty())
         viewModel.onScanResult(ScanResult.Success("5051892000002", "EAN-13", "Product"))
-        assertTrue(tagDao.links.value.none { it.itemId == 3L })
+        assertTrue(scanned().draftTagIds.isEmpty())
     }
 
     @Test
-    fun removingSessionTag_untagsCurrentItem() {
-        viewModel.onScanResult(scan)
-        viewModel.createTag("Bin 3") { viewModel.setSessionTag(it, true) }
-        viewModel.setSessionTag(tagNamed("Bin 3").id, false)
+    fun removingTagFromSavedScan_untagsItem() {
+        scanAndSave()
+        viewModel.createTag("Bin 3") { viewModel.setScanTag(it, true) }
+        assertEquals(1, tagDao.links.value.size)
+        viewModel.setScanTag(tagNamed("Bin 3").id, false)
         assertTrue(tagDao.links.value.isEmpty())
     }
 
@@ -572,7 +623,7 @@ class LibraryViewModelTest {
 
     @Test
     fun itemNotes_areSavedAfterTypingPauses() {
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
         viewModel.setItemNotes(1, "Disc ")
         viewModel.setItemNotes(1, "Disc 2 scratched")
         assertNull(dao.items.value.single().notes)
@@ -590,14 +641,14 @@ class LibraryViewModelTest {
         dao.items.value = listOf(Item(1, scan.rawValue, "UPC-A", "Product", 0, notes = "Shelf B"))
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
         assertEquals("The Matrix", dao.items.value.single().title)
         assertEquals("Shelf B", dao.items.value.single().notes)
     }
 
     @Test
     fun deleteTag_keepsItemsAndRemovesPhoto() {
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
         viewModel.createTag("Bin") { viewModel.setItemTag(1, it, true) }
         // Uri can't be built in JVM tests, so attach the photo directly.
         runBlocking { tagDao.update(tagNamed("Bin").copy(photoPath = "/tag-photos/1.jpg")) }
@@ -611,7 +662,7 @@ class LibraryViewModelTest {
 
     @Test
     fun deleteItem_removesItsTagLinks() {
-        viewModel.onScanResult(scan)
+        scanAndSave(scan)
         viewModel.createTag("Bin") { viewModel.setItemTag(1, it, true) }
         viewModel.delete(dao.items.value.single())
         assertTrue(tagDao.links.value.isEmpty())
@@ -677,13 +728,13 @@ class LibraryViewModelTest {
     @Test
     fun bookScan_usesOpenLibraryWithoutTmdbKey() {
         viewModel.setLookupOn(true)
-        viewModel.onScanResult(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
+        scanAndSave(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
 
         val saved = dao.items.value.single()
         assertEquals("book", saved.category)
         assertEquals("Dune", saved.title)
         assertEquals("Frank Herbert", saved.author)
-        assertEquals("/covers/1.jpg", saved.coverPath)
+        assertEquals("/covers/draft1-poster-1000.jpg", saved.coverPath)
         assertEquals(listOf("9780441013593"), lookup.bookLookups)
         assertTrue(lookup.lookedUp.isEmpty())
     }
@@ -696,18 +747,18 @@ class LibraryViewModelTest {
             "Dune", 1965, "https://covers/dune.jpg", null, null, "Dune",
             moreCoverUrls = listOf("https://books.google/dune.jpg"),
         )
-        viewModel.onScanResult(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
+        scanAndSave(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
 
         val saved = dao.items.value.single()
         assertEquals("https://books.google/dune.jpg", saved.coverUrl)
-        assertEquals("/covers/1.jpg", saved.coverPath)
+        assertEquals("/covers/draft1-poster-1000.jpg", saved.coverPath)
     }
 
     @Test
     fun bookScan_noUsableCover_keepsNoCoverLink() {
         viewModel.setLookupOn(true)
         covers.brokenUrls += "https://covers/dune.jpg"
-        viewModel.onScanResult(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
+        scanAndSave(ScanResult.Success("9780441013593", "EAN-13", "ISBN"), Category.Book)
 
         val saved = dao.items.value.single()
         assertNull(saved.coverUrl)
@@ -717,13 +768,13 @@ class LibraryViewModelTest {
     @Test
     fun miscScan_savesProductPhotoAsArtwork() {
         viewModel.setLookupOn(true)
-        viewModel.onScanResult(ScanResult.Success("0123456789012", "UPC-A", "Product"), Category.Misc)
+        scanAndSave(ScanResult.Success("0123456789012", "UPC-A", "Product"), Category.Misc)
 
         val saved = dao.items.value.single()
         assertEquals("misc", saved.category)
         assertEquals("HDMI cable 2m", saved.title)
         assertEquals("https://shop/hdmi.jpg", saved.boxArtUrl)
-        assertEquals("/covers/1-box.jpg", saved.boxArtPath)
+        assertEquals("/covers/draft1-box-1000.jpg", saved.boxArtPath)
     }
 
     @Test
@@ -755,13 +806,14 @@ class LibraryViewModelTest {
         )
 
         var opened = false
-        viewModel.savePhotoAdd("HDMI cable 2m", null) { opened = true }
+        viewModel.savePhotoAdd("HDMI cable 2m", null, "In the drawer") { opened = true }
 
         val saved = dao.items.value.single()
         assertEquals("", saved.barcode)
         assertEquals("misc", saved.category)
         assertEquals("HDMI cable 2m", saved.title)
         assertEquals("/item-photos/1.jpg", saved.coverPath)
+        assertEquals("In the drawer", saved.notes)
         assertTrue(opened)
         assertNull(viewModel.photoAdd.value)
         assertEquals(LookupState.Done(), scanned().lookup)
@@ -794,7 +846,7 @@ class LibraryViewModelTest {
         viewModel.setLookupOn(true)
         covers.files += "/item-photos/1.jpg"
         viewModel.identifyPhoto(Category.Book, "/item-photos/1.jpg")
-        viewModel.savePhotoAdd("Dune", "Frank Herbert") {}
+        viewModel.savePhotoAdd("Dune", "Frank Herbert", "") {}
 
         val saved = dao.items.value.single()
         assertEquals("Dune", saved.title)
@@ -806,10 +858,10 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun photo_sessionTagsApply() = kotlinx.coroutines.test.runTest(dispatcher) {
-        viewModel.createTag("Bin 1") { viewModel.setSessionTag(it, true) }
+    fun photo_tagsApply() = kotlinx.coroutines.test.runTest(dispatcher) {
         viewModel.identifyPhoto(Category.Misc, "/item-photos/1.jpg")
-        viewModel.savePhotoAdd("Catan", null) {}
+        viewModel.createTag("Bin 1") { viewModel.setPhotoTag(it, true) }
+        viewModel.savePhotoAdd("Catan", null, "") {}
         assertEquals(setOf(ItemTag(1, 1)), tagDao.links.value)
     }
 
