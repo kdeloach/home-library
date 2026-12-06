@@ -210,12 +210,11 @@ private fun App(viewModel: LibraryViewModel) {
                     ItemContent(
                         item = shown,
                         tags = itemTags,
-                        canPickMatch = settings.lookupEnabled,
+                        canChooseArtwork = settings.lookupEnabled,
                         onBack = ::pop,
                         onAddTag = { picking = true },
                         onRemoveTag = { viewModel.setItemTag(id, it.id, false) },
                         onNotesChange = { viewModel.setItemNotes(id, it) },
-                        onPickMatch = { viewModel.openMatchPicker(shown) },
                         onChooseArtwork = { viewModel.openArtworkPicker(shown) },
                         onDelete = {
                             pop()

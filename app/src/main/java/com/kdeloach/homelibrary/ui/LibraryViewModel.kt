@@ -356,7 +356,7 @@ class LibraryViewModel(
             val posters = if (item.tmdbId != null && item.tmdbType != null) {
                 metadataLookup.postersFor(item.tmdbId, item.tmdbType, key).toChoices()
             } else {
-                ArtworkChoices.Failed("Pick a TMDB match first to see posters.")
+                ArtworkChoices.Failed("This item has no TMDB match, so there are no posters to choose from.")
             }
             _artworkPicker.update { if (it?.item?.id == item.id) it.copy(posters = posters) else it }
         }

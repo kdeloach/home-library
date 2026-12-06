@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,18 +47,18 @@ import kotlinx.coroutines.flow.drop
 fun ItemContent(
     item: Item,
     tags: List<Tag>,
-    canPickMatch: Boolean,
+    canChooseArtwork: Boolean,
     onBack: () -> Unit,
     onAddTag: () -> Unit,
     onRemoveTag: (Tag) -> Unit,
     onNotesChange: (String) -> Unit,
-    onPickMatch: () -> Unit,
     onChooseArtwork: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    var artMenuOpen by rememberSaveable { mutableStateOf(false) }
     val notes = rememberTextFieldState(initialText = item.notes.orEmpty())
     SaveWhenEdited(notes, onNotesChange)
 
@@ -69,25 +69,6 @@ fun ItemContent(
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(AppIcons.MoreVert, contentDescription = "More options") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    if (canPickMatch) {
-                        DropdownMenuItem(
-                            text = { Text(if (item.tmdbId != null) "Change match" else "Find on TMDB") },
-                            leadingIcon = { Icon(AppIcons.SwapHoriz, contentDescription = null) },
-                            onClick = {
-                                menuOpen = false
-                                onPickMatch()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Choose artwork") },
-                            leadingIcon = { Icon(AppIcons.Image, contentDescription = null) },
-                            onClick = {
-                                menuOpen = false
-                                onChooseArtwork()
-                            },
-                        )
-                        HorizontalDivider()
-                    }
                     DropdownMenuItem(
                         text = { Text("Remove from library", color = MaterialTheme.colorScheme.error) },
                         onClick = {
@@ -106,7 +87,26 @@ fun ItemContent(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
         ) {
             Row {
-                Cover(item, Modifier.size(width = 120.dp, height = 167.dp).shadow(4.dp, RoundedCornerShape(4.dp)))
+                // Tapping the artwork offers to change it, like a tag's photo.
+                Box {
+                    Cover(
+                        item,
+                        Modifier
+                            .size(width = 120.dp, height = 167.dp)
+                            .shadow(4.dp, RoundedCornerShape(4.dp))
+                            .then(if (canChooseArtwork) Modifier.clickable { artMenuOpen = true } else Modifier),
+                    )
+                    DropdownMenu(expanded = artMenuOpen, onDismissRequest = { artMenuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Choose artwork") },
+                            leadingIcon = { Icon(AppIcons.Image, contentDescription = null) },
+                            onClick = {
+                                artMenuOpen = false
+                                onChooseArtwork()
+                            },
+                        )
+                    }
+                }
                 Spacer(Modifier.width(16.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(item.title ?: item.barcode, style = MaterialTheme.typography.headlineSmall)
