@@ -1071,7 +1071,7 @@ class LibraryViewModelTest {
         useClaude(Classification(Category.Book))
         lookup.productResult = MetadataResult.NotFound("not in database")
         viewModel.onScanResult(ScanResult.Success("9780441013593", "EAN-13", "ISBN"))
-        assertEquals(listOf(null to emptyList<String>()), photos.classified)
+        assertEquals(listOf(null to listOf("book", "movie")), photos.classified)
         assertEquals("book", scanned().item.category)
         assertEquals("Dune", scanned().item.title)
     }
