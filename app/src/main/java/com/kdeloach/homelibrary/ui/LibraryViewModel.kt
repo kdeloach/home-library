@@ -136,6 +136,11 @@ data class PhotoAdd(
     val tags: DraftTags = DraftTags(),
     /** Claude's tag for an "other" item, reapplied if the type is switched back. */
     val suggestedTag: String? = null,
+    /** True while a movie or book is being looked up by its suggested name. */
+    val matching: Boolean = false,
+    /** What TMDB or the book catalogs found for [matchedTitle]: its official cover is shown and saved. */
+    val match: MetadataResult.Found? = null,
+    val matchedTitle: String? = null,
 )
 
 /** Result of the "Test key" button in Settings. */
@@ -885,7 +890,44 @@ class LibraryViewModel(
         if (state is PhotoAddState.Suggested) {
             val found = state.suggestion.classification
             applyPhotoType(found.category, found.tag, found.sure)
+            matchPhoto()
         }
+    }
+
+    /**
+     * Looks up a photographed movie or book by its suggested name, so its official
+     * cover can be shown and saved instead of the photo.
+     */
+    private suspend fun matchPhoto() {
+        val add = _photoAdd.value ?: return
+        val path = add.photoPath ?: return
+        val suggestion = (add.state as? PhotoAddState.Suggested)?.suggestion
+        val category = add.category
+        if (suggestion == null || category == null || category == Category.Misc || !settings.value.lookupEnabledFor(category)) {
+            _photoAdd.update { if (it?.photoPath == path) it.copy(matching = false, match = null, matchedTitle = null) else it }
+            return
+        }
+        _photoAdd.update { if (it?.photoPath == path) it.copy(matching = true, match = null, matchedTitle = null) else it }
+        val result = titleLookup(category, suggestion.title, suggestion.author)
+        DebugLog.d("Photo match for ${suggestion.title}: $result")
+        _photoAdd.update {
+            if (it?.photoPath == path && it.category == category) {
+                it.copy(matching = false, match = result as? MetadataResult.Found, matchedTitle = suggestion.title)
+            } else {
+                it
+            }
+        }
+    }
+
+    /** Searches TMDB (movies) or the book catalogs (books) by name. */
+    private suspend fun titleLookup(category: Category, title: String, author: String?): MetadataResult = try {
+        when (category) {
+            Category.Movie -> metadataLookup.lookupTitle(title, null, settings.value.tmdbKey)
+            Category.Book -> metadataLookup.searchBook(listOfNotNull(title, author).joinToString(" "))
+            Category.Misc -> MetadataResult.NotFound("Only movies and books are looked up by name.")
+        }
+    } catch (e: Exception) {
+        MetadataResult.Error("Lookup failed: ${e.localizedMessage ?: e::class.simpleName}")
     }
 
     private suspend fun applyPhotoType(category: Category, suggestedTag: String?, sure: Boolean = true) {
@@ -906,7 +948,10 @@ class LibraryViewModel(
         val changed = tags ?: return
         viewModelScope.launch {
             val kind = kindOf(changed.ids)
+            val before = _photoAdd.value?.category
             _photoAdd.update { add -> if (add?.tags == changed) add.copy(category = kind) else add }
+            // Now a movie or book (or no longer one): look it up as that.
+            if (before != kind && _photoAdd.value?.category == kind) matchPhoto()
         }
     }
 
@@ -957,22 +1002,21 @@ class LibraryViewModel(
             }
             _photoAdd.value = null
             onSaved()
-            if (lookUp) lookUpByTitle(saved)
+            // The match found while adding, if the name wasn't changed since.
+            val known = add.match?.takeIf { add.matchedTitle == title.trim() && add.category == category }
+            if (lookUp) lookUpByTitle(saved, known)
         }
     }
 
-    /** Finds artwork (and year, author or TMDB match) for an item added from a photo. */
-    private suspend fun lookUpByTitle(item: Item) {
+    /**
+     * Finds the official cover (and year, author or TMDB match) for an item added
+     * from a photo, or uses [known] if it was already found. The photo stays only
+     * if no cover is found.
+     */
+    private suspend fun lookUpByTitle(item: Item, known: MetadataResult.Found? = null) {
         val title = item.title ?: return
-        val result = try {
-            when (item.kind) {
-                Category.Movie -> metadataLookup.lookupTitle(title, null, settings.value.tmdbKey)
-                Category.Book -> metadataLookup.searchBook(listOfNotNull(title, item.author).joinToString(" "))
-                Category.Misc -> return
-            }
-        } catch (e: Exception) {
-            MetadataResult.Error("Lookup failed: ${e.localizedMessage ?: e::class.simpleName}")
-        }
+        if (item.kind == Category.Misc) return
+        val result = known ?: titleLookup(item.kind, title, item.author)
         DebugLog.d("Title lookup for item ${item.id}: $result")
         val (updatedItem, lookup) = when (result) {
             is MetadataResult.Found -> {
@@ -1075,11 +1119,11 @@ class LibraryViewModel(
         }
         setType(key, classification.category, classification.tag, classification.sure)
         // Only books can be looked up by barcode alone (it may be an ISBN); others need the database's name.
-        if (found == null && classification.category != Category.Book) {
+        if (found == null && classification.category != Category.Book && classification.title == null) {
             applyLookup(key, item.copy(category = classification.category.key), product.problem()) { it }
             return
         }
-        enrich(item.copy(category = classification.category.key), key, found)
+        enrich(item.copy(category = classification.category.key), key, found, classification.title)
     }
 
     /** Claude's best guess at what the barcode is, or null without a key or an answer. */
@@ -1098,14 +1142,17 @@ class LibraryViewModel(
      * Type-specific lookups for [item]: TMDB for movies, book catalogs for books,
      * and the [product]'s name and photos for anything else.
      */
-    private suspend fun enrich(item: Item, key: Long, product: MetadataResult.Found?) {
+    private suspend fun enrich(item: Item, key: Long, product: MetadataResult.Found?, searchTitle: String? = null) {
         val current = settings.value
         val clean = product?.let { cleanProductTitle(it.title) }
-        // The product name, tidied for movies and books ("The Matrix (1999) [Blu-ray]" -> "The Matrix").
-        val fromProduct = if (item.kind == Category.Misc || clean == null) {
-            product
-        } else {
-            product.copy(title = clean.title, year = clean.year, query = clean.title)
+        // For movies and books, Claude's clean title, else the product name tidied
+        // ("The Matrix (1999) [Blu-ray]" -> "The Matrix").
+        val fromProduct = when {
+            item.kind == Category.Misc -> product
+            searchTitle != null -> (product ?: MetadataResult.Found(searchTitle, null, null, null, null, searchTitle))
+                .copy(title = searchTitle, year = clean?.year, query = searchTitle)
+            clean == null -> product
+            else -> product.copy(title = clean.title, year = clean.year, query = clean.title)
         }
         val result: MetadataResult = try {
             when (item.kind) {

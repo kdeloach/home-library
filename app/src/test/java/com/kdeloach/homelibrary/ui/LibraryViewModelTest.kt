@@ -190,7 +190,8 @@ private class FakeLookup(var result: MetadataResult) : MetadataLookup {
     var titleSearch: MetadataResult = MetadataResult.Found(
         "Dune", 1965, "https://covers/dune-search.jpg", null, null, "Dune Frank Herbert", author = "Frank Herbert",
     )
-    override suspend fun searchBook(query: String): MetadataResult = titleSearch
+    val bookSearches = mutableListOf<String>()
+    override suspend fun searchBook(query: String): MetadataResult = titleSearch.also { bookSearches += query }
     var productResult: MetadataResult = MetadataResult.Found(
         "The Matrix (1999) [Blu-ray]", null, null, null, null, "The Matrix (1999) [Blu-ray]",
         boxArtUrls = listOf("https://shop/dead.jpg", "https://shop/case.jpg"),
@@ -984,6 +985,66 @@ class LibraryViewModelTest {
         assertEquals("/covers/1.jpg", saved.coverPath)
         assertTrue("/item-photos/1.jpg" !in covers.files)
         assertTrue(scanned().lookup is LookupState.Done)
+    }
+
+    @Test
+    fun identify_searchesTmdbWithClaudesTitle() {
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        useClaude(Classification(Category.Movie, title = "Sin City"))
+        lookup.productResult = MetadataResult.Found(
+            "Miramax - Sin City [BLU-RAY]", null, null, null, null, "Miramax - Sin City [BLU-RAY]",
+        )
+        viewModel.onScanResult(scan)
+        assertEquals(listOf("Sin City" to null), lookup.titleLookups)
+        assertEquals("The Matrix", scanned().item.title)
+    }
+
+    @Test
+    fun photoMovie_isMatchedBeforeSaveAndUsesOfficialCover() = kotlinx.coroutines.test.runTest(dispatcher) {
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        viewModel.setAnthropicKey("good")
+        covers.files += "/item-photos/1.jpg"
+        photos.suggestion = PhotoSuggestion("The Matrix", classification = Classification(Category.Movie))
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        val add = viewModel.photoAdd.value!!
+        assertEquals("https://img/x.jpg", add.match?.coverUrl)
+        assertEquals(listOf("The Matrix" to null), lookup.titleLookups)
+
+        viewModel.savePhotoAdd("The Matrix", null, "") {}
+        // The match found while adding is used, not looked up again.
+        assertEquals(1, lookup.titleLookups.size)
+        val saved = dao.items.value.single()
+        assertEquals(603L, saved.tmdbId)
+        assertEquals("/covers/1.jpg", saved.coverPath)
+        assertTrue("/item-photos/1.jpg" !in covers.files)
+    }
+
+    @Test
+    fun photoMovie_withoutMatch_keepsThePhoto() = kotlinx.coroutines.test.runTest(dispatcher) {
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        viewModel.setAnthropicKey("good")
+        lookup.result = MetadataResult.NotFound("no")
+        photos.suggestion = PhotoSuggestion("Home video", classification = Classification(Category.Movie))
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        assertNull(viewModel.photoAdd.value!!.match)
+        assertEquals("Home video", viewModel.photoAdd.value!!.matchedTitle)
+
+        viewModel.savePhotoAdd("Home video", null, "") {}
+        assertEquals("/item-photos/1.jpg", dao.items.value.single().coverPath)
+    }
+
+    @Test
+    fun photoBook_renamedBeforeSave_isLookedUpAgain() = kotlinx.coroutines.test.runTest(dispatcher) {
+        viewModel.setLookupOn(true)
+        viewModel.setAnthropicKey("good")
+        photos.suggestion = PhotoSuggestion("Dune", "Frank Herbert", Classification(Category.Book))
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        assertEquals(listOf("Dune Frank Herbert"), lookup.bookSearches)
+        viewModel.savePhotoAdd("Dune Messiah", "Frank Herbert", "") {}
+        assertEquals(listOf("Dune Frank Herbert", "Dune Messiah Frank Herbert"), lookup.bookSearches)
     }
 
     @Test

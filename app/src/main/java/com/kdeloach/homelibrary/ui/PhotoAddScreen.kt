@@ -85,7 +85,16 @@ fun PhotoAddContent(
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
-                    if (add.photoPath != null) {
+                    // The official cover once found; the photo until then, or if there's none.
+                    val cover = add.match?.coverUrl
+                    if (cover != null) {
+                        AsyncImage(
+                            model = cover,
+                            contentDescription = "Official cover",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else if (add.photoPath != null) {
                         AsyncImage(
                             model = File(add.photoPath),
                             contentDescription = "Your photo",
@@ -93,6 +102,20 @@ fun PhotoAddContent(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                }
+                when {
+                    add.matching -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Finding the official cover\u2026", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    add.match?.coverUrl != null -> Hint(
+                        listOfNotNull(
+                            "Cover from ${if (add.match?.tmdbId != null) "TMDB" else "the book catalogs"}",
+                            add.match?.year?.toString(),
+                        ).joinToString(" \u00b7 "),
+                    )
+                    add.matchedTitle != null -> Hint("No official cover found; your photo will be used.")
                 }
                 when (add.state) {
                     PhotoAddState.Identifying -> Row(verticalAlignment = Alignment.CenterVertically) {

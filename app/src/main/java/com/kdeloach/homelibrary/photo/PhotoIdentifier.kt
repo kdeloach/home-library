@@ -10,7 +10,13 @@ import java.io.File
  * a [tag] for its sort. [sure] is false when it could be more than one type,
  * so the user should check.
  */
-data class Classification(val category: Category, val tag: String? = null, val sure: Boolean = true)
+data class Classification(
+    val category: Category,
+    val tag: String? = null,
+    val sure: Boolean = true,
+    /** For a barcode that's a movie or book, its clean title to search for. */
+    val title: String? = null,
+)
 
 /** A suggested name and type for an item photographed without a barcode. */
 data class PhotoSuggestion(
@@ -62,7 +68,11 @@ class ClaudePhotoIdentifier(private val claude: ClaudeVision = ClaudeVision()) :
     ): Classification? {
         val guess = ask { claude.classify(key.trim(), barcode, name, category, tagNames) }
         DebugLog.d("Claude classified $barcode \"$name\" as ${guess?.kind} (${guess?.tag}, sure: ${guess?.sure})")
-        return guess?.let { classification(it.kind, it.tag, it.sure) }
+        return guess?.let { g ->
+            classification(g.kind, g.tag, g.sure).let { c ->
+                c.copy(title = g.title.trim().takeIf { it.isNotEmpty() && c.category != Category.Misc })
+            }
+        }
     }
 
     override suspend fun checkAnthropicKey(key: String): String? = claude.checkKey(key.trim())

@@ -36,7 +36,13 @@ data class PhotoGuess(
 )
 
 /** Claude's answer about a barcode. */
-data class ProductGuess(val kind: String, val tag: String, val sure: Boolean)
+data class ProductGuess(
+    val kind: String,
+    val tag: String,
+    val sure: Boolean,
+    /** For movies and books, the title to search the catalogs for; otherwise empty. */
+    val title: String = "",
+)
 
 /** Asks Claude Haiku what an item is. */
 class ClaudeVision {
@@ -97,7 +103,9 @@ class ClaudeVision {
                 "A product database lists it as \"$name\"" + (category?.let { " in the category \"$it\"" } ?: "") + "."
             }
             val prompt = "An item in someone's home collection has the barcode $barcode. $listing " +
-                KIND_AND_TAG + tagList(tagNames)
+                KIND_AND_TAG + tagList(tagNames) +
+                " For a movie or book, set title to just its title as TMDB or a library catalog would list it " +
+                "(no studio, format, edition or packaging words); otherwise leave title empty."
             val params = MessageCreateParams.builder()
                 .model(MODEL)
                 .maxTokens(1000L)
@@ -105,7 +113,12 @@ class ClaudeVision {
                 .addUserMessage(prompt)
                 .build()
             replyJson(key, params)?.let {
-                ProductGuess(kind = it.optString("kind"), tag = it.optString("tag"), sure = it.optBoolean("sure", true))
+                ProductGuess(
+                    kind = it.optString("kind"),
+                    tag = it.optString("tag"),
+                    sure = it.optBoolean("sure", true),
+                    title = it.optString("title"),
+                )
             }
         }
 
@@ -145,7 +158,7 @@ class ClaudeVision {
             "found" to "boolean", "title" to "string", "creator" to "string",
             "kind" to "string", "tag" to "string", "sure" to "boolean",
         )
-        val PRODUCT_FIELDS = listOf("kind" to "string", "tag" to "string", "sure" to "boolean")
+        val PRODUCT_FIELDS = listOf("kind" to "string", "tag" to "string", "sure" to "boolean", "title" to "string")
 
         /**
          * Asks for JSON with [fields]. The schema is written out by hand: the SDK's

@@ -183,9 +183,10 @@ private fun ScannedItem(
             Note("Want to know what this is? Turn on online lookup in Settings.")
             OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open settings") }
         }
-        is LookupState.Done -> if (canPickMatch) {
+        // Only a TMDB match can be swapped; a fresh search is what the lookup just did.
+        is LookupState.Done -> if (canPickMatch && item.tmdbId != null) {
             OutlinedButton(onClick = onPickMatch, modifier = Modifier.fillMaxWidth()) {
-                Text(if (item.tmdbId != null) "Wrong match? Choose another" else "Find on TMDB")
+                Text("Wrong match? Choose another")
             }
         }
         is LookupState.NotFound -> Note(lookup.message)
