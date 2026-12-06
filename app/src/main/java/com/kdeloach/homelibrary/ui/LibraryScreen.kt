@@ -8,6 +8,10 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.foundation.background
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.remember
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,8 +79,22 @@ fun LibraryContent(
     modifier: Modifier = Modifier,
     onItemShown: (Item) -> Unit = {},
     onPhotoClick: () -> Unit = {},
+    onDeleteItem: (Item) -> Unit = {},
 ) {
     val query = rememberTextFieldState()
+    // Long-pressing an item opens its menu; Delete asks first.
+    var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val onDeleteRequest: (Item) -> Unit = { deletingId = it.id }
+    items.firstOrNull { it.id == deletingId }?.let { doomed ->
+        RemoveItemDialog(
+            doomed,
+            onConfirm = {
+                deletingId = null
+                onDeleteItem(doomed)
+            },
+            onDismiss = { deletingId = null },
+        )
+    }
     var sortKey by rememberSaveable { mutableStateOf(SortKey.Added) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     val queryText = query.text.toString()
@@ -152,8 +170,15 @@ fun LibraryContent(
                     },
                     onClick = onItemClick,
                     onShown = onItemShown,
+                    onDelete = onDeleteRequest,
                 )
-                else -> LibraryShelf(aspect = tileAspect(category), items = shown, onClick = onItemClick, onShown = onItemShown)
+                else -> LibraryShelf(
+                    aspect = tileAspect(category),
+                    items = shown,
+                    onClick = onItemClick,
+                    onShown = onItemShown,
+                    onDelete = onDeleteRequest,
+                )
             }
         }
 
@@ -233,8 +258,41 @@ private fun EmptyMessage(text: String) {
 /** Room at the bottom so the + button doesn't cover the last row. */
 private val FabClearance = 88.dp
 
+/**
+ * Wraps an item's tile or row: a tap opens it, a long press opens its menu
+ * (Delete). [content] gets the modifier that handles the presses.
+ */
 @Composable
-private fun LibraryShelf(aspect: Float, items: List<Item>, onClick: (Item) -> Unit, onShown: (Item) -> Unit) {
+private fun ItemMenuBox(
+    item: Item,
+    onClick: (Item) -> Unit,
+    onDelete: (Item) -> Unit,
+    content: @Composable (press: Modifier) -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        content(Modifier.combinedClickable(onClick = { onClick(item) }, onLongClick = { menuOpen = true }))
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                leadingIcon = { Icon(AppIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    menuOpen = false
+                    onDelete(item)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryShelf(
+    aspect: Float,
+    items: List<Item>,
+    onClick: (Item) -> Unit,
+    onShown: (Item) -> Unit,
+    onDelete: (Item) -> Unit,
+) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 104.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = FabClearance),
@@ -244,14 +302,16 @@ private fun LibraryShelf(aspect: Float, items: List<Item>, onClick: (Item) -> Un
     ) {
         items(items, key = { it.id }) { item ->
             FetchArtworkWhenShown(item, onShown)
-            Cover(
-                item = item,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(aspect)
-                    .shadow(4.dp, RoundedCornerShape(4.dp))
-                    .clickable { onClick(item) },
-            )
+            ItemMenuBox(item, onClick, onDelete) { press ->
+                Cover(
+                    item = item,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(aspect)
+                        .shadow(4.dp, RoundedCornerShape(4.dp))
+                        .then(press),
+                )
+            }
         }
     }
 }
@@ -264,6 +324,7 @@ private fun LibraryTable(
     onSort: (SortKey) -> Unit,
     onClick: (Item) -> Unit,
     onShown: (Item) -> Unit,
+    onDelete: (Item) -> Unit,
 ) {
     LazyColumn(
         contentPadding = PaddingValues(bottom = FabClearance),
@@ -283,43 +344,50 @@ private fun LibraryTable(
         }
         items(items, key = { it.id }) { item ->
             FetchArtworkWhenShown(item, onShown)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onClick(item) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Cover(item, Modifier.size(width = 36.dp, height = 50.dp), placeholder = "")
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        item.title ?: item.barcode,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        when {
-                            item.title == null -> item.barcodeFormat
-                            item.author != null -> item.author
-                            else -> item.barcode
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(item.year?.toString().orEmpty(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(56.dp))
+            ItemMenuBox(item, onClick, onDelete) { press -> TableRow(item, press) }
+        }
+    }
+}
+
+@Composable
+private fun TableRow(item: Item, press: Modifier) {
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(press)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Cover(item, Modifier.size(width = 36.dp, height = 50.dp), placeholder = "")
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    formatAddedDay(item.addedAt),
+                    item.title ?: item.barcode,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    when {
+                        item.title == null -> item.barcodeFormat
+                        item.author != null -> item.author
+                        else -> item.barcode
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.width(72.dp),
                 )
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            Text(item.year?.toString().orEmpty(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(56.dp))
+            Text(
+                formatAddedDay(item.addedAt),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(72.dp),
+            )
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
     }
 }
 

@@ -373,6 +373,7 @@ private fun App(viewModel: LibraryViewModel) {
                         modifier = modifier,
                         onItemShown = viewModel::ensureArtwork,
                         onPhotoClick = photo,
+                        onDeleteItem = viewModel::delete,
                     )
                 }
             }

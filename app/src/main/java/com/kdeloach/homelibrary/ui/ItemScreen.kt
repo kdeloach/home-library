@@ -160,19 +160,29 @@ fun ItemContent(
     }
 
     if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Remove from library?") },
-            text = { Text("“${item.title ?: item.barcode}”, its notes and its artwork will be removed.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    onDelete()
-                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+        RemoveItemDialog(
+            item,
+            onConfirm = {
+                confirmDelete = false
+                onDelete()
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+            onDismiss = { confirmDelete = false },
         )
     }
+}
+
+/** Asks before removing [item] from the library. */
+@Composable
+fun RemoveItemDialog(item: Item, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Remove from library?") },
+        text = { Text("“${item.title ?: item.barcode}”, its notes and its artwork will be removed.") },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
