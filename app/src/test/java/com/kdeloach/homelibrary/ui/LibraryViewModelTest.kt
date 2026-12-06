@@ -422,7 +422,7 @@ class LibraryViewModelTest {
 
     @Test
     fun ensureArtwork_findsArtworkByTitle_onceAndOnlyWhenLookupEnabled() {
-        val sample = Item(5, "SAMPLE-001", "Sample", "Movie", 0, title = "The Matrix", year = 1999)
+        val sample = Item(5, "SAMPLE-001", "Sample", "Movie", 0, title = "The Matrix", year = 1999, category = "movie")
         dao.items.value = listOf(sample)
 
         viewModel.ensureArtwork(sample)
@@ -440,7 +440,7 @@ class LibraryViewModelTest {
     fun ensureArtwork_titleLookupFillsPoster() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
-        val sample = Item(5, "SAMPLE-001", "Sample", "Movie", 0, title = "The Matrix", year = 1999)
+        val sample = Item(5, "SAMPLE-001", "Sample", "Movie", 0, title = "The Matrix", year = 1999, category = "movie")
         dao.items.value = listOf(sample)
 
         viewModel.ensureArtwork(sample)
@@ -686,7 +686,7 @@ class LibraryViewModelTest {
 
     private fun savedMatrix(): Item {
         val item = Item(
-            1, scan.rawValue, "UPC-A", "Product", 0, title = "The Matrix", tmdbId = 603, tmdbType = "movie",
+            1, scan.rawValue, "UPC-A", "Product", 0, title = "The Matrix", tmdbId = 603, tmdbType = "movie", category = "movie",
             coverUrl = "https://img/x.jpg", coverPath = "/covers/1.jpg",
             boxArtUrl = "https://shop/a.jpg", boxArtPath = "/covers/1-box.jpg", notes = "Shelf B",
         )
@@ -706,7 +706,7 @@ class LibraryViewModelTest {
 
     @Test
     fun artworkPicker_withoutMatch_explainsMissingPosters() {
-        val item = Item(1, scan.rawValue, "UPC-A", "Product", 0)
+        val item = Item(1, scan.rawValue, "UPC-A", "Product", 0, category = "movie")
         dao.items.value = listOf(item)
         viewModel.openArtworkPicker(item)
         assertTrue(viewModel.artworkPicker.value!!.posters is ArtworkChoices.Failed)
@@ -880,7 +880,9 @@ class LibraryViewModelTest {
 
     @Test
     fun identify_movieIsTaggedMoviesOnSave() {
-        scanWithLookup()
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        viewModel.onScanResult(scan)
         assertEquals("Movies", scanned().draftTags.newName)
         assertTrue(tagDao.tags.value.isEmpty())
 
