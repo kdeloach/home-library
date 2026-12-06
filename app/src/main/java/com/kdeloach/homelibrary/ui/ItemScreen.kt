@@ -1,6 +1,6 @@
 package com.kdeloach.homelibrary.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -62,6 +62,8 @@ fun ItemContent(
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var artMenuOpen by rememberSaveable { mutableStateOf(false) }
+    var viewingArt by rememberSaveable { mutableStateOf(false) }
+    if (viewingArt) FullImageDialog(item, onDismiss = { viewingArt = false })
     val notes = rememberTextFieldState(initialText = item.notes.orEmpty())
     SaveWhenEdited(notes, onNotesChange)
 
@@ -90,7 +92,7 @@ fun ItemContent(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
         ) {
             Row {
-                // Tapping the artwork offers to change it, like a tag's photo.
+                // Tap the artwork to see it full screen; long-press for its options.
                 Box {
                     Cover(
                         item,
@@ -98,11 +100,18 @@ fun ItemContent(
                             .width(120.dp)
                             .aspectRatio(tileAspect(item.kind))
                             .shadow(4.dp, RoundedCornerShape(4.dp))
-                            .then(if (canChooseArtwork) Modifier.clickable { artMenuOpen = true } else Modifier),
+                            .combinedClickable(
+                                onClick = { if (coverImageModel(item) != null) viewingArt = true },
+                                onLongClick = if (canChooseArtwork) {
+                                    { artMenuOpen = true }
+                                } else {
+                                    null
+                                },
+                            ),
                     )
                     DropdownMenu(expanded = artMenuOpen, onDismissRequest = { artMenuOpen = false }) {
                         DropdownMenuItem(
-                            text = { Text("Choose artwork") },
+                            text = { Text("Change artwork") },
                             leadingIcon = { Icon(AppIcons.Image, contentDescription = null) },
                             onClick = {
                                 artMenuOpen = false

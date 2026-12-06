@@ -25,6 +25,7 @@
 
 ## Test data
 - Debug builds show Settings > Developer, which adds/removes 250 sample films from the fixture in `debug/SampleMovies.kt`. Sample barcodes start with `SAMPLE-`.
+- On the item page, tapping the artwork opens it full screen (`FullImageDialog`, pinch to zoom); a long press offers "Change artwork". In library lists, a long press on an item offers Delete.
 - Artwork is fetched lazily as covers scroll into view (`LibraryViewModel.ensureArtwork`), never in bulk at startup.
 
 ## Project conventions
