@@ -42,7 +42,7 @@ class LibraryFilterTest {
     fun searchMatchesPeopleGenresAndPublisher() {
         val withDetails = listOf(
             matrix.copy(director = "Lana Wachowski", cast = "Keanu Reeves, Carrie-Anne Moss", genres = "Action"),
-            jaws.copy(author = "Peter Benchley", publisher = "Doubleday"),
+            jaws.copy(author = "Peter Benchley", publisher = "Doubleday", overview = "A great white shark terrorizes Amity."),
             untitled,
         )
         assertEquals(listOf(1L), ids(filterAndSort(withDetails, "wachowski", SortKey.Added, false)))
@@ -50,5 +50,6 @@ class LibraryFilterTest {
         assertEquals(listOf(1L), ids(filterAndSort(withDetails, "action", SortKey.Added, false)))
         assertEquals(listOf(2L), ids(filterAndSort(withDetails, "benchley", SortKey.Added, false)))
         assertEquals(listOf(2L), ids(filterAndSort(withDetails, "doubleday", SortKey.Added, false)))
+        assertEquals(listOf(2L), ids(filterAndSort(withDetails, "shark", SortKey.Added, false)))
     }
 }

@@ -6,7 +6,7 @@ enum class SortKey { Title, Year, Added }
 
 /**
  * Items matching [query] (title, author, director, cast, genres, publisher,
- * notes, year or barcode), sorted by [key].
+ * summary, notes, year or barcode), sorted by [key].
  */
 fun filterAndSort(items: List<Item>, query: String, key: SortKey, ascending: Boolean): List<Item> {
     val q = query.trim().lowercase()
@@ -15,7 +15,7 @@ fun filterAndSort(items: List<Item>, query: String, key: SortKey, ascending: Boo
     } else {
         items.filter { item ->
             item.title?.lowercase()?.contains(q) == true ||
-                listOfNotNull(item.author, item.director, item.cast, item.genres, item.publisher)
+                listOfNotNull(item.author, item.director, item.cast, item.genres, item.publisher, item.overview)
                     .any { it.lowercase().contains(q) } ||
                 item.barcode.contains(q) ||
                 item.notes?.lowercase()?.contains(q) == true ||
