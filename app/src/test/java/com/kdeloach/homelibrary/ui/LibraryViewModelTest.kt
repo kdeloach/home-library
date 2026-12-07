@@ -1250,7 +1250,7 @@ class LibraryViewModelTest {
         photos.classification = Classification(Category.Misc, "cables")
         scanAndSave()
 
-        assertEquals(listOf("HDMI cable 2m" to listOf("book", "Cables", "movie")), photos.classified)
+        assertEquals(listOf("HDMI cable 2m" to listOf("book", "cables", "movie")), photos.classified)
         val saved = dao.items.value.single()
         assertEquals("misc", saved.category)
         assertEquals("HDMI cable 2m", saved.title)
