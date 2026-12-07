@@ -6,6 +6,10 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// CI's run number, so every published build has a higher version than the last
+// (updaters such as Obtainium compare versions). Local builds are version 1.
+val buildNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.kdeloach.homelibrary"
     compileSdk {
@@ -18,8 +22,8 @@ android {
         applicationId = "com.kdeloach.homelibrary"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = buildNumber
+        versionName = "0.1.$buildNumber"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

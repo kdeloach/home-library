@@ -7,6 +7,7 @@
 
 ## Build and verification
 - CI (`.github/workflows/ci.yml`) runs `./gradlew assembleDebug testDebugUnitTest` and uploads the debug APK (3-day retention).
+- Each passing push to `main` is published as a GitHub release `v0.1.<run number>` with the APK attached (the `release` job; only the 5 newest are kept). `versionCode`/`versionName` come from `GITHUB_RUN_NUMBER` so every release is an update; local builds are version 1. The user installs updates with Obtainium pointed at the repo.
 - Cloud sessions may be unable to reach Google's Maven/SDK hosts, so local builds can fail; push and check the CI run instead.
 - Kotlin compiler warnings are errors (`allWarningsAsErrors`); fix warnings rather than suppressing them.
 - Debug builds are signed with the committed `app/debug.keystore` (password `android`) so new builds install over old ones. Do not replace it, or installed copies must be uninstalled first. Never use it for release builds.

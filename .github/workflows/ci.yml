@@ -43,3 +43,38 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 3
           if-no-files-found: error
+
+  # Each passing build of main becomes a GitHub release (v0.1.<run number>) with
+  # the APK attached, so the phone can install updates from the Releases page or
+  # an updater app such as Obtainium. Only the newest few releases are kept.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: home-library-debug-${{ github.sha }}
+          path: apk
+
+      - name: Publish release
+        run: |
+          mv apk/*.apk "home-library-$TAG.apk"
+          git_subject="$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.commit.message' | head -n 1)"
+          gh release create "$TAG" "home-library-$TAG.apk" \
+            --target "$GITHUB_SHA" \
+            --title "Home Library $TAG" \
+            --notes "Debug build of $GITHUB_SHA: $git_subject"
+
+      - name: Delete old releases
+        run: |
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | tail -n +6 | while read -r tag; do
+            gh release delete "$tag" --yes --cleanup-tag
+          done
