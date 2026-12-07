@@ -36,6 +36,8 @@ import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagTree
 import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.data.withDetails
+import com.kdeloach.homelibrary.data.withoutDetails
 import com.kdeloach.homelibrary.photo.Classification
 import com.kdeloach.homelibrary.photo.IdentifyException
 import com.kdeloach.homelibrary.metadata.cleanProductTitle
@@ -586,7 +588,7 @@ class LibraryViewModel(
                         coverPath = poster,
                         tmdbId = found.tmdbId,
                         tmdbType = found.tmdbType,
-                    )
+                    ).withDetails(found.details)
                 }
             }
             else -> DebugLog.d("No artwork for item ${item.id} ($title): $found")
@@ -762,6 +764,7 @@ class LibraryViewModel(
                 return@launch
             }
             val newPath = match.posterUrl?.let { coverStore.save(posterFileName(item.id), it) }
+            val details = metadataLookup.tmdbDetails(match.tmdbId, match.tmdbType, settings.value.tmdbKey)
             val latest = try { dao.getById(item.id) } catch (_: Exception) { null } ?: item
             val updated = latest.copy(
                 title = match.title,
@@ -770,7 +773,7 @@ class LibraryViewModel(
                 coverPath = newPath,
                 tmdbId = match.tmdbId,
                 tmdbType = match.tmdbType,
-            )
+            ).withoutDetails().withDetails(details)
             val newLookup: LookupState = try {
                 dao.update(updated)
                 if (item.coverPath != null && item.coverPath != newPath) coverStore.delete(item.coverPath)
@@ -791,6 +794,7 @@ class LibraryViewModel(
     private suspend fun chooseMatchForPreview(match: TmdbMatch, picker: MatchPicker) {
         val key = (_status.value as? ScanStatus.Scanned)?.takeIf { !it.saved }?.key ?: return
         val newPath = match.posterUrl?.let { coverStore.save(draftFileName(key, "poster", clock()), it) }
+        val details = metadataLookup.tmdbDetails(match.tmdbId, match.tmdbType, settings.value.tmdbKey)
         val scanned = (_status.value as? ScanStatus.Scanned)?.takeIf { it.key == key && !it.saved && !it.saving }
         if (scanned == null) {
             newPath?.let { coverStore.delete(it) }
@@ -804,7 +808,7 @@ class LibraryViewModel(
                 coverPath = newPath,
                 tmdbId = match.tmdbId,
                 tmdbType = match.tmdbType,
-            ),
+            ).withoutDetails().withDetails(details),
             lookup = LookupState.Done(query = picker.query, alternatives = picker.results),
         )
         scanned.item.coverPath?.takeIf { it != newPath }?.let { coverStore.delete(it) }
@@ -1045,7 +1049,7 @@ class LibraryViewModel(
                     tmdbType = result.tmdbType,
                     coverUrl = saved?.first ?: latest.coverUrl,
                     coverPath = cover ?: latest.coverPath,
-                )
+                ).withDetails(result.details)
                 try {
                     dao.update(updated)
                     // The photo is replaced by the proper artwork.
@@ -1217,7 +1221,7 @@ class LibraryViewModel(
                 tmdbId = found.tmdbId,
                 tmdbType = found.tmdbType,
                 author = found.author ?: it.author,
-            )
+            ).withDetails(found.details)
         }
     }
 

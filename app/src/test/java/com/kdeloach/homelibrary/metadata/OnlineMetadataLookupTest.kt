@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary.metadata
 
+import com.kdeloach.homelibrary.data.Details
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -28,8 +29,31 @@ class OnlineMetadataLookupTest {
         ],"total_pages":1,"total_results":3}""",
     )
 
+    private val matrixDetails = HttpResponse(
+        200,
+        """{"id":603,"title":"The Matrix","overview":"A hacker learns the truth.","runtime":136,
+            "genres":[{"id":28,"name":"Action"},{"id":878,"name":"Science Fiction"}],
+            "credits":{"cast":[{"name":"Carrie-Anne Moss","order":2},{"name":"Keanu Reeves","order":0},
+                {"name":"Laurence Fishburne","order":1}],
+              "crew":[{"name":"Lana Wachowski","job":"Director"},{"name":"Joel Silver","job":"Producer"},
+                {"name":"Lilly Wachowski","job":"Director"}]}}""",
+    )
+    private val matrixInfo = Details(
+        director = "Lana Wachowski, Lilly Wachowski",
+        cast = "Keanu Reeves, Laurence Fishburne, Carrie-Anne Moss",
+        genres = "Action, Science Fiction",
+        overview = "A hacker learns the truth.",
+        runtimeMinutes = 136,
+    )
+
     private fun lookupWith(upc: HttpResponse, tmdb: HttpResponse = tmdbFound): Pair<OnlineMetadataLookup, FakeHttp> {
-        val http = FakeHttp { url -> if ("upcitemdb" in url) upc else tmdb }
+        val http = FakeHttp { url ->
+            when {
+                "upcitemdb" in url -> upc
+                "/movie/603?" in url -> matrixDetails
+                else -> tmdb
+            }
+        }
         return OnlineMetadataLookup(http) to http
     }
 
@@ -49,9 +73,34 @@ class OnlineMetadataLookupTest {
                 alternatives = listOf(reloaded, matrix),
                 // http upgraded to https; unusable links dropped.
                 boxArtUrls = listOf("https://shop.example/case.jpg", "https://other.example/case.jpg"),
+                details = matrixInfo,
             ),
             result,
         )
+    }
+
+    @Test
+    fun tmdbDetails_tvShowCreatorsAndEpisodeLength() = runTest {
+        val show = HttpResponse(
+            200,
+            """{"id":1396,"name":"Breaking Bad","created_by":[{"name":"Vince Gilligan"}],"episode_run_time":[47],
+                "genres":[{"name":"Drama"}],"credits":{"cast":[{"name":"Bryan Cranston","order":0}],"crew":[]}}""",
+        )
+        val http = FakeHttp { show }
+
+        val details = OnlineMetadataLookup(http).tmdbDetails(1396, "tv", "k")
+
+        assertEquals(
+            Details(director = "Vince Gilligan", cast = "Bryan Cranston", genres = "Drama", runtimeMinutes = 47),
+            details,
+        )
+        assertTrue(http.requests.single().first.startsWith("https://api.themoviedb.org/3/tv/1396?append_to_response=credits"))
+    }
+
+    @Test
+    fun tmdbDetails_failureIsNull() = runTest {
+        assertNull(OnlineMetadataLookup { _, _ -> HttpResponse(500, "") }.tmdbDetails(603, "movie", "k"))
+        assertNull(OnlineMetadataLookup { _, _ -> throw java.io.IOException("offline") }.tmdbDetails(603, "movie", "k"))
     }
 
     @Test
@@ -59,13 +108,13 @@ class OnlineMetadataLookupTest {
         val (lookup, http) = lookupWith(upcFound)
 
         lookup.lookup("883929140855", "v3key")
-        val tmdbV3 = http.requests.last()
+        val tmdbV3 = http.requests.last { "search/multi" in it.first }
         assertTrue(tmdbV3.first.contains("query=The+Matrix"))
         assertTrue(tmdbV3.first.endsWith("&api_key=v3key"))
         assertTrue(tmdbV3.second.isEmpty())
 
         lookup.lookup("883929140855", "eyJhbGciOi.token")
-        val tmdbV4 = http.requests.last()
+        val tmdbV4 = http.requests.last { "search/multi" in it.first }
         assertEquals("Bearer eyJhbGciOi.token", tmdbV4.second["Authorization"])
         assertTrue("api_key" !in tmdbV4.first)
     }
@@ -155,6 +204,8 @@ class OnlineMetadataLookupTest {
         val ol = HttpResponse(
             200,
             """{"ISBN:9780441013593":{"title":"Dune","authors":[{"name":"Frank Herbert"}],"publish_date":"August 2, 2005",
+               "publishers":[{"name":"Ace Books"}],"number_of_pages":528,
+               "subjects":[{"name":"Science fiction"},{"name":"Deserts"}],
                "cover":{"medium":"https://covers.openlibrary.org/b/id/1-M.jpg","large":"https://covers.openlibrary.org/b/id/1-L.jpg"}}}""",
         )
         val http = FakeHttp { url -> if ("openlibrary" in url) ol else HttpResponse(200, """{"totalItems":0}""") }
@@ -165,6 +216,7 @@ class OnlineMetadataLookupTest {
             MetadataResult.Found(
                 "Dune", 2005, "https://covers.openlibrary.org/b/id/1-L.jpg?default=false", null, null, "Dune",
                 author = "Frank Herbert",
+                details = Details(genres = "Science fiction, Deserts", publisher = "Ace Books", pageCount = 528),
             ),
             result,
         )
@@ -174,6 +226,7 @@ class OnlineMetadataLookupTest {
     private val googleDune = HttpResponse(
         200,
         """{"totalItems":1,"items":[{"volumeInfo":{"title":"Dune","authors":["Frank Herbert"],"publishedDate":"2005-08-02",
+           "publisher":"Penguin","description":"Desert planet.","pageCount":600,"categories":["Fiction"],
            "imageLinks":{"thumbnail":"http://books.google.com/books/content?id=B1hSG45JCX4C&printsec=frontcover&img=1&zoom=1&edge=curl&source=gbs_api"}}}]}""",
     )
     private val googleCover =
@@ -212,6 +265,11 @@ class OnlineMetadataLookupTest {
         assertEquals("https://covers.openlibrary.org/b/id/1-L.jpg?default=false", result.coverUrl)
         assertEquals(listOf(googleCover), result.moreCoverUrls)
         assertEquals("Frank Herbert", result.author)
+        // Open Library had no details, so Google's are used.
+        assertEquals(
+            Details(genres = "Fiction", overview = "Desert planet.", publisher = "Penguin", pageCount = 600),
+            result.details,
+        )
     }
 
     @Test

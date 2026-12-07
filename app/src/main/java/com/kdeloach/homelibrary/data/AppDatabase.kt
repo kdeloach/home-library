@@ -8,7 +8,7 @@ import androidx.sqlite.driver.AndroidSQLiteDriver
 
 // During development a schema change wipes the database (no migrations).
 // Before the first public release, export schemas and write migrations.
-@Database(entities = [Item::class, Tag::class, ItemTag::class], version = 9, exportSchema = false)
+@Database(entities = [Item::class, Tag::class, ItemTag::class], version = 10, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
     abstract fun tagDao(): TagDao

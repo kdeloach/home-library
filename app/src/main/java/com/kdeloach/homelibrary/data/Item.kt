@@ -39,6 +39,67 @@ data class Item(
     val category: String? = null,
     /** Author, for books. */
     val author: String? = null,
+    /** Director(s) for a movie, creator(s) for a TV show, comma-separated. */
+    val director: String? = null,
+    /** Main cast, comma-separated, billing order. */
+    val cast: String? = null,
+    /** Genres (movies) or subjects (books), comma-separated. */
+    val genres: String? = null,
+    /** Plot summary or book description. */
+    val overview: String? = null,
+    /** Book publisher. */
+    val publisher: String? = null,
+    /** Movie running time in minutes. */
+    val runtimeMinutes: Int? = null,
+    /** Book page count. */
+    val pageCount: Int? = null,
+)
+
+/** Catalog details beyond title and year, from TMDB, Open Library or Google Books. */
+data class Details(
+    val director: String? = null,
+    val cast: String? = null,
+    val genres: String? = null,
+    val overview: String? = null,
+    val publisher: String? = null,
+    val runtimeMinutes: Int? = null,
+    val pageCount: Int? = null,
+) {
+    /** Null if the catalog had none of these details. */
+    fun orNull(): Details? = takeUnless { it == Details() }
+
+    /** These details, with gaps filled from [other]. */
+    fun orElse(other: Details?): Details = if (other == null) this else Details(
+        director = director ?: other.director,
+        cast = cast ?: other.cast,
+        genres = genres ?: other.genres,
+        overview = overview ?: other.overview,
+        publisher = publisher ?: other.publisher,
+        runtimeMinutes = runtimeMinutes ?: other.runtimeMinutes,
+        pageCount = pageCount ?: other.pageCount,
+    )
+}
+
+val Item.details: Details
+    get() = Details(director, cast, genres, overview, publisher, runtimeMinutes, pageCount)
+
+/** The item with [details] replacing its own, keeping its own where [details] has none. */
+fun Item.withDetails(details: Details?): Item {
+    val d = (details ?: return this).orElse(this.details)
+    return copy(
+        director = d.director,
+        cast = d.cast,
+        genres = d.genres,
+        overview = d.overview,
+        publisher = d.publisher,
+        runtimeMinutes = d.runtimeMinutes,
+        pageCount = d.pageCount,
+    )
+}
+
+/** The item with its catalog details cleared (a different match was chosen). */
+fun Item.withoutDetails(): Item = copy(
+    director = null, cast = null, genres = null, overview = null, publisher = null, runtimeMinutes = null, pageCount = null,
 )
 
 /**

@@ -2,6 +2,7 @@ package com.kdeloach.homelibrary.ui
 
 import android.net.Uri
 import com.kdeloach.homelibrary.data.Category
+import com.kdeloach.homelibrary.data.Details
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.data.ItemDao
@@ -182,6 +183,8 @@ private class FakeLookup(var result: MetadataResult) : MetadataLookup {
     override suspend fun checkTmdbKey(tmdbKey: String): String? = if (tmdbKey == "good") null else "bad key"
     var posters: ArtworkResult = ArtworkResult.Found(listOf("https://img/p1.jpg", "https://img/p2.jpg"))
     override suspend fun postersFor(tmdbId: Long, tmdbType: String, tmdbKey: String): ArtworkResult = posters
+    val details = mutableMapOf<Long, Details>()
+    override suspend fun tmdbDetails(tmdbId: Long, tmdbType: String, tmdbKey: String): Details? = details[tmdbId]
     var bookResult: MetadataResult = MetadataResult.Found(
         "Dune", 1965, "https://covers/dune.jpg", null, null, "Dune", author = "Frank Herbert",
     )
@@ -226,6 +229,7 @@ class LibraryViewModelTest {
         MetadataResult.Found(
             "The Matrix", 1999, "https://img/x.jpg", 603, "movie", "The Matrix", listOf(matrix, reloaded),
             boxArtUrls = listOf("https://shop/dead.jpg", "https://shop/case.jpg"),
+            details = Details(director = "Lana Wachowski", cast = "Keanu Reeves", runtimeMinutes = 136),
         ),
     )
     private val covers = FakeCoverStore()
@@ -362,6 +366,38 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun scan_savesCatalogDetails() {
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        useClaude()
+        viewModel.onScanResult(scan)
+        viewModel.saveScan()
+
+        val saved = dao.items.value.single()
+        assertEquals("Lana Wachowski", saved.director)
+        assertEquals("Keanu Reeves", saved.cast)
+        assertEquals(136, saved.runtimeMinutes)
+    }
+
+    @Test
+    fun chooseMatch_fetchesTheNewTitlesDetails() {
+        lookup.details[604] = Details(director = "The Wachowskis", genres = "Action")
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        useClaude()
+        viewModel.onScanResult(scan)
+        viewModel.saveScan()
+        viewModel.openMatchPicker()
+        viewModel.chooseMatch(reloaded)
+
+        val saved = dao.items.value.single()
+        assertEquals("The Matrix Reloaded", saved.title)
+        assertEquals("The Wachowskis", saved.director)
+        assertEquals("Action", saved.genres)
+        assertNull(saved.cast)
+    }
+
+    @Test
     fun preview_notesTagsAndMatchAreSavedWithIt() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
@@ -378,6 +414,9 @@ class LibraryViewModelTest {
         val saved = dao.items.value.single()
         assertEquals("The Matrix Reloaded", saved.title)
         assertEquals("Disc 2 scratched", saved.notes)
+        // The first match's details went with it; the new match has none here.
+        assertNull(saved.director)
+        assertNull(saved.runtimeMinutes)
         assertEquals(setOf(ItemTag(1, tagNamed("Bin 3").id), ItemTag(1, tagNamed("movie").id)), tagDao.links.value)
         assertEquals(setOf(saved.coverPath, saved.boxArtPath), covers.files)
     }

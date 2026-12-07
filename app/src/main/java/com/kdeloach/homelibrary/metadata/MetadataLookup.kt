@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary.metadata
 
+import com.kdeloach.homelibrary.data.Details
 import com.kdeloach.homelibrary.debug.DebugLog
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -35,6 +36,8 @@ sealed interface MetadataResult {
         val moreCoverUrls: List<String> = emptyList(),
         /** The barcode database's category for the product, e.g. "Media > DVDs & Videos". */
         val productCategory: String? = null,
+        /** Director, cast, genres, publisher and so on, when the catalog has them. */
+        val details: Details? = null,
     ) : MetadataResult
 
     data class NotFound(val message: String) : MetadataResult
@@ -64,6 +67,9 @@ interface MetadataLookup {
 
     /** Returns null if the TMDB key works, otherwise a reason it doesn't. */
     suspend fun checkTmdbKey(tmdbKey: String): String?
+
+    /** Director, cast, genres and so on for a TMDB title; null if TMDB can't be reached. */
+    suspend fun tmdbDetails(tmdbId: Long, tmdbType: String, tmdbKey: String): Details?
 
     /** All TMDB posters for a title. */
     suspend fun postersFor(tmdbId: Long, tmdbType: String, tmdbKey: String): ArtworkResult
@@ -140,6 +146,33 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         }
     }
 
+    override suspend fun tmdbDetails(tmdbId: Long, tmdbType: String, tmdbKey: String): Details? {
+        if (tmdbType != "movie" && tmdbType != "tv") return null
+        return try {
+            val response = tmdbGet("$TMDB_API/$tmdbType/$tmdbId?append_to_response=credits", tmdbKey)
+            if (response.code !in 200..299) {
+                DebugLog.d("TMDB details returned HTTP ${response.code}")
+                return null
+            }
+            val title = json.decodeFromString<TmdbDetails>(response.body)
+            val directors = if (tmdbType == "tv") {
+                title.createdBy.map { it.name }
+            } else {
+                title.credits?.crew.orEmpty().filter { it.job == "Director" }.map { it.name }
+            }
+            Details(
+                director = directors.joinNames(),
+                cast = title.credits?.cast.orEmpty().sortedBy { it.order }.take(CAST_SIZE).map { it.name }.joinNames(),
+                genres = title.genres.map { it.name }.joinNames(),
+                overview = title.overview?.trim()?.ifBlank { null },
+                runtimeMinutes = (title.runtime ?: title.episodeRunTime.firstOrNull())?.takeIf { it > 0 },
+            ).orNull()
+        } catch (e: Exception) {
+            DebugLog.e("Couldn't get TMDB details", e)
+            null
+        }
+    }
+
     override suspend fun postersFor(tmdbId: Long, tmdbType: String, tmdbKey: String): ArtworkResult {
         if (tmdbType != "movie" && tmdbType != "tv") return ArtworkResult.Error("No TMDB title to get posters for.")
         return try {
@@ -184,13 +217,18 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         }
     }
 
-    /** [primary], with [backup]'s cover to try if its own is missing or blank. */
+    /** [primary], with [backup]'s cover to try if its own is missing or blank, and its details filling gaps. */
     private fun withBackupCover(primary: MetadataResult.Found, backup: MetadataResult.Found?): MetadataResult.Found {
-        val backupCover = backup?.coverUrl ?: return primary
+        if (backup == null) return primary
+        val merged = primary.copy(
+            author = primary.author ?: backup.author,
+            details = primary.details?.orElse(backup.details) ?: backup.details,
+        )
+        val backupCover = backup.coverUrl ?: return merged
         return if (primary.coverUrl == null) {
-            primary.copy(coverUrl = backupCover, author = primary.author ?: backup.author)
+            merged.copy(coverUrl = backupCover)
         } else {
-            primary.copy(moreCoverUrls = primary.moreCoverUrls + backupCover, author = primary.author ?: backup.author)
+            merged.copy(moreCoverUrls = primary.moreCoverUrls + backupCover)
         }
     }
 
@@ -272,7 +310,7 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
     private suspend fun searchOpenLibrary(query: String): MetadataResult = try {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val response = http.get(
-            "$OPEN_LIBRARY/search.json?q=$encoded&limit=1&fields=title,author_name,first_publish_year,cover_i",
+            "$OPEN_LIBRARY/search.json?q=$encoded&limit=1&fields=title,author_name,first_publish_year,cover_i,subject,publisher,number_of_pages_median",
             OPEN_LIBRARY_HEADERS,
         )
         if (response.code !in 200..299) {
@@ -290,6 +328,11 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
                     tmdbType = null,
                     query = query,
                     author = doc.authorName.joinToString(", ").ifBlank { null },
+                    details = Details(
+                        genres = doc.subject.take(SUBJECTS_SIZE).joinNames(),
+                        publisher = doc.publisher.firstOrNull()?.trim()?.ifBlank { null },
+                        pageCount = doc.pages?.takeIf { it > 0 },
+                    ).orNull(),
                 )
             }
         }
@@ -322,6 +365,12 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
                 tmdbType = null,
                 query = title,
                 author = info.authors.joinToString(", ").ifBlank { null },
+                details = Details(
+                    genres = info.categories.joinNames(),
+                    overview = info.description?.trim()?.ifBlank { null },
+                    publisher = info.publisher?.trim()?.ifBlank { null },
+                    pageCount = info.pageCount?.takeIf { it > 0 },
+                ).orNull(),
             )
         }
     } catch (e: Exception) {
@@ -351,6 +400,11 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
             tmdbType = null,
             query = title,
             author = book.authors.mapNotNull { it.name }.joinToString(", ").ifBlank { null },
+            details = Details(
+                genres = book.subjects.mapNotNull { it.name }.take(SUBJECTS_SIZE).joinNames(),
+                publisher = book.publishers.firstNotNullOfOrNull { it.name?.trim()?.ifBlank { null } },
+                pageCount = book.pages?.takeIf { it > 0 },
+            ).orNull(),
         )
     }
 
@@ -405,6 +459,7 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
             tmdbType = match.tmdbType,
             query = clean.title,
             alternatives = candidates,
+            details = tmdbDetails(match.tmdbId, match.tmdbType, tmdbKey),
         )
     }
 
@@ -440,6 +495,10 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         }
     }
 
+    /** Names joined with ", ", without blanks or repeats; null if none. */
+    private fun List<String>.joinNames(): String? =
+        map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(", ").ifBlank { null }
+
     private fun Exception.describe(): String = localizedMessage ?: this::class.simpleName.orEmpty()
 
     private companion object {
@@ -448,6 +507,8 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         const val TMDB_IMAGES = "https://image.tmdb.org/t/p/w342"
         const val OPEN_LIBRARY = "https://openlibrary.org"
         const val GOOGLE_BOOKS = "https://www.googleapis.com/books/v1/volumes"
+        const val CAST_SIZE = 10
+        const val SUBJECTS_SIZE = 8
 
         // Open Library asks apps to identify themselves.
         val OPEN_LIBRARY_HEADERS = mapOf("User-Agent" to "HomeLibrary/1.0 (Android app)")
@@ -521,6 +582,10 @@ internal data class GbInfo(
     val authors: List<String> = emptyList(),
     val publishedDate: String? = null,
     val imageLinks: GbImages? = null,
+    val publisher: String? = null,
+    val description: String? = null,
+    val pageCount: Int? = null,
+    val categories: List<String> = emptyList(),
 )
 
 @Serializable
@@ -530,13 +595,17 @@ internal data class GbImages(val thumbnail: String? = null, val smallThumbnail: 
 internal data class OlBook(
     val title: String? = null,
     val subtitle: String? = null,
-    val authors: List<OlAuthor> = emptyList(),
+    val authors: List<OlName> = emptyList(),
     @SerialName("publish_date") val publishDate: String? = null,
     val cover: OlCover? = null,
+    val publishers: List<OlName> = emptyList(),
+    val subjects: List<OlName> = emptyList(),
+    @SerialName("number_of_pages") val pages: Int? = null,
 )
 
+/** An Open Library author, publisher or subject. */
 @Serializable
-internal data class OlAuthor(val name: String? = null)
+internal data class OlName(val name: String? = null)
 
 @Serializable
 internal data class OlCover(val medium: String? = null, val large: String? = null)
@@ -559,4 +628,29 @@ internal data class OlDoc(
     @SerialName("author_name") val authorName: List<String> = emptyList(),
     @SerialName("first_publish_year") val firstPublishYear: Int? = null,
     @SerialName("cover_i") val coverId: Long? = null,
+    val subject: List<String> = emptyList(),
+    val publisher: List<String> = emptyList(),
+    @SerialName("number_of_pages_median") val pages: Int? = null,
 )
+
+@Serializable
+internal data class TmdbDetails(
+    val overview: String? = null,
+    val genres: List<TmdbName> = emptyList(),
+    val runtime: Int? = null,
+    @SerialName("episode_run_time") val episodeRunTime: List<Int> = emptyList(),
+    @SerialName("created_by") val createdBy: List<TmdbName> = emptyList(),
+    val credits: TmdbCredits? = null,
+)
+
+@Serializable
+internal data class TmdbName(val name: String = "")
+
+@Serializable
+internal data class TmdbCredits(val cast: List<TmdbCast> = emptyList(), val crew: List<TmdbCrew> = emptyList())
+
+@Serializable
+internal data class TmdbCast(val name: String = "", val order: Int = Int.MAX_VALUE)
+
+@Serializable
+internal data class TmdbCrew(val name: String = "", val job: String? = null)
