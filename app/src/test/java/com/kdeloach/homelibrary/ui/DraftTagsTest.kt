@@ -27,4 +27,22 @@ class DraftTagsTest {
         assertEquals(null, tags.typeTagId)
         assertEquals(setOf(5L), tags.withType(null, null).ids)
     }
+
+    @Test
+    fun genreTags_lowercaseWithoutCatalogNoise() {
+        assertEquals(listOf("action", "science fiction"), genreTags("Action, Science Fiction"))
+        assertEquals(
+            listOf("fiction", "science fiction", "deserts"),
+            genreTags("Fiction, science fiction, general, Accessible book, Dune (Imaginary place), Deserts, Ecology"),
+        )
+        assertEquals(emptyList<String>(), genreTags(null))
+    }
+
+    @Test
+    fun genreChips_canBeRemovedButNotAdded() {
+        val tags = DraftTags().withGenres(com.kdeloach.homelibrary.data.Category.Movie, listOf("action", "drama"))
+        assertEquals(listOf(genreChipId(0), genreChipId(1)), tags.chips(emptyList()).map { it.id })
+        assertEquals(listOf("drama"), tags.toggle(genreChipId(0), false).genres)
+        assertEquals(tags, tags.toggle(genreChipId(0), true))
+    }
 }

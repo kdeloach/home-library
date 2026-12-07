@@ -3,6 +3,7 @@ package com.kdeloach.homelibrary.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kdeloach.homelibrary.data.Category
+import com.kdeloach.homelibrary.data.Details
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.data.ItemDao
@@ -192,6 +193,15 @@ class LibraryViewModel(
             } catch (e: Exception) {
                 DebugLog.e("Couldn't create the movie and book tags", e)
             }
+            // Tag names are lowercase; convert any saved before that rule.
+            try {
+                for (tag in tagDao.observeTagsWithCounts().first().map { it.tag }) {
+                    val lower = normalTagName(tag.name)
+                    if (lower != tag.name) tagDao.update(tag.copy(name = lower))
+                }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't lowercase tag names", e)
+            }
         }
     }
 
@@ -268,7 +278,7 @@ class LibraryViewModel(
     fun setScanTag(tagId: Long, on: Boolean) {
         val scanned = _status.value as? ScanStatus.Scanned ?: return
         if (scanned.saved) {
-            if (tagId != NEW_TAG_ID) setItemTag(scanned.item.id, tagId, on)
+            if (tagId > 0) setItemTag(scanned.item.id, tagId, on)
         } else {
             var tags: DraftTags? = null
             _status.update { s ->
@@ -295,7 +305,12 @@ class LibraryViewModel(
         val lookUp = changed && settings.value.lookupOn && before.lookup != LookupState.InProgress
         _status.update { s ->
             if (s is ScanStatus.Scanned && s.key == key) {
-                s.copy(item = s.item.copy(category = kind.key), lookup = if (lookUp) LookupState.InProgress else s.lookup)
+                s.copy(
+                    item = s.item.copy(category = kind.key),
+                    lookup = if (lookUp) LookupState.InProgress else s.lookup,
+                    // Genres found for the old kind don't apply.
+                    draftTags = if (changed) s.draftTags.withGenres(kind, emptyList()) else s.draftTags,
+                )
             } else {
                 s
             }
@@ -372,12 +387,13 @@ class LibraryViewModel(
             try {
                 val id = ensureTag(name)
                 // Only the type tag is ever suggested new.
-                resolved = DraftTags(ids = tags.ids + id, typeTagId = id)
+                resolved = tags.copy(ids = tags.ids + id, newName = null, typeTagId = id)
             } catch (e: Exception) {
                 DebugLog.e("Couldn't create tag $name", e)
             }
         }
         for (tagId in resolved.ids) tagDao.addLink(itemId, tagId)
+        tags.genreKind?.let { linkGenres(itemId, it, tags.genres) }
         syncKind(itemId)
         return resolved
     }
@@ -435,12 +451,43 @@ class LibraryViewModel(
         }
     }
 
-    private suspend fun ensureTag(name: String, parentId: Long? = null): Long =
-        tagDao.findChild(name, parentId)?.id ?: tagDao.insert(Tag(name = name, parentId = parentId, createdAt = clock()))
+    private suspend fun ensureTag(name: String, parentId: Long? = null): Long {
+        val lower = normalTagName(name)
+        return tagDao.findChild(lower, parentId)?.id ?: tagDao.insert(Tag(name = lower, parentId = parentId, createdAt = clock()))
+    }
+
+    /** Tags item [itemId] with [genres], as sub-tags of [kind]'s tag (movie or book). */
+    private suspend fun linkGenres(itemId: Long, kind: Category, genres: List<String>) {
+        if (genres.isEmpty()) return
+        try {
+            val parent = reservedTag(kind) ?: return
+            for (genre in genres) tagDao.addLink(itemId, ensureTag(genre, parent.id))
+        } catch (e: Exception) {
+            DebugLog.e("Couldn't add genre tags to item $itemId", e)
+        }
+    }
+
+    /**
+     * Genre tags for the scan with [key] from a lookup's [details]: shown as
+     * draft tags until it's saved, or added straight away if it already is.
+     */
+    private suspend fun tagGenres(key: Long, kind: Category, details: Details?) {
+        if (kind == Category.Misc) return
+        val genres = genreTags(details?.genres)
+        var savedId: Long? = null
+        _status.update { s ->
+            when {
+                s !is ScanStatus.Scanned || s.key != key -> s
+                s.saved -> s.also { savedId = it.item.id }
+                else -> s.copy(draftTags = s.draftTags.withGenres(kind, genres))
+            }
+        }
+        (savedId ?: savedDrafts[key])?.let { linkGenres(it, kind, genres) }
+    }
 
     /** Renames a tag. Returns false (via [onResult]) if a sibling already has the name. */
     fun renameTag(id: Long, name: String, onResult: (Boolean) -> Unit = {}) {
-        val trimmed = name.trim().ifEmpty { return }
+        val trimmed = normalTagName(name).ifEmpty { return }
         viewModelScope.launch {
             val tag = tagDao.getTag(id) ?: return@launch
             if (tag.reserved != null) {
@@ -607,6 +654,7 @@ class LibraryViewModel(
                         tmdbType = found.tmdbType,
                     ).withDetails(found.details)
                 }
+                linkGenres(item.id, item.kind, genreTags(found.details?.genres))
             }
             else -> DebugLog.d("No artwork for item ${item.id} ($title): $found")
         }
@@ -810,6 +858,7 @@ class LibraryViewModel(
             ).withoutDetails().withDetails(details)
             val newLookup: LookupState = try {
                 dao.update(updated)
+                linkGenres(item.id, Category.Movie, genreTags(details?.genres))
                 if (item.coverPath != null && item.coverPath != newPath) coverStore.delete(item.coverPath)
                 LookupState.Done(query = picker.query, alternatives = picker.results)
             } catch (e: Exception) {
@@ -843,6 +892,7 @@ class LibraryViewModel(
                 tmdbId = match.tmdbId,
                 tmdbType = match.tmdbType,
             ).withoutDetails().withDetails(details),
+            draftTags = scanned.draftTags.withGenres(Category.Movie, genreTags(details?.genres)),
             lookup = LookupState.Done(query = picker.query, alternatives = picker.results),
         )
         scanned.item.coverPath?.takeIf { it != newPath }?.let { coverStore.delete(it) }
@@ -1105,6 +1155,7 @@ class LibraryViewModel(
                 ).withDetails(result.details)
                 try {
                     dao.update(updated)
+                    linkGenres(item.id, item.kind, genreTags(result.details?.genres))
                     // The photo is replaced by the proper artwork.
                     if (cover != null && latest.coverPath != null && latest.coverPath != cover) {
                         coverStore.delete(latest.coverPath)
@@ -1276,6 +1327,7 @@ class LibraryViewModel(
                 author = found.author ?: it.author,
             ).withDetails(found.details)
         }
+        tagGenres(key, item.kind, found.details)
     }
 
     private fun MetadataResult.problem(): LookupState = when (this) {
@@ -1317,10 +1369,11 @@ class LibraryViewModel(
 
     /** The tag that says what an item is: movie or book, else [suggestedTag] (an existing tag, or a name to create). */
     private suspend fun typeTag(category: Category, suggestedTag: String?): Pair<String?, Tag?> = try {
-        reservedTag(category)?.let { it.name to it } ?: (suggestedTag to suggestedTag?.let { findTag(it) })
+        reservedTag(category)?.let { it.name to it }
+            ?: suggestedTag?.let(::normalTagName).let { name -> name to name?.let { findTag(it) } }
     } catch (e: Exception) {
         DebugLog.e("Couldn't find the tag for $category", e)
-        (category.tagName ?: suggestedTag) to null
+        (category.tagName ?: suggestedTag?.let(::normalTagName)) to null
     }
 
     private suspend fun findTag(name: String): Tag? = try {

@@ -71,7 +71,8 @@ private fun TagPickerContent(
     initialPlacing: String? = null,
 ) {
     val query = rememberTextFieldState()
-    val text = query.text.toString().trim()
+    // Tags are saved lowercase, so offer what will be created.
+    val text = normalTagName(query.text.toString())
     val tree = remember(tags) { TagTree(tags.map { it.tag }) }
     var placing by rememberSaveable { mutableStateOf(initialPlacing) }
     // No search: the whole tree. Searching: matching tags at any depth, with their parents.

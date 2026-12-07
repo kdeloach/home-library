@@ -719,7 +719,8 @@ class LibraryViewModelTest {
         assertEquals(listOf(reloaded), viewModel.matchPicker.value!!.results)
     }
 
-    private fun tagNamed(name: String) = tagDao.tags.value.single { it.name == name }
+    /** The tag saved for [name] (tag names are stored lowercase). */
+    private fun tagNamed(name: String) = tagDao.tags.value.single { it.name == normalTagName(name) }
 
     /** Tags other than the reserved movie (id 1) and book (id 2) tags. */
     private fun userTags() = tagDao.tags.value.filter { it.reserved == null }
@@ -774,7 +775,7 @@ class LibraryViewModelTest {
         viewModel.renameTag(4, "Shelf") { results += it }
         viewModel.renameTag(4, "Movie") { results += it }
         assertEquals(listOf(false, true, false), results)
-        assertEquals(listOf("Box 1", "Shelf"), userTags().map { it.name })
+        assertEquals(listOf("box 1", "shelf"), userTags().map { it.name })
     }
 
     @Test
@@ -831,9 +832,60 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun scan_addsGenreTagsUnderMovieOnSave() {
+        lookup.result = (lookup.result as MetadataResult.Found).copy(
+            details = Details(genres = "Action, Science Fiction, Thriller, Drama"),
+        )
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        useClaude()
+        viewModel.onScanResult(scan)
+
+        // Shown as draft chips (at most three) until saved; nothing is created yet.
+        assertEquals(listOf("action", "science fiction", "thriller"), scanned().draftTags.genres)
+        assertEquals(emptyList<Tag>(), userTags())
+
+        // Removing one before saving drops it.
+        viewModel.setScanTag(genreChipId(2), false)
+        viewModel.saveScan()
+
+        val movie = tagNamed("movie")
+        assertEquals(listOf("action", "science fiction"), userTags().map { it.name })
+        assertTrue(userTags().all { it.parentId == movie.id })
+        assertEquals(
+            setOf(ItemTag(1, movie.id), ItemTag(1, tagNamed("action").id), ItemTag(1, tagNamed("science fiction").id)),
+            tagDao.links.value,
+        )
+        assertEquals("movie", dao.items.value.single().category)
+    }
+
+    @Test
+    fun scan_genresAreDroppedWhenTheKindChanges() {
+        lookup.result = (lookup.result as MetadataResult.Found).copy(details = Details(genres = "Action"))
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        useClaude()
+        viewModel.onScanResult(scan)
+        assertEquals(listOf("action"), scanned().draftTags.genres)
+
+        viewModel.setScanTag(tagNamed("movie").id, false)
+        viewModel.setScanTag(tagNamed("book").id, true)
+        assertTrue("action" !in scanned().draftTags.genres)
+    }
+
+    @Test
+    fun tags_areSavedLowercase() {
+        viewModel.createTag("  Box ONE ")
+        viewModel.createTag("Fiction", parentId = 1)
+        assertEquals(listOf("box one", "fiction"), userTags().map { it.name })
+        viewModel.renameTag(3, "Shelf B")
+        assertEquals("shelf b", userTags().first().name)
+    }
+
+    @Test
     fun createTag_slashIsJustPartOfTheName() {
         viewModel.createTag("Movies/Fiction")
-        assertEquals(listOf("Movies/Fiction"), userTags().map { it.name })
+        assertEquals(listOf("movies/fiction"), userTags().map { it.name })
         assertNull(userTags().single().parentId)
     }
 
@@ -861,7 +913,7 @@ class LibraryViewModelTest {
         viewModel.renameTag(6, "Kids") { results += it }
         viewModel.renameTag(4, "Sci-fi / fantasy") { results += it }
         assertEquals(listOf(false, true, true), results)
-        assertEquals(listOf("Films", "Sci-fi / fantasy", "Kids", "Kids"), userTags().map { it.name })
+        assertEquals(listOf("films", "sci-fi / fantasy", "kids", "kids"), userTags().map { it.name })
     }
 
     @Test
@@ -869,7 +921,7 @@ class LibraryViewModelTest {
         scanAndSave(scan)
         viewModel.createTag("Fiction", parentId = 1) { viewModel.setItemTag(1, it, true) }
         val counts = tagDao.observeTagsWithCounts().first().associate { it.tag.name to it.itemCount }
-        assertEquals(mapOf("book" to 0, "Fiction" to 1, "movie" to 1), counts)
+        assertEquals(mapOf("book" to 0, "fiction" to 1, "movie" to 1), counts)
         assertEquals(1, tagDao.observeItemsForTag(1).first().size)
         // Tagged with a sub-tag of movie, so it's a movie.
         assertEquals("movie", dao.items.value.single().category)
@@ -883,7 +935,7 @@ class LibraryViewModelTest {
         viewModel.createTag("Kids", parentId = 1)
         assertEquals("movie", dao.items.value.single().category)
         viewModel.deleteTag(3)
-        assertEquals(listOf("Kids"), userTags().map { it.name })
+        assertEquals(listOf("kids"), userTags().map { it.name })
         assertTrue(tagDao.links.value.isEmpty())
         assertEquals(1, dao.items.value.size)
         assertEquals("misc", dao.items.value.single().category)
@@ -1281,7 +1333,7 @@ class LibraryViewModelTest {
 
         viewModel.setScanTag(1, false)
         assertEquals(Category.Misc, scanned().item.kind)
-        assertEquals("Players", scanned().draftTags.newName)
+        assertEquals("players", scanned().draftTags.newName)
     }
 
     @Test
@@ -1299,7 +1351,7 @@ class LibraryViewModelTest {
         viewModel.setAnthropicKey("good")
         photos.suggestion = PhotoSuggestion("DeWalt drill", classification = Classification(Category.Misc, "Tools"))
         viewModel.identifyPhoto("/item-photos/1.jpg")
-        assertEquals("Tools", viewModel.photoAdd.value!!.tags.newName)
+        assertEquals("tools", viewModel.photoAdd.value!!.tags.newName)
         assertEquals(Category.Misc, viewModel.photoAdd.value!!.category)
 
         viewModel.setPhotoTag(2, true)

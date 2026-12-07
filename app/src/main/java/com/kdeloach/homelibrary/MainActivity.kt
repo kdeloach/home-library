@@ -544,8 +544,8 @@ private fun shareText(context: Context, subject: String, text: String) {
 
 /**
  * [TagEditSheet] for a tag on an item being added (scan or photo): changes go
- * through [onSet], like the tag picker's ticks. A suggested tag that will only be
- * created on save ([NEW_TAG_ID]) can only be removed.
+ * through [onSet], like the tag picker's ticks. A suggested or genre tag that will
+ * only be created on save (a negative id, e.g. [NEW_TAG_ID]) can only be removed.
  */
 @Composable
 private fun DraftTagEditSheet(
@@ -555,7 +555,7 @@ private fun DraftTagEditSheet(
     createTag: (name: String, parentId: Long, onReady: (Long) -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val existing = tag.id != NEW_TAG_ID
+    val existing = tag.id > 0
     val replace: (Long) -> Unit = { newId ->
         onSet(newId, true)
         onSet(tag.id, false)
