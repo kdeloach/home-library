@@ -58,10 +58,10 @@ fun TagsField(tags: List<Tag>, onAdd: () -> Unit, onClick: (Tag) -> Unit, modifi
     }
 }
 
-/** A hint above an unsaved item's tags, when Claude had no guess or wasn't sure what it is. */
+/** A hint above an unsaved item's tags, when Claude had no guess what it is. */
 @Composable
-fun TypeHint(noGuess: Boolean, unsure: Boolean, modifier: Modifier = Modifier) {
-    val text = typePrompt(noGuess, unsure) ?: return
+fun TypeHint(noGuess: Boolean, modifier: Modifier = Modifier) {
+    val text = typePrompt(noGuess) ?: return
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,
@@ -70,9 +70,6 @@ fun TypeHint(noGuess: Boolean, unsure: Boolean, modifier: Modifier = Modifier) {
     )
 }
 
-/** Tag it movie or book if there's no guess; check the tags if Claude wasn't sure. */
-fun typePrompt(noGuess: Boolean, unsure: Boolean): String? = when {
-    noGuess -> "If this is a movie or a book, add the movie or book tag."
-    unsure -> "Claude isn’t sure what this is. Check its tags."
-    else -> null
-}
+/** Tag it movie or book if there's no guess. */
+fun typePrompt(noGuess: Boolean): String? =
+    if (noGuess) "If this is a movie or a book, add the movie or book tag." else null

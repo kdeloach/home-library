@@ -85,7 +85,11 @@ sealed interface ScanStatus {
         val suggestedTag: String? = null,
         /** Claude wasn't sure what type this is, so the user should check it. */
         val typeUnsure: Boolean = false,
-    ) : ScanStatus
+    ) : ScanStatus {
+        /** An unsaved scan whose barcode turned up nothing (no name at all): add it from a photo instead. */
+        val notFound: Boolean
+            get() = !saved && item.title == null && (lookup is LookupState.NotFound || lookup is LookupState.Failed)
+    }
     data class Failed(val message: String) : ScanStatus
     data object Cancelled : ScanStatus
 }
@@ -143,6 +147,8 @@ data class PhotoAdd(
     /** What TMDB or the book catalogs found for [matchedTitle]: its official cover is shown and saved. */
     val match: MetadataResult.Found? = null,
     val matchedTitle: String? = null,
+    /** The scan this photo stands in for (its barcode wasn't found); its barcode is saved with the item. */
+    val scanned: Item? = null,
 )
 
 /** Result of the "Test key" button in Settings. */
@@ -384,7 +390,8 @@ class LibraryViewModel(
     fun scanAnother(startScan: () -> Unit) {
         val scanned = _status.value as? ScanStatus.Scanned
         when {
-            scanned == null || !scanned.isNew -> startScan()
+            // Nothing was found for it, so there's nothing to save.
+            scanned == null || !scanned.isNew || scanned.notFound -> startScan()
             !scanned.saved -> saveScan { carried ->
                 _carriedTagIds.value = carried
                 startScan()
@@ -871,11 +878,13 @@ class LibraryViewModel(
     private val _photoAdd = MutableStateFlow<PhotoAdd?>(null)
     val photoAdd: StateFlow<PhotoAdd?> = _photoAdd.asStateFlow()
 
-    /** Starts adding an item from a camera photo at [uri] (also used for Retake). */
-    fun startPhotoAdd(uri: Uri) {
-        val previous = _photoAdd.value
-        // Retake keeps the tags already picked; a new item starts with carried tags.
-        _photoAdd.value = PhotoAdd(tags = previous?.tags ?: DraftTags(_carriedTagIds.value))
+    /**
+     * Starts adding an item from a camera photo at [uri] (also used for Retake).
+     * With [forScan], the photo replaces the current scan, whose barcode wasn't
+     * found, and keeps its barcode.
+     */
+    fun startPhotoAdd(uri: Uri, forScan: Boolean = false) {
+        val previous = beginPhotoAdd(forScan)
         viewModelScope.launch {
             previous?.photoPath?.let { tagPhotos.delete(it) }
             val path = tagPhotos.importItemPhoto(uri)
@@ -885,6 +894,22 @@ class LibraryViewModel(
                 identifyPhoto(path)
             }
         }
+    }
+
+    /** Opens a fresh photo add (see [startPhotoAdd]) and returns the one it replaces. */
+    internal fun beginPhotoAdd(forScan: Boolean): PhotoAdd? {
+        val previous = _photoAdd.value
+        val scanned = if (forScan) (_status.value as? ScanStatus.Scanned)?.takeIf { it.notFound }?.item else null
+        if (scanned != null) {
+            discardPreview()
+            _status.value = null
+        }
+        // Retake keeps the tags already picked; a new item starts with carried tags.
+        _photoAdd.value = PhotoAdd(
+            tags = previous?.tags ?: DraftTags(_carriedTagIds.value),
+            scanned = previous?.scanned ?: scanned,
+        )
+        return previous
     }
 
     /** Asks Claude what the photo at [path] shows. */
@@ -992,9 +1017,9 @@ class LibraryViewModel(
         val category = add.category ?: Category.Misc
         viewModelScope.launch {
             val item = Item(
-                barcode = "",
-                barcodeFormat = "",
-                barcodeType = "Photo",
+                barcode = add.scanned?.barcode.orEmpty(),
+                barcodeFormat = add.scanned?.barcodeFormat.orEmpty(),
+                barcodeType = add.scanned?.barcodeType ?: "Photo",
                 addedAt = clock(),
                 title = title.trim(),
                 author = author?.trim()?.ifBlank { null }.takeIf { category == Category.Book },

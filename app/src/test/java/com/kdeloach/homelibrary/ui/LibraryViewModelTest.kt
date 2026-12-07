@@ -325,6 +325,46 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun notFoundScan_photoInsteadKeepsTheBarcode() = kotlinx.coroutines.test.runTest(dispatcher) {
+        lookup.productResult = MetadataResult.NotFound("nope")
+        viewModel.setLookupOn(true)
+        viewModel.setAnthropicKey("good")
+        useClaude(null)
+        viewModel.onScanResult(scan)
+        assertTrue(scanned().notFound)
+
+        // Scan another doesn't save the empty scan.
+        var scannedAgain = false
+        viewModel.scanAnother { scannedAgain = true }
+        assertTrue(scannedAgain)
+        assertTrue(dao.items.value.isEmpty())
+
+        photos.suggestion = PhotoSuggestion("HDMI cable 2m")
+        viewModel.beginPhotoAdd(forScan = true)
+        assertNull(viewModel.status.value)
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        viewModel.savePhotoAdd("HDMI cable 2m", null, "") {}
+
+        val saved = dao.items.value.single()
+        assertEquals("HDMI cable 2m", saved.title)
+        assertEquals("883929140855", saved.barcode)
+        assertEquals("UPC-A", saved.barcodeFormat)
+        assertEquals("Product", saved.barcodeType)
+    }
+
+    @Test
+    fun photoNotForScan_hasNoBarcode() = kotlinx.coroutines.test.runTest(dispatcher) {
+        lookup.productResult = MetadataResult.NotFound("nope")
+        viewModel.setLookupOn(true)
+        useClaude(null)
+        viewModel.onScanResult(scan)
+        viewModel.beginPhotoAdd(forScan = false)
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        viewModel.savePhotoAdd("Lamp", null, "") {}
+        assertEquals("", dao.items.value.single().barcode)
+    }
+
+    @Test
     fun duplicateScan_isNotSavedTwice_andRetriesLookupWhenUntitled() {
         scanAndSave(scan)
         viewModel.setLookupOn(true)

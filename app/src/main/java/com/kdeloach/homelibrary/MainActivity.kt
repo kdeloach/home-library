@@ -125,15 +125,22 @@ private fun App(viewModel: LibraryViewModel) {
     }
     // Camera for adding items without a barcode.
     var photoUri by rememberSaveable { mutableStateOf<String?>(null) }
+    // True while the camera is open for a scanned barcode that wasn't found.
+    var photoForScan by rememberSaveable { mutableStateOf(false) }
     val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val uri = photoUri
         photoUri = null
-        if (saved && uri != null) viewModel.startPhotoAdd(Uri.parse(uri))
+        if (saved && uri != null) viewModel.startPhotoAdd(Uri.parse(uri), forScan = photoForScan)
+        photoForScan = false
     }
     val photo = {
         val uri = viewModel.newCameraUri()
         photoUri = uri.toString()
         takePhoto.launch(uri)
+    }
+    val photoForNotFoundScan = {
+        photoForScan = true
+        photo()
     }
 
     val scan = {
@@ -291,6 +298,7 @@ private fun App(viewModel: LibraryViewModel) {
                     onAddTag = { picking = true },
                     onTagClick = { editingScanTag = it },
                     onNotesChange = viewModel::setScanNotes,
+                    onTakePhoto = photoForNotFoundScan,
                 )
                 if (picking) {
                     TagPickerSheet(

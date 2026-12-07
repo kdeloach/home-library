@@ -146,7 +146,7 @@ fun PhotoAddContent(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    TypeHint(noGuess = add.category == null, unsure = add.typeUnsure)
+                    TypeHint(noGuess = add.category == null)
                 }
                 TagsField(tags, onAddTag, onTagClick)
                 OutlinedTextField(

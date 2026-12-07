@@ -55,7 +55,10 @@ fun ScanResultContent(
     onAddTag: () -> Unit = {},
     onTagClick: (Tag) -> Unit = {},
     onNotesChange: (notes: String) -> Unit = {},
+    onTakePhoto: () -> Unit = {},
 ) {
+    // A barcode nothing was found for: offer a photo instead of an empty add form.
+    val notFound = (status as? ScanStatus.Scanned)?.takeIf { it.notFound }
     Column(modifier = modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
             IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back to library") }
@@ -73,11 +76,12 @@ fun ScanResultContent(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 8.dp),
         ) {
-            when (status) {
-                is ScanStatus.Scanned -> {
+            when {
+                notFound != null -> NotFound(notFound)
+                status is ScanStatus.Scanned -> {
                     ScannedItem(status, canPickMatch, onPickMatch, onOpenSettings)
                     if (!status.saved && status.lookup != LookupState.InProgress) {
-                        TypeHint(noGuess = status.item.category == null, unsure = status.typeUnsure)
+                        TypeHint(noGuess = status.item.category == null)
                     }
                     TagsField(tags, onAddTag, onTagClick)
                     key(status.key) {
@@ -91,18 +95,28 @@ fun ScanResultContent(
                         )
                     }
                 }
-                is ScanStatus.Failed -> {
+                status is ScanStatus.Failed -> {
                     Chip("Scan failed", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
                     Text(status.message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
                 }
-                ScanStatus.Cancelled -> Text("Scan cancelled", style = MaterialTheme.typography.bodyLarge)
+                else -> Text("Scan cancelled", style = MaterialTheme.typography.bodyLarge)
             }
         }
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
-            if (status is ScanStatus.Scanned && !status.saved) {
+            if (notFound != null) {
+                Button(onClick = onTakePhoto, modifier = Modifier.fillMaxWidth()) {
+                    Icon(AppIcons.Camera, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Take a photo")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onScanAnother, modifier = Modifier.weight(1f)) { Text("Scan another") }
+                    TextButton(onClick = onBack, modifier = Modifier.weight(1f)) { Text("Discard") }
+                }
+            } else if (status is ScanStatus.Scanned && !status.saved) {
                 // Nothing is added to the library until one of the save buttons.
                 Button(onClick = onScanAnother, enabled = !status.saving, modifier = Modifier.fillMaxWidth()) {
                     Text("Save and scan another")
@@ -135,11 +149,9 @@ private fun ScannedItem(
     onOpenSettings: () -> Unit,
 ) {
     val item = status.item
-    if (!status.saved) {
-        Chip("Not in your library yet", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
-    } else if (status.isNew) {
+    if (status.saved && status.isNew) {
         Chip("Added to your library", Color(0xFFC4EED0), Color(0xFF0B3D1E))
-    } else {
+    } else if (status.saved) {
         Chip("Already in your library", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Cover(
@@ -194,6 +206,24 @@ private fun ScannedItem(
     }
 }
 
+/** The barcode wasn't found: what was scanned, why, and (below) the photo option. */
+@Composable
+private fun NotFound(status: ScanStatus.Scanned) {
+    val item = status.item
+    SelectionContainer { Text(item.barcode, style = MaterialTheme.typography.headlineSmall) }
+    Text(
+        "${item.barcodeFormat} · ${item.barcodeType}",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    when (val lookup = status.lookup) {
+        is LookupState.NotFound -> Note(lookup.message)
+        is LookupState.Failed -> Note(lookup.message, MaterialTheme.colorScheme.error)
+        else -> Unit
+    }
+    Note("Take a photo of it instead. The barcode is kept, so scanning it later finds the item.")
+}
+
 @Composable
 private fun Chip(text: String, container: Color, content: Color) {
     Surface(color = container, contentColor = content, shape = RoundedCornerShape(8.dp)) {
@@ -204,6 +234,25 @@ private fun Chip(text: String, container: Color, content: Color) {
 @Composable
 private fun Note(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = color, textAlign = TextAlign.Center)
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 860)
+@Composable
+private fun ScanNotFoundPreview() {
+    val item = Item(barcode = "0123456789012", barcodeFormat = "EAN-13", barcodeType = "Product", addedAt = 0)
+    HomeLibraryTheme {
+        ScanResultContent(
+            status = ScanStatus.Scanned(
+                item, isNew = true, LookupState.NotFound("This barcode isn't in the barcode database."), saved = false, key = -1,
+            ),
+            canPickMatch = false,
+            onPickMatch = {},
+            onOpenSettings = {},
+            onSave = {},
+            onScanAnother = {},
+            onBack = {},
+        )
+    }
 }
 
 @Preview(showBackground = true, widthDp = 412, heightDp = 860)
