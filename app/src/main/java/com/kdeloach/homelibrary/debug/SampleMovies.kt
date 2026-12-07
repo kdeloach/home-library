@@ -3,8 +3,6 @@ package com.kdeloach.homelibrary.debug
 /** Barcode prefix that marks sample items, so they can be removed together. */
 const val SAMPLE_BARCODE_PREFIX = "SAMPLE-"
 
-fun sampleBarcode(index: Int): String = SAMPLE_BARCODE_PREFIX + (index + 1).toString().padStart(3, '0')
-
 /**
  * Test fixture for the developer options: 250 widely acclaimed films (title and
  * release year). Artwork isn't included; it's looked up on TMDB as covers come

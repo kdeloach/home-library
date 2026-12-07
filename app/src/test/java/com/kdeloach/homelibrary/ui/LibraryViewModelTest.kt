@@ -10,6 +10,7 @@ import com.kdeloach.homelibrary.data.ItemTag
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.debug.SampleSet
 import com.kdeloach.homelibrary.metadata.ArtworkResult
 import com.kdeloach.homelibrary.metadata.CoverStore
 import com.kdeloach.homelibrary.metadata.MetadataLookup
@@ -568,13 +569,32 @@ class LibraryViewModelTest {
 
     @Test
     fun sampleMovies_addOnceAndRemove() {
-        viewModel.addSampleMovies()
-        viewModel.addSampleMovies()
+        viewModel.addSamples(SampleSet.Movies)
+        viewModel.addSamples(SampleSet.Movies)
         assertEquals(250, dao.items.value.size)
         assertTrue(dao.items.value.all { it.barcode.startsWith("SAMPLE-") && it.title != null })
 
+        viewModel.addSamples(SampleSet.Books)
+        viewModel.addSamples(SampleSet.ComputerParts)
+        // Adding movies again doesn't touch the other sets.
+        viewModel.addSamples(SampleSet.Movies)
+        val books = dao.items.value.filter { it.category == "book" }
+        assertEquals(SampleSet.Books.items.size, books.size)
+        assertEquals("Frank Herbert", books.single { it.title == "Dune" }.author)
+        assertEquals(250 + SampleSet.Books.items.size + SampleSet.ComputerParts.items.size, dao.items.value.size)
+
+        // Computer parts are tagged Computer parts › their kind.
+        val parent = tagNamed("Computer parts")
+        val gpu = tagNamed("Graphics card")
+        assertEquals(parent.id, gpu.parentId)
+        val card = dao.items.value.single { it.title == "NVIDIA GeForce RTX 4070" }
+        assertTrue(ItemTag(card.id, gpu.id) in tagDao.links.value)
+        assertEquals("misc", card.category)
+        val dune = books.single { it.title == "Dune" }
+        assertTrue(ItemTag(dune.id, tagNamed("book").id) in tagDao.links.value)
+
         scanAndSave(scan)
-        viewModel.removeSampleMovies()
+        viewModel.removeSamples()
         assertEquals(listOf("883929140855"), dao.items.value.map { it.barcode })
     }
 

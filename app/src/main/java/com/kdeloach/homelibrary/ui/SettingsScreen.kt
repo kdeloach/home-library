@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.kdeloach.homelibrary.debug.SampleSet
 import com.kdeloach.homelibrary.settings.MetadataSettings
 import kotlinx.coroutines.flow.drop
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
@@ -49,8 +50,8 @@ fun SettingsContent(
     onClearDebugLog: () -> Unit,
     onBack: () -> Unit,
     showDeveloperOptions: Boolean = false,
-    onAddSampleMovies: () -> Unit = {},
-    onRemoveSampleMovies: () -> Unit = {},
+    onAddSamples: (SampleSet) -> Unit = {},
+    onRemoveSamples: () -> Unit = {},
     modifier: Modifier = Modifier,
     anthropicKeyCheck: KeyCheck? = null,
     onAnthropicKeyChange: (String) -> Unit = {},
@@ -187,15 +188,21 @@ fun SettingsContent(
 
             Text("Developer", style = MaterialTheme.typography.titleSmall)
             Text(
-                "Fill the library with 250 well-known films for testing. Covers are found on TMDB as " +
-                    "they scroll into view, so online lookup needs to be on with a key.",
+                "Fill the library with sample items for testing. Movie and book covers are found " +
+                    "as they scroll into view, so online lookup needs to be on (with a TMDB key for movies). " +
+                    "Household objects and computer parts are tagged by room or kind.",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Row {
-                OutlinedButton(onClick = onAddSampleMovies) { Text("Add sample movies") }
-                Spacer(Modifier.width(12.dp))
-                TextButton(onClick = onRemoveSampleMovies) { Text("Remove samples") }
+            for (pair in SampleSet.entries.chunked(2)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (set in pair) {
+                        OutlinedButton(onClick = { onAddSamples(set) }, modifier = Modifier.weight(1f)) {
+                            Text(set.label.replaceFirstChar { it.uppercase() }, maxLines = 1)
+                        }
+                    }
+                }
             }
+            TextButton(onClick = onRemoveSamples) { Text("Remove all samples") }
         }
 
         HorizontalDivider()

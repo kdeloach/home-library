@@ -14,7 +14,19 @@ class SampleMoviesTest {
 
     @Test
     fun barcodesArePrefixedAndPadded() {
-        assertEquals("SAMPLE-001", sampleBarcode(0))
-        assertEquals("SAMPLE-250", sampleBarcode(249))
+        assertEquals("SAMPLE-001", SampleSet.Movies.barcode(0))
+        assertEquals("SAMPLE-250", SampleSet.Movies.barcode(249))
+        assertEquals("SAMPLE-B001", SampleSet.Books.barcode(0))
+    }
+
+    @Test
+    fun otherSets_haveUniqueTitlesAndKinds() {
+        for (set in listOf(SampleSet.Books, SampleSet.Household, SampleSet.ComputerParts)) {
+            assertTrue(set.items.size >= 50)
+            assertEquals(set.items.size, set.items.map { it.title }.toSet().size)
+        }
+        assertTrue(SampleSet.Books.items.all { it.author != null && it.year != null })
+        assertTrue(SampleSet.Household.items.all { it.subTag != null })
+        assertTrue(SampleSet.ComputerParts.items.all { it.subTag != null })
     }
 }

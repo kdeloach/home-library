@@ -24,7 +24,7 @@
 - Android's regex engine (ICU) is stricter than desktop Java's. Escape `[`, `]`, `{` and `}` in patterns; JVM unit tests won't catch this.
 
 ## Test data
-- Debug builds show Settings > Developer, which adds/removes 250 sample films from the fixture in `debug/SampleMovies.kt`. Sample barcodes start with `SAMPLE-`.
+- Debug builds show Settings > Developer, which adds sample movies (250, `debug/SampleMovies.kt`), books, household objects or computer parts (`debug/SampleItems.kt`, `SampleSet`) and removes them all. Sample barcodes start with `SAMPLE-` (then `B`, `H` or `C` for the non-movie sets). Movies and books get their reserved tag and their covers lazily (books via `searchBook`); household and computer-part items are tagged `Household` / `Computer parts` with a sub-tag per room or kind.
 - On the item page, tapping the artwork opens it full screen (`FullImageDialog`); a long press offers "Change artwork". In library lists, a long press on an item offers Delete.
 - Artwork is fetched lazily as covers scroll into view (`LibraryViewModel.ensureArtwork`), never in bulk at startup.
 

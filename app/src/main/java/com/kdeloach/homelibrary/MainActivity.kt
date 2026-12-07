@@ -492,13 +492,13 @@ private fun SettingsRoute(viewModel: LibraryViewModel, onBack: () -> Unit, modif
         onAnthropicKeyChange = viewModel::setAnthropicKey,
         onCheckAnthropicKey = viewModel::checkAnthropicKey,
         showDeveloperOptions = BuildConfig.DEBUG,
-        onAddSampleMovies = {
-            viewModel.addSampleMovies()
-            Toast.makeText(context, "Adding sample movies\u2026", Toast.LENGTH_SHORT).show()
+        onAddSamples = { set ->
+            viewModel.addSamples(set)
+            Toast.makeText(context, "Adding sample ${set.label}\u2026", Toast.LENGTH_SHORT).show()
         },
-        onRemoveSampleMovies = {
-            viewModel.removeSampleMovies()
-            Toast.makeText(context, "Removing sample movies\u2026", Toast.LENGTH_SHORT).show()
+        onRemoveSamples = {
+            viewModel.removeSamples()
+            Toast.makeText(context, "Removing samples\u2026", Toast.LENGTH_SHORT).show()
         },
         modifier = modifier,
     )

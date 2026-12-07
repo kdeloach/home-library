@@ -49,8 +49,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import com.kdeloach.homelibrary.debug.SAMPLE_BARCODE_PREFIX
-import com.kdeloach.homelibrary.debug.SampleMovies
-import com.kdeloach.homelibrary.debug.sampleBarcode
+import com.kdeloach.homelibrary.debug.SampleSet
 
 /** Progress of the online title/cover lookup for a scanned item. */
 sealed interface LookupState {
@@ -551,7 +550,8 @@ class LibraryViewModel(
         val needsDownload = needsLocalCopy(item.boxArtUrl, item.boxArtPath) || needsLocalCopy(item.coverUrl, item.coverPath)
         val current = settings.value
         val needsSearch = item.title != null && item.tmdbId == null && item.coverUrl == null &&
-            item.boxArtUrl == null && item.coverPath == null && item.kind == Category.Movie && current.lookupEnabled && item.id !in artworkSearched
+            item.boxArtUrl == null && item.coverPath == null && item.kind != Category.Misc &&
+            current.lookupEnabledFor(item.kind) && item.id !in artworkSearched
         if (!needsDownload && !needsSearch) return
 
         artworkInFlight += item.id
@@ -584,15 +584,25 @@ class LibraryViewModel(
 
     private suspend fun findArtworkByTitle(item: Item, tmdbKey: String) {
         val title = item.title ?: return
-        when (val found = metadataLookup.lookupTitle(title, item.year, tmdbKey)) {
+        val result = if (item.kind == Category.Book) {
+            metadataLookup.searchBook(listOfNotNull(title, item.author).joinToString(" "))
+        } else {
+            metadataLookup.lookupTitle(title, item.year, tmdbKey)
+        }
+        when (val found = result) {
             is MetadataResult.Found -> {
-                val poster = found.coverUrl?.let { coverStore.save(posterFileName(item.id), it) }
+                // Book covers fall back to the next source if one won't download.
+                val saved = saveFirstCover(posterFileName(item.id), found)
+                val isBook = item.kind == Category.Book
                 updateFresh(item.id) {
                     it.copy(
-                        title = found.title,
+                        // A book search's title can differ (subtitles, editions): keep the one given.
+                        title = if (isBook) it.title else found.title,
                         year = found.year ?: it.year,
-                        coverUrl = found.coverUrl,
-                        coverPath = poster,
+                        author = it.author ?: found.author,
+                        // A TMDB poster that didn't download is retried later; a book cover isn't.
+                        coverUrl = saved?.first ?: found.coverUrl.takeUnless { isBook },
+                        coverPath = saved?.second,
                         tmdbId = found.tmdbId,
                         tmdbType = found.tmdbType,
                     ).withDetails(found.details)
@@ -612,33 +622,50 @@ class LibraryViewModel(
         }
     }
 
-    /** Developer option: fills the library with well-known films for testing. */
-    fun addSampleMovies() {
+    /**
+     * Developer option: fills the library with the [set] fixture for testing
+     * (each item once). Movies and books get the movie/book tag; other items a
+     * tag for the set with a sub-tag per kind.
+     */
+    fun addSamples(set: SampleSet) {
         viewModelScope.launch {
             val now = clock()
-            val existing = dao.itemsWithBarcodePrefix(SAMPLE_BARCODE_PREFIX).map { it.barcode }.toSet()
-            val samples = SampleMovies.all.mapIndexedNotNull { index, (title, year) ->
-                val barcode = sampleBarcode(index)
+            val prefix = SAMPLE_BARCODE_PREFIX + set.code
+            val existing = dao.itemsWithBarcodePrefix(prefix).map { it.barcode }.toSet()
+            val items = set.items
+            val samples = items.mapIndexedNotNull { index, sample ->
+                val barcode = set.barcode(index)
                 if (barcode in existing) {
                     null
                 } else {
                     // Earlier entries count as newer, so the list keeps its order when sorted by date added.
                     Item(
-                        barcode = barcode, barcodeFormat = "Sample", barcodeType = "Movie",
-                        addedAt = now - index, title = title, year = year, category = Category.Movie.key,
+                        barcode = barcode, barcodeFormat = "Sample", barcodeType = set.category.label,
+                        addedAt = now - index, title = sample.title, year = sample.year, author = sample.author,
+                        category = set.category.key,
                     )
                 }
             }
             dao.insertAll(samples)
-            reservedTag(Category.Movie)?.let { movie ->
-                dao.itemsWithBarcodePrefix(SAMPLE_BARCODE_PREFIX).forEach { tagDao.addLink(it.id, movie.id) }
+            val byBarcode = items.indices.associateBy { set.barcode(it) }
+            val parentId = set.tag?.let { ensureTag(it) }
+            val subTagIds = mutableMapOf<String, Long>()
+            val reservedId = reservedTag(set.category)?.id
+            for (item in dao.itemsWithBarcodePrefix(prefix)) {
+                // Movie samples' prefix also matches the other sets' barcodes.
+                val sample = byBarcode[item.barcode]?.let { items[it] } ?: continue
+                val tagId = reservedId
+                    ?: sample.subTag?.let { sub -> subTagIds.getOrPut(sub) { ensureTag(sub, parentId) } }
+                    ?: parentId
+                    ?: continue
+                tagDao.addLink(item.id, tagId)
             }
-            DebugLog.d("Added ${samples.size} sample movies")
+            DebugLog.d("Added ${samples.size} sample ${set.label}")
         }
     }
 
-    /** Developer option: removes the sample movies and their artwork. */
-    fun removeSampleMovies() {
+    /** Developer option: removes every sample item and its artwork. */
+    fun removeSamples() {
         viewModelScope.launch {
             val samples = dao.itemsWithBarcodePrefix(SAMPLE_BARCODE_PREFIX)
             for (item in samples) {
@@ -647,7 +674,7 @@ class LibraryViewModel(
                 item.coverPath?.let { coverStore.delete(it) }
                 item.boxArtPath?.let { coverStore.delete(it) }
             }
-            DebugLog.d("Removed ${samples.size} sample movies")
+            DebugLog.d("Removed ${samples.size} sample items")
         }
     }
 
