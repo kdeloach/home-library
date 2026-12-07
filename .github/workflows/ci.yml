@@ -6,6 +6,8 @@ on:
     paths-ignore: ['**.md', 'LICENSE']
   pull_request:
     paths-ignore: ['**.md', 'LICENSE']
+  # A "Run workflow" button on the Actions page, for when a push doesn't start a run.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
