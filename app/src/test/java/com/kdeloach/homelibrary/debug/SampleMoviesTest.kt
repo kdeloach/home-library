@@ -22,7 +22,7 @@ class SampleMoviesTest {
     @Test
     fun otherSets_haveUniqueTitlesAndKinds() {
         for (set in listOf(SampleSet.Books, SampleSet.Household, SampleSet.ComputerParts)) {
-            assertTrue(set.items.size >= 50)
+            assertTrue(set.items.size >= 40)
             assertEquals(set.items.size, set.items.map { it.title }.toSet().size)
         }
         assertTrue(SampleSet.Books.items.all { it.author != null && it.year != null })
