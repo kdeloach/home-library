@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -31,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -38,11 +40,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.data.Tag
+import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 import kotlinx.coroutines.flow.drop
 
 /** Full-screen details for one item: artwork, tags, notes and actions. */
@@ -123,7 +131,8 @@ fun ItemContent(
                 Spacer(Modifier.width(16.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(item.title ?: item.barcode, style = MaterialTheme.typography.headlineSmall)
-                    item.author?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+                    // Author for books, director (or a show's creators) for movies.
+                    (item.author ?: item.director)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                     listOfNotNull(
                         item.year?.toString(),
                         when {
@@ -132,8 +141,17 @@ fun ItemContent(
                             item.tmdbType == "tv" -> "TV series"
                             else -> null
                         },
+                        item.runtimeMinutes?.let(::formatRuntime),
+                        item.pageCount?.let { "$it pages" },
                     ).takeIf { it.isNotEmpty() }?.let {
                         Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+                    }
+                    listOfNotNull(item.publisher, item.genres).takeIf { it.isNotEmpty() }?.let {
+                        Text(
+                            it.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     Spacer(Modifier.size(4.dp))
                     // Items added from a photo have no barcode.
@@ -152,6 +170,17 @@ fun ItemContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+
+            item.overview?.let { Summary(it) }
+            item.cast?.let { cast ->
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append("Starring ") }
+                        append(cast)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
 
             SectionLabel("Tags")
@@ -175,6 +204,56 @@ fun ItemContent(
                 onDelete()
             },
             onDismiss = { confirmDelete = false },
+        )
+    }
+}
+
+/** The plot summary or book description, cut to a few lines with More/Less when long. */
+@Composable
+private fun Summary(text: String) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var overflows by remember { mutableStateOf(false) }
+    Column {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = if (expanded) Int.MAX_VALUE else 3,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow },
+        )
+        if (overflows || expanded) {
+            Text(
+                if (expanded) "Less" else "More",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable { expanded = !expanded }.padding(vertical = 6.dp),
+            )
+        }
+    }
+}
+
+/** "2 h 16 min", or "47 min" under an hour. */
+fun formatRuntime(minutes: Int): String =
+    if (minutes < 60) "$minutes min" else "${minutes / 60} h" + (minutes % 60).let { if (it == 0) "" else " $it min" }
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 800)
+@Composable
+private fun ItemDetailsPreview() {
+    HomeLibraryTheme {
+        ItemContent(
+            item = Item(
+                barcode = "883929140855", barcodeFormat = "UPC-A", barcodeType = "Product", addedAt = 0,
+                title = "The Matrix", year = 1999, tmdbId = 603, tmdbType = "movie", category = "movie",
+                director = "Lana Wachowski, Lilly Wachowski",
+                cast = "Keanu Reeves, Laurence Fishburne, Carrie-Anne Moss, Hugo Weaving",
+                genres = "Action, Science Fiction", runtimeMinutes = 136,
+                overview = "A hacker learns that the world he lives in is a simulation run by machines, " +
+                    "and joins the rebels fighting them. Set in a bleak future, it follows Neo as he " +
+                    "discovers what the Matrix is and what he can do inside it.",
+            ),
+            tags = listOf(Tag(id = 1, name = "movie", reserved = "movie", createdAt = 0)),
+            canChooseArtwork = true,
+            onBack = {}, onAddTag = {}, onTagClick = {}, onNotesChange = {}, onChooseArtwork = {}, onDelete = {},
         )
     }
 }

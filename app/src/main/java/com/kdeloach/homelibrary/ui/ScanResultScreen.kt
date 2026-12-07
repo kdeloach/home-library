@@ -152,7 +152,7 @@ private fun ScannedItem(
     )
     if (item.title != null) {
         Text(titleWithYear(item), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-        item.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
+        (item.author ?: item.director)?.let { Text(it, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
         SelectionContainer {
             Text(
                 listOfNotNull(
