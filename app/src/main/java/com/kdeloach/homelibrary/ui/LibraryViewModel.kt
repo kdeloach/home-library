@@ -916,11 +916,12 @@ class LibraryViewModel(
     internal suspend fun identifyPhoto(path: String) {
         val key = settings.value.anthropicKey
         val tags = _photoAdd.value?.tags ?: DraftTags(_carriedTagIds.value)
+        val scanned = _photoAdd.value?.scanned
         if (key.isBlank()) {
-            _photoAdd.value = PhotoAdd(path, PhotoAddState.NoKey, tags = tags)
+            _photoAdd.value = PhotoAdd(path, PhotoAddState.NoKey, tags = tags, scanned = scanned)
             return
         }
-        _photoAdd.value = PhotoAdd(path, tags = tags)
+        _photoAdd.value = PhotoAdd(path, tags = tags, scanned = scanned)
         val state = try {
             photoIdentifier.identify(path, key, tagNames())?.let { PhotoAddState.Suggested(it) } ?: PhotoAddState.NotFound
         } catch (e: IdentifyException) {
