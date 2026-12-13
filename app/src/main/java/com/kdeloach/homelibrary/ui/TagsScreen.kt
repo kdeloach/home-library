@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -74,9 +76,9 @@ import java.io.File
 fun TagsListContent(
     tags: List<TagWithCount>,
     onOpen: (Tag) -> Unit,
-    /** The + menu's "New tag": scans a code for the new tag (see [naming]). */
+    /** The header's "New tag" button: scans a code for the new tag (see [naming]). */
     onAdd: () -> Unit,
-    /** The + menu's scan and photo actions, the same as on the other tabs. */
+    /** The + menu's scan and photo actions for adding items, the same as on the other tabs. */
     onScanClick: () -> Unit,
     onPhotoClick: () -> Unit,
     /** Asking for the new tag's name; [newTagCode] is the code scanned for it, if any. */
@@ -107,6 +109,11 @@ fun TagsListContent(
                 modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp),
             ) {
                 Text("Tags", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                FilledTonalButton(onClick = onAdd, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+                    Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                    Text("New tag")
+                }
                 IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, contentDescription = "Settings") }
             }
             TextField(
@@ -130,7 +137,7 @@ fun TagsListContent(
             )
             when {
                 tags.isEmpty() -> CenteredMessage(
-                    "No tags yet. Tags group items, for example the box or shelf they're stored in. Tap + to create one.",
+                    "No tags yet. Tags group items, for example the box or shelf they're stored in. Tap New tag to create one.",
                 )
                 shown.isEmpty() -> CenteredMessage("No tags match “$queryText”.")
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
@@ -144,7 +151,6 @@ fun TagsListContent(
         AddButton(
             onScanClick = onScanClick,
             onPhotoClick = onPhotoClick,
-            onNewTagClick = onAdd,
             modifier = Modifier.align(Alignment.BottomEnd),
         )
     }
