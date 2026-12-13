@@ -11,7 +11,7 @@ import androidx.room3.PrimaryKey
  * notes and photo. Tags can nest: [parentId] is the parent tag, null at top level.
  * Names are plain labels, unique (ignoring case) among siblings.
  */
-@Entity(tableName = "tags", indices = [Index("parentId")])
+@Entity(tableName = "tags", indices = [Index("parentId"), Index("code")])
 data class Tag(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
@@ -22,6 +22,8 @@ data class Tag(
     /** Absolute path of the tag's photo in app storage, if any. */
     val photoPath: String? = null,
     val createdAt: Long,
+    /** A QR code or barcode (its raw value) stuck on the box or shelf; scanning it opens the tag. */
+    val code: String? = null,
 )
 
 /** Links an item to a tag (many-to-many). Removed automatically when either side is deleted. */

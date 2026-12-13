@@ -90,6 +90,7 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
     override suspend fun getTag(id: Long): Tag? = tags.value.firstOrNull { it.id == id }
     override suspend fun findByName(name: String): Tag? = tags.value.firstOrNull { it.name.equals(name, ignoreCase = true) }
     override suspend fun findReserved(key: String): Tag? = tags.value.firstOrNull { it.reserved == key }
+    override suspend fun findByCode(code: String): Tag? = tags.value.firstOrNull { it.code == code }
     override suspend fun findChild(name: String, parentId: Long?): Tag? =
         tags.value.firstOrNull { it.parentId == parentId && it.name.equals(name, ignoreCase = true) }
     override fun observeTagsForItem(itemId: Long): Flow<List<Tag>> = combine(tags, links) { tags, links ->
@@ -829,6 +830,52 @@ class LibraryViewModelTest {
         assertTrue(tagDao.links.value.isEmpty())
         assertEquals(1, dao.items.value.size)
         assertEquals(listOf("/tag-photos/1.jpg"), tagPhotos.deleted)
+    }
+
+    @Test
+    fun scan_opensATagByItsCode_andAnItemAlreadyInTheLibrary() {
+        val qr = ScanResult.Success("https://example.com/box/3", "QR code", "URL")
+        viewModel.createTag("Box 3")
+        val box = tagNamed("box 3")
+        var problem: String? = "not called"
+        viewModel.linkTagCode(box.id, qr) { problem = it }
+        assertNull(problem)
+        assertEquals(qr.rawValue, tagNamed("box 3").code)
+
+        val targets = mutableListOf<ScanTarget>()
+        viewModel.onScanResult(qr) { targets += it }
+        assertEquals(listOf<ScanTarget>(ScanTarget.OpenTag(box.id)), targets)
+
+        // A new code goes to the scan screen; once saved with a title, scanning it opens the item.
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        useClaude()
+        viewModel.onScanResult(scan) { targets += it }
+        viewModel.saveScan()
+        viewModel.onScanResult(scan) { targets += it }
+        val id = dao.items.value.single().id
+        assertEquals(listOf(ScanTarget.OpenTag(box.id), ScanTarget.Screen, ScanTarget.OpenItem(id)), targets)
+    }
+
+    @Test
+    fun linkTagCode_refusesACodeInUse() {
+        scanAndSave(scan)
+        viewModel.createTag("Box 1")
+        viewModel.createTag("Box 2")
+        val problems = mutableListOf<String?>()
+        // An item's barcode.
+        viewModel.linkTagCode(tagNamed("box 1").id, scan) { problems += it }
+        val qr = ScanResult.Success("BOX", "QR code", "Text")
+        viewModel.linkTagCode(tagNamed("box 1").id, qr) { problems += it }
+        // Another tag's code.
+        viewModel.linkTagCode(tagNamed("box 2").id, qr) { problems += it }
+        assertTrue(problems[0]!!.contains("in your library"))
+        assertNull(problems[1])
+        assertTrue(problems[2]!!.contains("box 1"))
+        assertNull(tagNamed("box 2").code)
+
+        viewModel.unlinkTagCode(tagNamed("box 1").id)
+        assertNull(tagNamed("box 1").code)
     }
 
     @Test

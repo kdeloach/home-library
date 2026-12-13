@@ -94,6 +94,13 @@ sealed interface ScanStatus {
     data object Cancelled : ScanStatus
 }
 
+/** Where a scan leads: the scan screen, or straight to something already in the library. */
+sealed interface ScanTarget {
+    data object Screen : ScanTarget
+    data class OpenItem(val id: Long) : ScanTarget
+    data class OpenTag(val id: Long) : ScanTarget
+}
+
 /** State of the "choose the right match" screen. */
 data class MatchPicker(
     val item: Item,
@@ -899,13 +906,65 @@ class LibraryViewModel(
     }
 
     /** Handles a barcode scan. */
-    fun onScanResult(result: ScanResult) {
+    /**
+     * Handles a barcode or QR code scan, then tells [onTarget] where to go: a
+     * tag whose code it is, an item already in the library (with a title), or
+     * the scan screen. Not called for a cancelled scan.
+     */
+    fun onScanResult(result: ScanResult, onTarget: (ScanTarget) -> Unit = {}) {
         DebugLog.d("Scan result: $result")
         if (result !is ScanResult.Cancelled) discardPreview()
         when (result) {
-            is ScanResult.Success -> viewModelScope.launch { previewAndLookUp(result) }
-            is ScanResult.Failure -> _status.value = ScanStatus.Failed(result.message)
+            is ScanResult.Success -> viewModelScope.launch { onTarget(previewAndLookUp(result)) }
+            is ScanResult.Failure -> {
+                _status.value = ScanStatus.Failed(result.message)
+                onTarget(ScanTarget.Screen)
+            }
             ScanResult.Cancelled -> _status.value = ScanStatus.Cancelled
+        }
+    }
+
+    /**
+     * Links the scanned code to tag [tagId], so scanning it later opens the tag.
+     * Reports a problem to [onResult] (null when linked), e.g. if the code
+     * already belongs to an item or another tag.
+     */
+    fun linkTagCode(tagId: Long, result: ScanResult, onResult: (problem: String?) -> Unit) {
+        val code = when (result) {
+            is ScanResult.Success -> result.rawValue
+            is ScanResult.Failure -> return onResult(result.message)
+            ScanResult.Cancelled -> return
+        }
+        viewModelScope.launch {
+            val problem = try {
+                val tag = tagDao.getTag(tagId)
+                val otherTag = tagDao.findByCode(code)?.takeIf { it.id != tagId }
+                val item = dao.findByBarcode(code)
+                when {
+                    tag == null -> "That tag no longer exists."
+                    otherTag != null -> "That code is already linked to the tag “${otherTag.name}”."
+                    item != null -> "That code belongs to “${item.title ?: item.barcode}” in your library."
+                    else -> {
+                        tagDao.update(tag.copy(code = code))
+                        null
+                    }
+                }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't link a code to tag $tagId", e)
+                "Couldn't link the code: ${e.localizedMessage}"
+            }
+            onResult(problem)
+        }
+    }
+
+    /** Unlinks tag [tagId]'s code. */
+    fun unlinkTagCode(tagId: Long) {
+        viewModelScope.launch {
+            try {
+                tagDao.getTag(tagId)?.let { tagDao.update(it.copy(code = null)) }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't unlink tag $tagId's code", e)
+            }
         }
     }
 
@@ -1184,24 +1243,31 @@ class LibraryViewModel(
     }
 
     /** Shows what was scanned. A new item is only a preview until it's saved. */
-    private suspend fun previewAndLookUp(result: ScanResult.Success) {
-        val existing = try {
-            dao.findByBarcode(result.rawValue)
+    private suspend fun previewAndLookUp(result: ScanResult.Success): ScanTarget {
+        val (tag, existing) = try {
+            tagDao.findByCode(result.rawValue) to dao.findByBarcode(result.rawValue)
         } catch (e: Exception) {
             _status.value = ScanStatus.Failed("Couldn't check your library: ${e.localizedMessage ?: e::class.simpleName}")
-            return
+            return ScanTarget.Screen
         }
+        // A code stuck on a box or shelf: open its tag.
+        if (tag != null) return ScanTarget.OpenTag(tag.id)
         val current = settings.value
         if (existing != null) {
             when {
-                existing.title != null -> _status.value = ScanStatus.Scanned(existing, false, LookupState.Done())
+                // Already in the library: open it.
+                existing.title != null -> {
+                    _status.value = ScanStatus.Scanned(existing, false, LookupState.Done())
+                    return ScanTarget.OpenItem(existing.id)
+                }
+                // Untitled (never identified): the scan screen tries again.
                 !current.lookupOn -> _status.value = ScanStatus.Scanned(existing, false, LookupState.Disabled)
                 else -> {
                     _status.value = ScanStatus.Scanned(existing, false, LookupState.InProgress)
-                    identifyBarcode(existing, existing.id)
+                    viewModelScope.launch { identifyBarcode(existing, existing.id) }
                 }
             }
-            return
+            return ScanTarget.Screen
         }
         // The type stays unset until Claude or the user says what this is.
         val draft = Item(
@@ -1219,7 +1285,8 @@ class LibraryViewModel(
             draftTags = DraftTags(_carriedTagIds.value),
             key = key,
         )
-        if (current.lookupOn) identifyBarcode(draft, key)
+        if (current.lookupOn) viewModelScope.launch { identifyBarcode(draft, key) }
+        return ScanTarget.Screen
     }
 
     /** Works out what a barcode is (the barcode database, then Claude's guess), then looks it up. */

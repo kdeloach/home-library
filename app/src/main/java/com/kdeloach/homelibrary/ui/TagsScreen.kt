@@ -35,7 +35,9 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -223,6 +225,9 @@ fun TagDetailContent(
     onChoosePhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
     onNotesChange: (String) -> Unit,
+    /** Scans a QR code or barcode to link to this tag (replacing any linked one). */
+    onScanCode: () -> Unit = {},
+    onRemoveCode: () -> Unit = {},
     onItemClick: (Item) -> Unit,
     modifier: Modifier = Modifier,
     onItemShown: (Item) -> Unit = {},
@@ -232,6 +237,7 @@ fun TagDetailContent(
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var addingSubTag by rememberSaveable { mutableStateOf(false) }
     var photoMenu by rememberSaveable { mutableStateOf(false) }
+    var codeMenu by rememberSaveable { mutableStateOf(false) }
     val notes = rememberTextFieldState(initialText = tag.notes.orEmpty())
     SaveWhenEdited(notes, onNotesChange)
 
@@ -245,6 +251,34 @@ fun TagDetailContent(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            // Link a code stuck on the box or shelf; once linked, a menu to replace or remove it.
+            Box {
+                IconButton(onClick = { if (tag.code == null) onScanCode() else codeMenu = true }) {
+                    Icon(
+                        AppIcons.QrCode,
+                        contentDescription = if (tag.code == null) "Link a code" else "Linked code",
+                        tint = if (tag.code == null) LocalContentColor.current else MaterialTheme.colorScheme.primary,
+                    )
+                }
+                DropdownMenu(expanded = codeMenu, onDismissRequest = { codeMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Scan a new code") },
+                        leadingIcon = { Icon(AppIcons.QrCode, contentDescription = null) },
+                        onClick = {
+                            codeMenu = false
+                            onScanCode()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Remove code") },
+                        leadingIcon = { Icon(AppIcons.Delete, contentDescription = null) },
+                        onClick = {
+                            codeMenu = false
+                            onRemoveCode()
+                        },
+                    )
+                }
+            }
             // The reserved movie and book tags can't be renamed or deleted.
             if (tag.reserved == null) {
                 IconButton(onClick = {
@@ -299,6 +333,7 @@ fun TagDetailContent(
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
+                    if (tag.code != null) CodeBadge()
                     SectionLabel("Sub-tags")
                     SubTagChips(subTags, onOpenTag, onAdd = { addingSubTag = true })
                     SectionLabel("Notes")
@@ -380,6 +415,23 @@ fun TagDetailContent(
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Shows that a code is linked: scanning it opens this tag. */
+@Composable
+private fun CodeBadge() {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.padding(top = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Icon(AppIcons.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Code linked · scanning it opens this tag", style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 
@@ -506,7 +558,7 @@ private fun TagDetailPreview() {
     }
     HomeLibraryTheme {
         TagDetailContent(
-            tag = Tag(id = 1, name = "Movies", notes = "Living room shelf", createdAt = 0),
+            tag = Tag(id = 1, name = "box 3", notes = "Garage, top shelf", createdAt = 0, code = "BOX-3"),
             items = items,
             subTags = listOf(
                 TagWithCount(Tag(id = 2, name = "Fiction", parentId = 1, createdAt = 0), 3),

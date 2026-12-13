@@ -4,11 +4,14 @@ import android.content.Context
 import androidx.room3.Database
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
+import androidx.room3.migration.Migration
+import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.AndroidSQLiteDriver
+import androidx.sqlite.execSQL
 
-// During development a schema change wipes the database (no migrations).
-// Before the first public release, export schemas and write migrations.
-@Database(entities = [Item::class, Tag::class, ItemTag::class], version = 10, exportSchema = false)
+// A schema change with no migration wipes the database. From version 10 on,
+// changes come with a migration so the library is kept.
+@Database(entities = [Item::class, Tag::class, ItemTag::class], version = 11, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
     abstract fun tagDao(): TagDao
@@ -18,7 +21,16 @@ abstract class AppDatabase : RoomDatabase() {
             Room.databaseBuilder<AppDatabase>(context.applicationContext, "home-library.db")
                 // Use the platform's SQLite rather than bundling a copy.
                 .setDriver(AndroidSQLiteDriver())
+                .addMigrations(MIGRATION_10_11)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
+
+        /** Tags can have a linked code ([Tag.code]). */
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE tags ADD COLUMN code TEXT")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_tags_code ON tags (code)")
+            }
+        }
     }
 }

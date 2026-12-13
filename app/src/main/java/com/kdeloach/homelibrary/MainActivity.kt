@@ -54,6 +54,7 @@ import com.kdeloach.homelibrary.ui.MatchPickerContent
 import com.kdeloach.homelibrary.ui.PhotoAddContent
 import com.kdeloach.homelibrary.ui.ScanResultContent
 import com.kdeloach.homelibrary.ui.ScanStatus
+import com.kdeloach.homelibrary.ui.ScanTarget
 import kotlinx.coroutines.flow.flowOf
 import com.kdeloach.homelibrary.ui.SettingsContent
 import com.kdeloach.homelibrary.ui.TagDetailContent
@@ -145,9 +146,16 @@ private fun App(viewModel: LibraryViewModel) {
 
     val scan = {
         startBarcodeScan(context) { result ->
-            viewModel.onScanResult(result)
-            // Cancelling keeps you where you were.
-            if (result !is ScanResult.Cancelled && stackText.split('|').last() != SCAN) stackText = "$stackText|$SCAN"
+            // Cancelling keeps you where you were; a code for something already in
+            // the library opens it.
+            viewModel.onScanResult(result) { target ->
+                val route = when (target) {
+                    ScanTarget.Screen -> SCAN
+                    is ScanTarget.OpenItem -> "$ITEM${target.id}"
+                    is ScanTarget.OpenTag -> "$TAG${target.id}"
+                }
+                if (stackText.split('|').last() != route) stackText = "$stackText|$route"
+            }
         }
     }
     val leaveScan = {
@@ -419,6 +427,7 @@ private fun TagRoute(
     onOpenTag: (Tag) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val tag by remember(id) { viewModel.tag(id) }.collectAsStateWithLifecycle(initialValue = null)
     val items by remember(id) { viewModel.itemsForTag(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
     var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -454,6 +463,14 @@ private fun TagRoute(
                 choosePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             onRemovePhoto = { viewModel.removeTagPhoto(id) },
+            onScanCode = {
+                startBarcodeScan(context) { result ->
+                    viewModel.linkTagCode(id, result) { problem ->
+                        Toast.makeText(context, problem ?: "Code linked. Scanning it opens this tag.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onRemoveCode = { viewModel.unlinkTagCode(id) },
             onNotesChange = { viewModel.setTagNotes(id, it) },
             onItemClick = onItemClick,
             modifier = modifier,
