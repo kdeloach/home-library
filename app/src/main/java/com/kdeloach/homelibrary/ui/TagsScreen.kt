@@ -74,9 +74,9 @@ fun TagsListContent(
     onOpen: (Tag) -> Unit,
     /** The + button: scans a code for the new tag (see [naming]). */
     onAdd: () -> Unit,
-    /** Asking for the new tag's name; [newTagHasCode] says whether a code was scanned for it. */
+    /** Asking for the new tag's name; [newTagCode] is the code scanned for it, if any. */
     naming: Boolean,
-    newTagHasCode: Boolean,
+    newTagCode: String?,
     onCreate: (String) -> Unit,
     onCancelCreate: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -150,11 +150,8 @@ fun TagsListContent(
             confirmLabel = "Create",
             initial = "",
             error = null,
-            message = if (newTagHasCode) {
-                "Code scanned. Scanning it later opens this tag."
-            } else {
-                "No code linked. You can link one later from the tag's page."
-            },
+            code = newTagCode,
+            message = if (newTagCode == null) "No code linked. You can link one later from the tag's page." else null,
             onConfirm = onCreate,
             onDismiss = onCancelCreate,
         )
@@ -340,7 +337,7 @@ fun TagDetailContent(
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    if (tag.code != null) CodeBadge()
+                    tag.code?.let { CodeBadge(it, Modifier.padding(top = 12.dp)) }
                     SectionLabel("Sub-tags")
                     SubTagChips(subTags, onOpenTag, onAdd = { addingSubTag = true })
                     SectionLabel("Notes")
@@ -427,17 +424,17 @@ fun TagDetailContent(
 
 /** Shows that a code is linked: scanning it opens this tag. */
 @Composable
-private fun CodeBadge() {
+private fun CodeBadge(code: String, modifier: Modifier = Modifier) {
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.padding(top = 12.dp),
+        modifier = modifier,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Icon(AppIcons.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Code linked · scanning it opens this tag", style = MaterialTheme.typography.labelLarge)
+            Text(code, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -485,6 +482,8 @@ private fun TagNameDialog(
     onDismiss: () -> Unit,
     /** A line above the name field. */
     message: String? = null,
+    /** A scanned code to show above the name field. */
+    code: String? = null,
 ) {
     val name = rememberTextFieldState(initialText = initial)
     val valid = name.text.isNotBlank()
@@ -493,6 +492,7 @@ private fun TagNameDialog(
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                code?.let { CodeBadge(it) }
                 message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 OutlinedTextField(
                     state = name,
@@ -564,7 +564,7 @@ private fun TagsListPreview() {
         onOpen = {},
         onAdd = {},
         naming = false,
-        newTagHasCode = false,
+        newTagCode = null,
         onCreate = {},
         onCancelCreate = {},
         onOpenSettings = {},

@@ -425,7 +425,7 @@ private fun App(viewModel: LibraryViewModel) {
                         }
                     },
                     naming = namingTag,
-                    newTagHasCode = newTagCode != null,
+                    newTagCode = newTagCode,
                     onCreate = { name ->
                         namingTag = false
                         viewModel.createTagWithCode(name, newTagCode) { push("$TAG$it") }
@@ -511,8 +511,9 @@ private fun TagRoute(
             onRemovePhoto = { viewModel.removeTagPhoto(id) },
             onScanCode = {
                 startBarcodeScan(context) { result ->
+                    // On success the tag page shows the linked code; only problems need a message.
                     viewModel.linkTagCode(id, result) { problem ->
-                        Toast.makeText(context, problem ?: "Code linked. Scanning it opens this tag.", Toast.LENGTH_LONG).show()
+                        problem?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
                     }
                 }
             },
