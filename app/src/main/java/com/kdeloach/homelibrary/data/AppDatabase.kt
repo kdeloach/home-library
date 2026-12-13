@@ -27,7 +27,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         /** Tags can have a linked code ([Tag.code]). */
         private val MIGRATION_10_11 = object : Migration(10, 11) {
-            override fun migrate(connection: SQLiteConnection) {
+            override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL("ALTER TABLE tags ADD COLUMN code TEXT")
                 connection.execSQL("CREATE INDEX IF NOT EXISTS index_tags_code ON tags (code)")
             }
