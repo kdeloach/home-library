@@ -33,7 +33,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,8 +74,11 @@ import java.io.File
 fun TagsListContent(
     tags: List<TagWithCount>,
     onOpen: (Tag) -> Unit,
-    /** The + button: scans a code for the new tag (see [naming]). */
+    /** The + menu's "New tag": scans a code for the new tag (see [naming]). */
     onAdd: () -> Unit,
+    /** The + menu's scan and photo actions, the same as on the other tabs. */
+    onScanClick: () -> Unit,
+    onPhotoClick: () -> Unit,
     /** Asking for the new tag's name; [newTagCode] is the code scanned for it, if any. */
     naming: Boolean,
     newTagCode: String?,
@@ -139,12 +141,12 @@ fun TagsListContent(
                 }
             }
         }
-        FloatingActionButton(
-            onClick = onAdd,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp),
-        ) { Icon(AppIcons.Add, contentDescription = "New tag") }
+        AddButton(
+            onScanClick = onScanClick,
+            onPhotoClick = onPhotoClick,
+            onNewTagClick = onAdd,
+            modifier = Modifier.align(Alignment.BottomEnd),
+        )
     }
 
     if (naming) {
@@ -622,6 +624,8 @@ private fun TagsListPreview() {
         tags,
         onOpen = {},
         onAdd = {},
+        onScanClick = {},
+        onPhotoClick = {},
         naming = false,
         newTagCode = null,
         onCreate = {},

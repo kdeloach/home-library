@@ -393,6 +393,8 @@ private fun App(viewModel: LibraryViewModel) {
                 TagsListContent(
                     tags = tags,
                     onOpen = { push("$TAG${it.id}") },
+                    onScanClick = scan,
+                    onPhotoClick = photo,
                     onAdd = {
                         startBarcodeScan(context) { result ->
                             when (result) {

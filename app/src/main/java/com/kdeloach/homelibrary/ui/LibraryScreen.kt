@@ -190,9 +190,14 @@ fun LibraryContent(
     }
 }
 
-/** The + button: expands into Scan barcode and Take photo. */
+/** The + speed dial on every tab: take a photo, scan a barcode and, on the Tags tab, create a tag. */
 @Composable
-private fun AddButton(onScanClick: () -> Unit, onPhotoClick: () -> Unit, modifier: Modifier = Modifier) {
+fun AddButton(
+    onScanClick: () -> Unit,
+    onPhotoClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onNewTagClick: (() -> Unit)? = null,
+) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     if (expanded) {
         BackHandler { expanded = false }
@@ -209,6 +214,12 @@ private fun AddButton(onScanClick: () -> Unit, onPhotoClick: () -> Unit, modifie
         modifier = modifier.padding(16.dp),
     ) {
         if (expanded) {
+            if (onNewTagClick != null) {
+                SpeedDialAction("New tag", AppIcons.Tag) {
+                    expanded = false
+                    onNewTagClick()
+                }
+            }
             SpeedDialAction("Take photo", AppIcons.Camera) {
                 expanded = false
                 onPhotoClick()
