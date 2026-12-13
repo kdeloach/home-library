@@ -957,6 +957,42 @@ class LibraryViewModel(
         }
     }
 
+    /**
+     * What already has [code]: its tag ([ScanTarget.OpenTag]) or item
+     * ([ScanTarget.OpenItem]), or null if it's free to link to a new tag.
+     */
+    fun findCodeOwner(code: String, onResult: (ScanTarget?) -> Unit) {
+        viewModelScope.launch {
+            val owner = try {
+                tagDao.findByCode(code)?.let { ScanTarget.OpenTag(it.id) }
+                    ?: dao.findByBarcode(code)?.let { ScanTarget.OpenItem(it.id) }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't look up a code", e)
+                null
+            }
+            onResult(owner)
+        }
+    }
+
+    /**
+     * Creates a top-level tag (or reuses the one with that name) with [code]
+     * linked, if given, and passes its id to [onReady].
+     */
+    fun createTagWithCode(name: String, code: String?, onReady: (Long) -> Unit = {}) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            val id = try {
+                val id = ensureTag(name)
+                if (code != null) tagDao.getTag(id)?.let { tagDao.update(it.copy(code = code)) }
+                id
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't create tag $name", e)
+                return@launch
+            }
+            onReady(id)
+        }
+    }
+
     /** Unlinks tag [tagId]'s code. */
     fun unlinkTagCode(tagId: Long) {
         viewModelScope.launch {

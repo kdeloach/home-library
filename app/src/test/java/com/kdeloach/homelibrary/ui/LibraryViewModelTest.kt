@@ -879,6 +879,26 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun newTag_isCreatedWithTheScannedCode_unlessTheCodeIsTaken() {
+        scanAndSave(scan)
+        val owners = mutableListOf<ScanTarget?>()
+        // A free code: create the tag with it.
+        viewModel.findCodeOwner("BOX-7") { owners += it }
+        var created: Long? = null
+        viewModel.createTagWithCode("Box 7", "BOX-7") { created = it }
+        assertEquals(created, tagNamed("box 7").id)
+        assertEquals("BOX-7", tagNamed("box 7").code)
+        // Taken codes point at their tag or item.
+        viewModel.findCodeOwner("BOX-7") { owners += it }
+        viewModel.findCodeOwner(scan.rawValue) { owners += it }
+        val itemId = dao.items.value.single().id
+        assertEquals(listOf(null, ScanTarget.OpenTag(created!!), ScanTarget.OpenItem(itemId)), owners)
+        // No code (scan cancelled): a plain tag.
+        viewModel.createTagWithCode("Shelf", null)
+        assertNull(tagNamed("shelf").code)
+    }
+
+    @Test
     fun scan_addsGenreTagsUnderMovieOnSave() {
         lookup.result = (lookup.result as MetadataResult.Found).copy(
             details = Details(genres = "Action, Science Fiction, Thriller, Drama"),

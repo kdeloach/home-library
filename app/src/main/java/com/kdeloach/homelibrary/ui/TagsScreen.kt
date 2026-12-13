@@ -72,7 +72,13 @@ import java.io.File
 fun TagsListContent(
     tags: List<TagWithCount>,
     onOpen: (Tag) -> Unit,
+    /** The + button: scans a code for the new tag (see [naming]). */
+    onAdd: () -> Unit,
+    /** Asking for the new tag's name; [newTagHasCode] says whether a code was scanned for it. */
+    naming: Boolean,
+    newTagHasCode: Boolean,
     onCreate: (String) -> Unit,
+    onCancelCreate: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -88,7 +94,6 @@ fun TagsListContent(
         }
     }
     val subTagCounts = tags.mapNotNull { it.tag.parentId }.groupingBy { it }.eachCount()
-    var creating by rememberSaveable { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -132,24 +137,26 @@ fun TagsListContent(
             }
         }
         FloatingActionButton(
-            onClick = { creating = true },
+            onClick = onAdd,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
         ) { Icon(AppIcons.Add, contentDescription = "New tag") }
     }
 
-    if (creating) {
+    if (naming) {
         TagNameDialog(
             title = "New tag",
             confirmLabel = "Create",
             initial = "",
             error = null,
-            onConfirm = {
-                creating = false
-                onCreate(it)
+            message = if (newTagHasCode) {
+                "Code scanned. Scanning it later opens this tag."
+            } else {
+                "No code linked. You can link one later from the tag's page."
             },
-            onDismiss = { creating = false },
+            onConfirm = onCreate,
+            onDismiss = onCancelCreate,
         )
     }
 }
@@ -476,6 +483,8 @@ private fun TagNameDialog(
     error: String?,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
+    /** A line above the name field. */
+    message: String? = null,
 ) {
     val name = rememberTextFieldState(initialText = initial)
     val valid = name.text.isNotBlank()
@@ -483,15 +492,18 @@ private fun TagNameDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
-                state = name,
-                label = { Text("Name") },
-                placeholder = { Text("Box 1") },
-                isError = error != null,
-                supportingText = error?.let { { Text(it) } },
-                lineLimits = TextFieldLineLimits.SingleLine,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                OutlinedTextField(
+                    state = name,
+                    label = { Text("Name") },
+                    placeholder = { Text("box 1") },
+                    isError = error != null,
+                    supportingText = error?.let { { Text(it) } },
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         },
         confirmButton = {
             TextButton(enabled = valid, onClick = { onConfirm(name.text.toString()) }) { Text(confirmLabel) }
@@ -547,7 +559,16 @@ private fun TagsListPreview() {
         TagWithCount(Tag(id = 2, name = "Bin 2", createdAt = 0), 1),
         TagWithCount(Tag(id = 3, name = "Lent to Sam", createdAt = 0), 3),
     )
-    HomeLibraryTheme { TagsListContent(tags, onOpen = {}, onCreate = {}, onOpenSettings = {}) }
+    HomeLibraryTheme { TagsListContent(
+        tags,
+        onOpen = {},
+        onAdd = {},
+        naming = false,
+        newTagHasCode = false,
+        onCreate = {},
+        onCancelCreate = {},
+        onOpenSettings = {},
+    ) }
 }
 
 @Preview(showBackground = true, widthDp = 412, heightDp = 800)

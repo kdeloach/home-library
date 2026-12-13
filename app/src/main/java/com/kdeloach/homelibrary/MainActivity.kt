@@ -386,13 +386,59 @@ private fun App(viewModel: LibraryViewModel) {
                     modifier = modifier,
                 )
             }
-            top == TAGS -> TagsListContent(
-                tags = tags,
-                onOpen = { push("$TAG${it.id}") },
-                onCreate = { name -> viewModel.createTag(name) { push("$TAG$it") } },
-                onOpenSettings = { push(SETTINGS) },
-                modifier = modifier,
-            )
+            top == TAGS -> {
+                // + scans a code for the new tag first; cancelling still lets you name one without a code.
+                var namingTag by rememberSaveable { mutableStateOf(false) }
+                var newTagCode by rememberSaveable { mutableStateOf<String?>(null) }
+                TagsListContent(
+                    tags = tags,
+                    onOpen = { push("$TAG${it.id}") },
+                    onAdd = {
+                        startBarcodeScan(context) { result ->
+                            when (result) {
+                                is ScanResult.Success -> viewModel.findCodeOwner(result.rawValue) { owner ->
+                                    when (owner) {
+                                        is ScanTarget.OpenTag -> {
+                                            Toast.makeText(context, "That code is already linked to this tag.", Toast.LENGTH_SHORT).show()
+                                            push("$TAG${owner.id}")
+                                        }
+                                        is ScanTarget.OpenItem -> {
+                                            Toast.makeText(context, "That code belongs to an item in your library.", Toast.LENGTH_SHORT).show()
+                                            push("$ITEM${owner.id}")
+                                        }
+                                        else -> {
+                                            newTagCode = result.rawValue
+                                            namingTag = true
+                                        }
+                                    }
+                                }
+                                is ScanResult.Failure -> {
+                                    Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                                    newTagCode = null
+                                    namingTag = true
+                                }
+                                ScanResult.Cancelled -> {
+                                    newTagCode = null
+                                    namingTag = true
+                                }
+                            }
+                        }
+                    },
+                    naming = namingTag,
+                    newTagHasCode = newTagCode != null,
+                    onCreate = { name ->
+                        namingTag = false
+                        viewModel.createTagWithCode(name, newTagCode) { push("$TAG$it") }
+                        newTagCode = null
+                    },
+                    onCancelCreate = {
+                        namingTag = false
+                        newTagCode = null
+                    },
+                    onOpenSettings = { push(SETTINGS) },
+                    modifier = modifier,
+                )
+            }
             else -> {
                 val items by viewModel.items.collectAsStateWithLifecycle()
                 val tabItems = remember(items, tabCategory) { items.filter { it.kind == tabCategory } }
