@@ -7,6 +7,7 @@ import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.data.ItemDao
 import com.kdeloach.homelibrary.data.ItemTag
+import com.kdeloach.homelibrary.data.TAG_COLOR_COUNT
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagWithCount
@@ -876,6 +877,27 @@ class LibraryViewModelTest {
 
         viewModel.unlinkTagCode(tagNamed("box 1").id)
         assertNull(tagNamed("box 1").code)
+    }
+
+    @Test
+    fun tags_getDifferentColorsUntilThePaletteRunsOut_andCanBeRecolored() {
+        // Movie and book (created at startup) are colored too.
+        repeat(TAG_COLOR_COUNT - 2) { viewModel.createTag("Tag $it") }
+        val colors = tagDao.tags.value.map { it.color }
+        assertEquals((0 until TAG_COLOR_COUNT).toSet(), colors.filterNotNull().toSet())
+        assertEquals(TAG_COLOR_COUNT, colors.size)
+
+        viewModel.setTagColor(tagNamed("tag 0").id, 5)
+        assertEquals(5, tagNamed("tag 0").color)
+        viewModel.setTagColor(tagNamed("tag 0").id, TAG_COLOR_COUNT)
+        assertEquals(5, tagNamed("tag 0").color)
+    }
+
+    @Test
+    fun tagsSavedWithoutAColor_getOneAtStartup() {
+        runBlocking { tagDao.insert(Tag(name = "old", createdAt = 0)) }
+        LibraryViewModel(dao, settings, lookup, covers, tagDao, tagPhotos, photos, clock = { 1_000L })
+        assertTrue(tagNamed("old").color in 0 until TAG_COLOR_COUNT)
     }
 
     @Test

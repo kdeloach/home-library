@@ -33,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import android.net.Uri
+import com.kdeloach.homelibrary.data.TAG_COLOR_COUNT
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagTree
@@ -49,6 +50,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlin.random.Random
 import com.kdeloach.homelibrary.debug.SAMPLE_BARCODE_PREFIX
 import com.kdeloach.homelibrary.debug.SampleSet
 
@@ -174,6 +176,7 @@ class LibraryViewModel(
     private val tagPhotos: TagPhotoStore,
     private val photoIdentifier: PhotoIdentifier,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val random: Random = Random.Default,
 ) : ViewModel() {
 
     val tags: StateFlow<List<TagWithCount>> = tagDao.observeTagsWithCounts()
@@ -209,6 +212,14 @@ class LibraryViewModel(
             } catch (e: Exception) {
                 DebugLog.e("Couldn't lowercase tag names", e)
             }
+            // Every tag has a color; give one to any saved before that.
+            try {
+                for (tag in tagDao.observeTagsWithCounts().first().map { it.tag }.filter { it.color == null }) {
+                    tagDao.update(tag.copy(color = newTagColor()))
+                }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't color tags", e)
+            }
         }
     }
 
@@ -221,7 +232,7 @@ class LibraryViewModel(
         return reservedLock.withLock {
             tagDao.findReserved(key)
                 ?: tagDao.findChild(key, null)?.copy(name = key, reserved = key)?.also { tagDao.update(it) }
-                ?: Tag(name = key, reserved = key, createdAt = clock()).let { it.copy(id = tagDao.insert(it)) }
+                ?: Tag(name = key, reserved = key, createdAt = clock(), color = newTagColor()).let { it.copy(id = tagDao.insert(it)) }
         }
     }
 
@@ -460,7 +471,28 @@ class LibraryViewModel(
 
     private suspend fun ensureTag(name: String, parentId: Long? = null): Long {
         val lower = normalTagName(name)
-        return tagDao.findChild(lower, parentId)?.id ?: tagDao.insert(Tag(name = lower, parentId = parentId, createdAt = clock()))
+        return tagDao.findChild(lower, parentId)?.id
+            ?: tagDao.insert(Tag(name = lower, parentId = parentId, createdAt = clock(), color = newTagColor()))
+    }
+
+    /** A random color for a new tag, among the ones fewest tags have, so tags look different. */
+    private suspend fun newTagColor(): Int {
+        val used = tagDao.observeTagsWithCounts().first().mapNotNull { it.tag.color }.groupingBy { it }.eachCount()
+        val counts = (0 until TAG_COLOR_COUNT).associateWith { used[it] ?: 0 }
+        val fewest = counts.values.min()
+        return counts.filterValues { it == fewest }.keys.random(random)
+    }
+
+    /** Sets tag [tagId]'s color (an index into the tag palette). */
+    fun setTagColor(tagId: Long, color: Int) {
+        if (color !in 0 until TAG_COLOR_COUNT) return
+        viewModelScope.launch {
+            try {
+                tagDao.getTag(tagId)?.let { tagDao.update(it.copy(color = color)) }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't set tag $tagId's color", e)
+            }
+        }
     }
 
     /** Tags item [itemId] with [genres], as sub-tags of [kind]'s tag (movie or book). */

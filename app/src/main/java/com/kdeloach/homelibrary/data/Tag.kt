@@ -24,7 +24,12 @@ data class Tag(
     val createdAt: Long,
     /** A QR code or barcode (its raw value) stuck on the box or shelf; scanning it opens the tag. */
     val code: String? = null,
+    /** Index into the tag palette (0 until [TAG_COLOR_COUNT]); picked at random when the tag is created. */
+    val color: Int? = null,
 )
+
+/** How many colors tags can have. */
+const val TAG_COLOR_COUNT = 12
 
 /** Links an item to a tag (many-to-many). Removed automatically when either side is deleted. */
 @Entity(

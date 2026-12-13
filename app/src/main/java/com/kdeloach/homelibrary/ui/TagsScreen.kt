@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.kdeloach.homelibrary.data.Item
+import com.kdeloach.homelibrary.data.TAG_COLOR_COUNT
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagTree
 import com.kdeloach.homelibrary.data.TagWithCount
@@ -195,7 +198,7 @@ private fun TagThumbnail(tag: Tag, size: Dp) {
         modifier = Modifier
             .size(size)
             .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer),
+            .background(tagColor(tag).container),
     ) {
         if (tag.photoPath != null) {
             AsyncImage(
@@ -205,7 +208,7 @@ private fun TagThumbnail(tag: Tag, size: Dp) {
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Icon(AppIcons.Tag, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            Icon(AppIcons.Tag, contentDescription = null, tint = tagColor(tag).content)
         }
     }
 }
@@ -232,6 +235,8 @@ fun TagDetailContent(
     /** Scans a QR code or barcode to link to this tag (replacing any linked one). */
     onScanCode: () -> Unit = {},
     onRemoveCode: () -> Unit = {},
+    /** Sets the tag's color (an index into the tag palette). */
+    onColorChange: (Int) -> Unit = {},
     onItemClick: (Item) -> Unit,
     modifier: Modifier = Modifier,
     onItemShown: (Item) -> Unit = {},
@@ -242,6 +247,7 @@ fun TagDetailContent(
     var addingSubTag by rememberSaveable { mutableStateOf(false) }
     var photoMenu by rememberSaveable { mutableStateOf(false) }
     var codeMenu by rememberSaveable { mutableStateOf(false) }
+    var choosingColor by rememberSaveable { mutableStateOf(false) }
     val notes = rememberTextFieldState(initialText = tag.notes.orEmpty())
     SaveWhenEdited(notes, onNotesChange)
 
@@ -255,6 +261,9 @@ fun TagDetailContent(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            IconButton(onClick = { choosingColor = true }) {
+                Icon(AppIcons.Palette, contentDescription = "Tag color", tint = tagColor(tag).content)
+            }
             // Link a code stuck on the box or shelf; once linked, a menu to replace or remove it.
             Box {
                 IconButton(onClick = { if (tag.code == null) onScanCode() else codeMenu = true }) {
@@ -372,6 +381,16 @@ fun TagDetailContent(
         }
     }
 
+    if (choosingColor) {
+        TagColorDialog(
+            selected = tag.color,
+            onSelect = {
+                choosingColor = false
+                onColorChange(it)
+            },
+            onDismiss = { choosingColor = false },
+        )
+    }
     if (addingSubTag) {
         TagNameDialog(
             title = "New sub-tag of ${tag.name}",
@@ -447,7 +466,7 @@ private fun TagPhoto(tag: Tag, onClick: () -> Unit) {
             .fillMaxWidth()
             .height(200.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(tagColor(tag).container)
             .clickable(onClick = onClick),
     ) {
         if (tag.photoPath != null) {
@@ -459,12 +478,12 @@ private fun TagPhoto(tag: Tag, onClick: () -> Unit) {
             )
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(AppIcons.Camera, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(AppIcons.Camera, contentDescription = null, tint = tagColor(tag).content)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "Add a photo, for example of the box or shelf",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = tagColor(tag).content,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -512,16 +531,56 @@ private fun TagNameDialog(
     )
 }
 
+/** The tag palette as a grid of swatches; [selected] is checked. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagColorDialog(selected: Int?, onSelect: (Int) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tag color") },
+        text = {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                maxItemsInEachRow = 4,
+            ) {
+                repeat(TAG_COLOR_COUNT) { index ->
+                    val color = tagColor(index)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(color.container)
+                            .clickable(onClickLabel = "Color ${index + 1}") { onSelect(index) },
+                    ) {
+                        if (index == selected) Icon(AppIcons.Check, contentDescription = "Selected", tint = color.content)
+                        else Icon(AppIcons.Tag, contentDescription = null, tint = color.content, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
 /** A tag's direct sub-tags (tap to open) and an "Add sub-tag" chip. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SubTagChips(subTags: List<TagWithCount>, onOpen: (Tag) -> Unit, onAdd: () -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
         subTags.forEach { entry ->
+            val color = tagColor(entry.tag)
             AssistChip(
                 onClick = { onOpen(entry.tag) },
                 label = { Text("${entry.tag.name} · ${entry.itemCount}") },
                 leadingIcon = { Icon(AppIcons.Tag, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                colors = AssistChipDefaults.assistChipColors(
+                    containerColor = color.container,
+                    labelColor = color.content,
+                    leadingIconContentColor = color.content,
+                ),
+                border = null,
             )
         }
         AssistChip(
@@ -555,9 +614,9 @@ private fun CenteredMessage(text: String) {
 @Composable
 private fun TagsListPreview() {
     val tags = listOf(
-        TagWithCount(Tag(id = 1, name = "Bin 1", notes = "Garage, top shelf", createdAt = 0), 24),
-        TagWithCount(Tag(id = 2, name = "Bin 2", createdAt = 0), 1),
-        TagWithCount(Tag(id = 3, name = "Lent to Sam", createdAt = 0), 3),
+        TagWithCount(Tag(id = 1, name = "Bin 1", notes = "Garage, top shelf", createdAt = 0, color = 7), 24),
+        TagWithCount(Tag(id = 2, name = "Bin 2", createdAt = 0, color = 4), 1),
+        TagWithCount(Tag(id = 3, name = "Lent to Sam", createdAt = 0, color = 9), 3),
     )
     HomeLibraryTheme { TagsListContent(
         tags,
@@ -579,11 +638,11 @@ private fun TagDetailPreview() {
     }
     HomeLibraryTheme {
         TagDetailContent(
-            tag = Tag(id = 1, name = "box 3", notes = "Garage, top shelf", createdAt = 0, code = "BOX-3"),
+            tag = Tag(id = 1, name = "box 3", notes = "Garage, top shelf", createdAt = 0, code = "BOX-3", color = 7),
             items = items,
             subTags = listOf(
-                TagWithCount(Tag(id = 2, name = "Fiction", parentId = 1, createdAt = 0), 3),
-                TagWithCount(Tag(id = 3, name = "Kids", parentId = 1, createdAt = 0), 2),
+                TagWithCount(Tag(id = 2, name = "Fiction", parentId = 1, createdAt = 0, color = 2), 3),
+                TagWithCount(Tag(id = 3, name = "Kids", parentId = 1, createdAt = 0, color = 10), 2),
             ),
             allSubTagCount = 2,
             onOpenTag = {},

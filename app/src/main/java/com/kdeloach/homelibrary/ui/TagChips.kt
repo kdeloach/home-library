@@ -12,6 +12,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,11 +35,17 @@ fun TagChips(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         tags.forEach { tag ->
+            val color = tagColor(tag)
             InputChip(
                 selected = true,
                 onClick = { onClick(tag) },
                 label = { Text(tag.name) },
                 leadingIcon = { Icon(AppIcons.Tag, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                colors = InputChipDefaults.inputChipColors(
+                    selectedContainerColor = color.container,
+                    selectedLabelColor = color.content,
+                    selectedLeadingIconColor = color.content,
+                ),
             )
         }
         AssistChip(

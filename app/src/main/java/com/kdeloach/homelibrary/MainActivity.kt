@@ -518,6 +518,7 @@ private fun TagRoute(
                 }
             },
             onRemoveCode = { viewModel.unlinkTagCode(id) },
+            onColorChange = { viewModel.setTagColor(id, it) },
             onNotesChange = { viewModel.setTagNotes(id, it) },
             onItemClick = onItemClick,
             modifier = modifier,
