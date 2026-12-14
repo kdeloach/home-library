@@ -195,14 +195,9 @@ class LibraryViewModel(
     private val reservedLock = Mutex()
 
     init {
-        // The movie and book tags always exist.
+        // The movie and book tags aren't created here: they come back when a movie or book is
+        // added, so deleting one sticks until then.
         viewModelScope.launch {
-            try {
-                reservedTag(Category.Movie)
-                reservedTag(Category.Book)
-            } catch (e: Exception) {
-                DebugLog.e("Couldn't create the movie and book tags", e)
-            }
             // Tag names are lowercase; convert any saved before that rule.
             try {
                 for (tag in tagDao.observeTagsWithCounts().first().map { it.tag }) {
@@ -224,8 +219,9 @@ class LibraryViewModel(
     }
 
     /**
-     * The reserved tag for [category] ("movie" or "book"), created if missing; null
-     * for other items. A top-level tag that already has the name becomes it.
+     * The movie or book tag for [category], found by its hidden key ([Tag.reserved]) so it
+     * can be renamed; created if missing (it may have been deleted). Null for other items.
+     * A top-level tag that already has the name becomes it.
      */
     private suspend fun reservedTag(category: Category): Tag? {
         val key = category.tagName ?: return null
@@ -471,6 +467,12 @@ class LibraryViewModel(
 
     private suspend fun ensureTag(name: String, parentId: Long? = null): Long {
         val lower = normalTagName(name)
+        // A new top-level "movie" or "book" tag, while that kind has none, becomes its tag.
+        if (parentId == null) {
+            Category.entries.firstOrNull { it.tagName == lower }?.let { category ->
+                if (tagDao.findReserved(lower) == null) return reservedTag(category)!!.id
+            }
+        }
         return tagDao.findChild(lower, parentId)?.id
             ?: tagDao.insert(Tag(name = lower, parentId = parentId, createdAt = clock(), color = newTagColor()))
     }
@@ -529,10 +531,7 @@ class LibraryViewModel(
         val trimmed = normalTagName(name).ifEmpty { return }
         viewModelScope.launch {
             val tag = tagDao.getTag(id) ?: return@launch
-            if (tag.reserved != null) {
-                onResult(false)
-                return@launch
-            }
+            // The movie and book tags can be renamed: they're known by their hidden key.
             val clash = tagDao.findChild(trimmed, tag.parentId)
             if (clash != null && clash.id != id) {
                 onResult(false)
@@ -557,8 +556,9 @@ class LibraryViewModel(
     /** Deletes a tag and its sub-tags. Their items stay in the library. */
     fun deleteTag(id: Long) {
         viewModelScope.launch {
-            val tag = tagDao.getTag(id)?.takeIf { it.reserved == null } ?: return@launch
-            // Items under a sub-tag of movie or book may stop being one.
+            // The movie and book tags can go too; they're recreated when a movie or book is added.
+            val tag = tagDao.getTag(id) ?: return@launch
+            // Items under movie or book (or a sub-tag of one) may stop being one.
             val affected = tagDao.observeItemsForTag(id).first().map { it.id }
             for (doomed in listOf(tag) + tagDao.descendantsOf(tag.id)) {
                 tagDao.deleteLinksForTag(doomed.id)

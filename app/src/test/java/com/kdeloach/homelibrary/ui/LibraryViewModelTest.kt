@@ -247,6 +247,11 @@ class LibraryViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
+        // A library that already has the movie (id 1) and book (id 2) tags.
+        runBlocking {
+            tagDao.insert(Tag(name = "movie", reserved = "movie", createdAt = 0, color = 0))
+            tagDao.insert(Tag(name = "book", reserved = "book", createdAt = 0, color = 1))
+        }
         viewModel = LibraryViewModel(dao, settings, lookup, covers, tagDao, tagPhotos, photos, clock = { 1_000L })
     }
 
@@ -781,16 +786,39 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun reservedTags_alwaysExistAndCantBeRenamedOrDeleted() {
-        assertEquals(listOf("movie" to "movie", "book" to "book"), tagDao.tags.value.map { it.name to it.reserved })
+    fun movieTag_canBeRenamedAndDeleted_andComesBackWithTheNextMovie() {
         val ids = mutableListOf<Long>()
         viewModel.createTag("Movie") { ids += it }
         assertEquals(listOf(1L), ids)
+
+        // Renamed, it still marks movies.
         val results = mutableListOf<Boolean>()
         viewModel.renameTag(1, "Films") { results += it }
-        viewModel.deleteTag(2)
-        assertEquals(listOf(false), results)
-        assertEquals(listOf("movie", "book"), tagDao.tags.value.map { it.name })
+        assertEquals(listOf(true), results)
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        useClaude()
+        scanAndSave(scan)
+        val item = dao.items.value.single()
+        assertEquals(Category.Movie, item.kind)
+        assertEquals(listOf("films"), runBlocking { tagDao.observeTagsForItem(item.id).first() }.filter { it.parentId == null }.map { it.name })
+
+        // Deleted, its items stop being movies.
+        viewModel.deleteTag(1)
+        assertNull(tagDao.tags.value.firstOrNull { it.reserved == "movie" })
+        assertEquals(Category.Misc, dao.items.value.single().kind)
+
+        // Tagging it "movie" again recreates the auto-generated tag.
+        viewModel.createTag("movie") { viewModel.setItemTag(item.id, it, true) }
+        assertEquals("movie", tagDao.tags.value.single { it.reserved == "movie" }.name)
+        assertEquals(Category.Movie, dao.items.value.single().kind)
+    }
+
+    @Test
+    fun movieAndBookTags_arentCreatedAtStartup() {
+        tagDao.tags.value = emptyList()
+        LibraryViewModel(dao, settings, lookup, covers, tagDao, tagPhotos, photos, clock = { 1_000L })
+        assertTrue(tagDao.tags.value.isEmpty())
     }
 
     @Test
@@ -881,7 +909,7 @@ class LibraryViewModelTest {
 
     @Test
     fun tags_getDifferentColorsUntilThePaletteRunsOut_andCanBeRecolored() {
-        // Movie and book (created at startup) are colored too.
+        // Movie and book already have colors 0 and 1.
         repeat(TAG_COLOR_COUNT - 2) { viewModel.createTag("Tag $it") }
         val colors = tagDao.tags.value.map { it.color }
         assertEquals((0 until TAG_COLOR_COUNT).toSet(), colors.filterNotNull().toSet())

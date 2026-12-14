@@ -16,7 +16,11 @@ data class Tag(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val parentId: Long? = null,
-    /** "movie" or "book" for the reserved tags that mark what an item is; they can't be renamed or deleted. */
+    /**
+     * Hidden key, "movie" or "book", of the auto-generated tag that marks what an item is.
+     * The tag is found by this, not its name, so it can be renamed; it can be deleted too,
+     * and is recreated when a movie or book is next added.
+     */
     val reserved: String? = null,
     val notes: String? = null,
     /** Absolute path of the tag's photo in app storage, if any. */

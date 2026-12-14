@@ -300,16 +300,13 @@ fun TagDetailContent(
                     )
                 }
             }
-            // The reserved movie and book tags can't be renamed or deleted.
-            if (tag.reserved == null) {
-                IconButton(onClick = {
-                    renameError = null
-                    renaming = true
-                }) { Icon(AppIcons.Edit, contentDescription = "Rename tag") }
-                // Only ask when something is tagged; an unused tag just goes.
-                IconButton(onClick = { if (items.isEmpty()) onDelete() else confirmDelete = true }) {
-                    Icon(AppIcons.Delete, contentDescription = "Delete tag")
-                }
+            IconButton(onClick = {
+                renameError = null
+                renaming = true
+            }) { Icon(AppIcons.Edit, contentDescription = "Rename tag") }
+            // Only ask when something is tagged; an unused tag just goes.
+            IconButton(onClick = { if (items.isEmpty()) onDelete() else confirmDelete = true }) {
+                Icon(AppIcons.Delete, contentDescription = "Delete tag")
             }
         }
         LazyVerticalGrid(
@@ -435,7 +432,9 @@ fun TagDetailContent(
                 Text(
                     "${itemCountLabel(items.size).replaceFirstChar { it.uppercase() }} " +
                         "${if (items.size == 1) "is" else "are"} tagged. $what will be deleted; " +
-                        "the items stay in your library.",
+                        "the items stay in your library." +
+                        // The auto-generated movie/book tag says what its items are.
+                        tag.reserved?.let { " They'll no longer count as ${it}s until tagged again." }.orEmpty(),
                 )
             },
             confirmButton = {
