@@ -205,7 +205,7 @@ private class FakeLookup(var result: MetadataResult) : MetadataLookup {
     )
     val productLookups = mutableListOf<String>()
     override suspend fun lookupProduct(barcode: String): MetadataResult = productResult.also { productLookups += barcode }
-    override suspend fun bookCoversFor(isbn: String): ArtworkResult = ArtworkResult.Found(listOf("https://covers/1.jpg"))
+    override suspend fun bookCoversFor(isbn: String, title: String?, author: String?): ArtworkResult = ArtworkResult.Found(listOf("https://covers/1.jpg"))
     override suspend fun boxArtFor(barcode: String): ArtworkResult = ArtworkResult.Found(listOf("https://shop/1.jpg"))
 }
 

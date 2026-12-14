@@ -300,6 +300,25 @@ class OnlineMetadataLookupTest {
     }
 
     @Test
+    fun bookCoversFor_searchesByTitleWithoutAnIsbn() = runTest {
+        val http = FakeHttp { url ->
+            when {
+                "/search.json" in url && "title=Dune" in url && "author=Frank+Herbert" in url ->
+                    HttpResponse(200, """{"docs":[{"key":"/works/OL1W","cover_i":20},{"key":"/works/OL2W","cover_i":21},{"key":"/works/OL3W"}]}""")
+                "/works/OL1W/editions.json" in url -> HttpResponse(200, """{"entries":[{"covers":[20,22]}]}""")
+                "googleapis" in url -> HttpResponse(200, """{"items":[{"volumeInfo":{"title":"Dune","imageLinks":{"thumbnail":"http://books.google.com/x?id=1&zoom=1"}}}]}""")
+                else -> HttpResponse(404, "")
+            }
+        }
+
+        val result = OnlineMetadataLookup(http).bookCoversFor("SAMPLE-B0001", "Dune", "Frank Herbert") as ArtworkResult.Found
+        assertEquals(listOf(openLibraryCover(20), openLibraryCover(21), openLibraryCover(22)), result.urls.take(3))
+        assertEquals(4, result.urls.size)
+        // A sample code isn't an ISBN, so it isn't looked up as one.
+        assertTrue(http.requests.none { "/isbn/" in it.first })
+    }
+
+    @Test
     fun lookupProduct_keepsRawNameAndPhotos() = runTest {
         val (lookup, _) = lookupWith(upcFound)
         val result = lookup.lookupProduct("883929140855") as MetadataResult.Found

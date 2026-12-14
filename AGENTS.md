@@ -26,7 +26,7 @@
 
 ## Test data
 - Debug builds show Settings > Developer, which adds sample movies (250, `debug/SampleMovies.kt`), books, household objects or computer parts (`debug/SampleItems.kt`, `SampleSet`) and removes them all. Sample barcodes start with `SAMPLE-` (then `B`, `H` or `C` for the non-movie sets). Movies and books get their reserved tag and their covers lazily (books via `searchBook`); household and computer-part items are tagged `household` / `computer parts` with a sub-tag per room or kind.
-- On the item page, tapping the artwork opens it full screen (`FullImageDialog`); a long press offers "Change artwork". Tapping a tag chip opens its tag page; a long press offers "Remove from this item" (`TagChips(onRemove)`). The pencil opens Edit item (`edit:ID` route, `ItemEditContent`): the title and the tags as rows (✕ removes, Add tag opens the picker), applied together on Save (`saveItemEdits`). In library lists, a long press on an item offers Delete.
+- On the item page, tapping the artwork opens it full screen (`FullImageDialog`); a long press (or "Change artwork" in the ⋮ menu) opens the artwork picker; book covers come from the ISBN, or by title and author when the barcode isn't an ISBN or has none (`bookCoversFor`). Tapping a tag chip opens its tag page; a long press offers "Remove from this item" (`TagChips(onRemove)`). The pencil opens Edit item (`edit:ID` route, `ItemEditContent`): the title and the tags as rows (✕ removes, Add tag opens the picker), applied together on Save (`saveItemEdits`). In library lists, a long press on an item offers Delete.
 - Artwork is fetched lazily as covers scroll into view (`LibraryViewModel.ensureArtwork`), never in bulk at startup.
 
 ## Project conventions

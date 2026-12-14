@@ -800,7 +800,7 @@ class LibraryViewModel(
                 } else {
                     ArtworkChoices.Failed("This item has no TMDB match, so there are no posters to choose from.")
                 }
-                Category.Book -> metadataLookup.bookCoversFor(item.barcode).toChoices()
+                Category.Book -> metadataLookup.bookCoversFor(item.barcode, item.title, item.author).toChoices()
                 Category.Misc -> metadataLookup.boxArtFor(item.barcode).toChoices()
             }
             _artworkPicker.update { if (it?.item?.id == item.id) it.copy(posters = posters) else it }

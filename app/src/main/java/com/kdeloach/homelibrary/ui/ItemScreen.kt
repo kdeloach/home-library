@@ -88,6 +88,17 @@ fun ItemContent(
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(AppIcons.MoreVert, contentDescription = "More options") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    // Also a long press on the artwork.
+                    if (canChooseArtwork) {
+                        DropdownMenuItem(
+                            text = { Text("Change artwork") },
+                            leadingIcon = { Icon(AppIcons.Image, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onChooseArtwork()
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Remove from library", color = MaterialTheme.colorScheme.error) },
                         onClick = {
