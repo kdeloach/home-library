@@ -33,6 +33,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -76,7 +77,7 @@ import java.io.File
 fun TagsListContent(
     tags: List<TagWithCount>,
     onOpen: (Tag) -> Unit,
-    /** The header's "New tag" button: scans a code for the new tag (see [naming]). */
+    /** The header's "New tag" button: asks for the name (see [naming]). */
     onAdd: () -> Unit,
     /** The + menu's scan and photo actions for adding items, the same as on the other tabs. */
     onScanClick: () -> Unit,
@@ -84,6 +85,9 @@ fun TagsListContent(
     /** Asking for the new tag's name; [newTagCode] is the code scanned for it, if any. */
     naming: Boolean,
     newTagCode: String?,
+    /** Optionally scans a code for the new tag, from its dialog. */
+    onScanNewTagCode: () -> Unit,
+    onRemoveNewTagCode: () -> Unit,
     onCreate: (String) -> Unit,
     onCancelCreate: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -162,9 +166,10 @@ fun TagsListContent(
             initial = "",
             error = null,
             code = newTagCode,
-            message = if (newTagCode == null) "No code linked. You can link one later from the tag's page." else null,
             onConfirm = onCreate,
             onDismiss = onCancelCreate,
+            onScanCode = onScanNewTagCode,
+            onRemoveCode = onRemoveNewTagCode,
         )
     }
 }
@@ -508,8 +513,11 @@ private fun TagNameDialog(
     onDismiss: () -> Unit,
     /** A line above the name field. */
     message: String? = null,
-    /** A scanned code to show above the name field. */
+    /** A scanned code to show under the name field. */
     code: String? = null,
+    /** If set, a button under the name field scans a code to link (optional). */
+    onScanCode: (() -> Unit)? = null,
+    onRemoveCode: () -> Unit = {},
 ) {
     val name = rememberTextFieldState(initialText = initial)
     val valid = name.text.isNotBlank()
@@ -518,7 +526,6 @@ private fun TagNameDialog(
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                code?.let { CodeBadge(it) }
                 message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 OutlinedTextField(
                     state = name,
@@ -529,6 +536,20 @@ private fun TagNameDialog(
                     lineLimits = TextFieldLineLimits.SingleLine,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (onScanCode != null) {
+                    if (code == null) {
+                        OutlinedButton(onClick = onScanCode) {
+                            Icon(AppIcons.QrCode, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                            Text("Link a code (optional)")
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CodeBadge(code, Modifier.weight(1f, fill = false))
+                            IconButton(onClick = onRemoveCode) { Icon(AppIcons.Close, contentDescription = "Remove code") }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -629,6 +650,8 @@ private fun TagsListPreview() {
         tags,
         onOpen = {},
         onAdd = {},
+        onScanNewTagCode = {},
+        onRemoveNewTagCode = {},
         onScanClick = {},
         onPhotoClick = {},
         naming = false,
