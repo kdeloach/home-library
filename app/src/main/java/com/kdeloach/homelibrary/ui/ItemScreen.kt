@@ -61,7 +61,12 @@ fun ItemContent(
     canChooseArtwork: Boolean,
     onBack: () -> Unit,
     onAddTag: () -> Unit,
+    /** Tapping a tag (opens its page). */
     onTagClick: (Tag) -> Unit,
+    /** "Remove from this item", from a long press on a tag. */
+    onRemoveTag: (Tag) -> Unit,
+    /** The pencil: opens the Edit item screen (title and tags). */
+    onEdit: () -> Unit,
     onNotesChange: (String) -> Unit,
     onChooseArtwork: () -> Unit,
     onDelete: () -> Unit,
@@ -79,6 +84,7 @@ fun ItemContent(
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
             IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
             Text("Item", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            IconButton(onClick = onEdit) { Icon(AppIcons.Edit, contentDescription = "Edit item") }
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(AppIcons.MoreVert, contentDescription = "More options") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -184,7 +190,7 @@ fun ItemContent(
             }
 
             SectionLabel("Tags")
-            TagChips(tags = tags, onAdd = onAddTag, onClick = onTagClick)
+            TagChips(tags = tags, onAdd = onAddTag, onClick = onTagClick, onRemove = onRemoveTag)
 
             SectionLabel("Notes")
             OutlinedTextField(
@@ -253,7 +259,7 @@ private fun ItemDetailsPreview() {
             ),
             tags = listOf(Tag(id = 1, name = "movie", reserved = "movie", createdAt = 0)),
             canChooseArtwork = true,
-            onBack = {}, onAddTag = {}, onTagClick = {}, onNotesChange = {}, onChooseArtwork = {}, onDelete = {},
+            onBack = {}, onAddTag = {}, onTagClick = {}, onRemoveTag = {}, onEdit = {}, onNotesChange = {}, onChooseArtwork = {}, onDelete = {},
         )
     }
 }

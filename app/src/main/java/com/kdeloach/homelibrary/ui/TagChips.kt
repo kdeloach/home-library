@@ -2,7 +2,24 @@
 
 package com.kdeloach.homelibrary.ui
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -29,6 +46,8 @@ fun TagChips(
     onClick: (Tag) -> Unit,
     modifier: Modifier = Modifier,
     addLabel: String = "Add tag",
+    /** If set, a long press on a chip offers "Remove from this item". */
+    onRemove: ((Tag) -> Unit)? = null,
 ) {
     FlowRow(
         modifier = modifier,
@@ -36,6 +55,10 @@ fun TagChips(
     ) {
         tags.forEach { tag ->
             val color = tagColor(tag)
+            if (onRemove != null) {
+                LongPressTagChip(tag, color, onClick = { onClick(tag) }, onRemove = { onRemove(tag) })
+                return@forEach
+            }
             InputChip(
                 selected = true,
                 onClick = { onClick(tag) },
@@ -53,6 +76,44 @@ fun TagChips(
             label = { Text(addLabel) },
             leadingIcon = { Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
         )
+    }
+}
+
+/** A tag chip that opens with a tap and offers "Remove from this item" on a long press. */
+@Composable
+private fun LongPressTagChip(tag: Tag, color: TagColor, onClick: () -> Unit, onRemove: () -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    // Same size as the other chips, including their 48dp touch height.
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.height(48.dp)) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = color.container,
+            contentColor = color.content,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true }),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .height(32.dp)
+                    .padding(start = 8.dp, end = 12.dp),
+            ) {
+                Icon(AppIcons.Tag, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(tag.name, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text("Remove from this item", color = MaterialTheme.colorScheme.error) },
+                leadingIcon = { Icon(AppIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    menuOpen = false
+                    onRemove()
+                },
+            )
+        }
     }
 }
 

@@ -274,6 +274,27 @@ class LibraryViewModel(
         }
     }
 
+    /**
+     * Saves the Edit item screen: item [itemId]'s [title] (ignored if blank) and its tags,
+     * which become exactly [tagIds]. [onDone] runs once it's saved.
+     */
+    fun saveItemEdits(itemId: Long, title: String, tagIds: Set<Long>, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                title.trim().takeIf { it.isNotEmpty() }?.let { newTitle ->
+                    updateFresh(itemId) { if (it.title == newTitle) it else it.copy(title = newTitle) }
+                }
+                val current = tagDao.observeTagsForItem(itemId).first().map { it.id }.toSet()
+                (current - tagIds).forEach { tagDao.removeLink(itemId, it) }
+                (tagIds - current).forEach { tagDao.addLink(itemId, it) }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't save edits to item $itemId", e)
+            }
+            syncKind(itemId)
+            onDone()
+        }
+    }
+
     /** Swaps tag [oldId] on a saved item for [newId] (one of its sub-tags). */
     fun replaceItemTag(itemId: Long, oldId: Long, newId: Long) {
         if (oldId == newId) return

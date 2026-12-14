@@ -815,6 +815,26 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun saveItemEdits_renamesAndSetsExactlyTheChosenTags() {
+        scanAndSave(scan)
+        val id = dao.items.value.single().id
+        viewModel.createTag("Box 1") { viewModel.setItemTag(id, it, true) }
+        viewModel.createTag("Shelf")
+        var done = false
+        viewModel.saveItemEdits(id, "  The Matrix (4K)  ", setOf(tagNamed("shelf").id, 1L)) { done = true }
+        assertTrue(done)
+        assertEquals("The Matrix (4K)", dao.items.value.single().title)
+        val names = runBlocking { tagDao.observeTagsForItem(id).first() }.map { it.name }.toSet()
+        assertEquals(setOf("shelf", "movie"), names)
+        assertEquals(Category.Movie, dao.items.value.single().kind)
+
+        // A blank title is ignored; dropping movie makes it Other.
+        viewModel.saveItemEdits(id, " ", setOf(tagNamed("shelf").id))
+        assertEquals("The Matrix (4K)", dao.items.value.single().title)
+        assertEquals(Category.Misc, dao.items.value.single().kind)
+    }
+
+    @Test
     fun movieAndBookTags_arentCreatedAtStartup() {
         tagDao.tags.value = emptyList()
         LibraryViewModel(dao, settings, lookup, covers, tagDao, tagPhotos, photos, clock = { 1_000L })

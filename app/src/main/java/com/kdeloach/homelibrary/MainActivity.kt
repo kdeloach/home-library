@@ -62,6 +62,7 @@ import com.kdeloach.homelibrary.ui.NEW_TAG_ID
 import com.kdeloach.homelibrary.ui.TagEditSheet
 import com.kdeloach.homelibrary.ui.TagPickerSheet
 import com.kdeloach.homelibrary.ui.TagsListContent
+import com.kdeloach.homelibrary.ui.ItemEditContent
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 
 class MainActivity : ComponentActivity() {
@@ -95,6 +96,7 @@ private const val SETTINGS = "settings"
 private const val SCAN = "scan"
 private const val ITEM = "item:"
 private const val TAG = "tag:"
+private const val EDIT = "edit:"
 
 @Composable
 private fun App(viewModel: LibraryViewModel) {
@@ -323,7 +325,6 @@ private fun App(viewModel: LibraryViewModel) {
                 val item by remember(id) { viewModel.item(id) }.collectAsStateWithLifecycle(initialValue = null)
                 val itemTags by remember(id) { viewModel.tagsForItem(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
                 var picking by rememberSaveable { mutableStateOf(false) }
-                var editingTagId by rememberSaveable { mutableStateOf<Long?>(null) }
                 val shown = item ?: return@Scaffold
                 key(id) {
                     ItemContent(
@@ -332,7 +333,9 @@ private fun App(viewModel: LibraryViewModel) {
                         canChooseArtwork = settings.lookupEnabledFor(shown.kind),
                         onBack = ::pop,
                         onAddTag = { picking = true },
-                        onTagClick = { editingTagId = it.id },
+                        onTagClick = { push("$TAG${it.id}") },
+                        onRemoveTag = { viewModel.setItemTag(id, it.id, false) },
+                        onEdit = { push("$EDIT$id") },
                         onNotesChange = { viewModel.setItemNotes(id, it) },
                         onChooseArtwork = { viewModel.openArtworkPicker(shown) },
                         onDelete = {
@@ -342,30 +345,6 @@ private fun App(viewModel: LibraryViewModel) {
                         modifier = modifier,
                     )
                 }
-                val editing = itemTags.firstOrNull { it.id == editingTagId }
-                if (editing != null) {
-                    TagEditSheet(
-                        tag = editing,
-                        subTags = tags.filter { it.tag.parentId == editing.id },
-                        onUseSubTag = { sub ->
-                            viewModel.replaceItemTag(id, editing.id, sub.id)
-                            editingTagId = null
-                        },
-                        onCreateSubTag = { name ->
-                            viewModel.createTag(name, editing.id) { viewModel.replaceItemTag(id, editing.id, it) }
-                            editingTagId = null
-                        },
-                        onOpenTag = {
-                            editingTagId = null
-                            push("$TAG${editing.id}")
-                        },
-                        onRemove = {
-                            viewModel.setItemTag(id, editing.id, false)
-                            editingTagId = null
-                        },
-                        onDismiss = { editingTagId = null },
-                    )
-                }
                 if (picking) {
                     TagPickerSheet(
                         tags = tags,
@@ -373,6 +352,25 @@ private fun App(viewModel: LibraryViewModel) {
                         onToggle = { tagId, on -> viewModel.setItemTag(id, tagId, on) },
                         onCreate = { name, parentId -> viewModel.createTag(name, parentId) { viewModel.setItemTag(id, it, true) } },
                         onDismiss = { picking = false },
+                    )
+                }
+            }
+            top.startsWith(EDIT) -> {
+                val id = top.removePrefix(EDIT).toLong()
+                val item by remember(id) { viewModel.item(id) }.collectAsStateWithLifecycle(initialValue = null)
+                // Wait for the item's tags so the editor starts from them.
+                val itemTags by remember(id) { viewModel.tagsForItem(id) }.collectAsStateWithLifecycle(initialValue = null)
+                val shown = item ?: return@Scaffold
+                val startTags = itemTags ?: return@Scaffold
+                key(id) {
+                    ItemEditContent(
+                        item = shown,
+                        tags = tags,
+                        initialTagIds = startTags.map { it.id }.toSet(),
+                        onClose = ::pop,
+                        onSave = { title, tagIds -> viewModel.saveItemEdits(id, title, tagIds) { pop() } },
+                        onCreateTag = { name, parentId, onReady -> viewModel.createTag(name, parentId, onReady) },
+                        modifier = modifier,
                     )
                 }
             }
