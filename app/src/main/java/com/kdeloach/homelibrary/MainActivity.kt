@@ -45,6 +45,8 @@ import com.kdeloach.homelibrary.data.kind
 import com.kdeloach.homelibrary.debug.DebugLog
 import com.kdeloach.homelibrary.scan.ScanResult
 import com.kdeloach.homelibrary.scan.startBarcodeScan
+import com.kdeloach.homelibrary.scan.CameraCapture
+import com.kdeloach.homelibrary.scan.CameraMode
 import com.kdeloach.homelibrary.ui.AppIcons
 import com.kdeloach.homelibrary.ui.ArtworkPickerContent
 import com.kdeloach.homelibrary.ui.ItemContent
@@ -125,29 +127,27 @@ private fun App(viewModel: LibraryViewModel) {
     val photoAddState by viewModel.photoAdd.collectAsStateWithLifecycle()
     val photoAdd = photoAddState
 
-    // Camera for adding items without a barcode.
-    var photoUri by rememberSaveable { mutableStateOf<String?>(null) }
-    // True while the camera is open for a scanned barcode that wasn't found.
+    // The in-app camera (scan a barcode or take a photo), drawn over everything while open:
+    // the mode it's in, or null when closed. + opens it in the mode last used.
+    var cameraMode by rememberSaveable { mutableStateOf<CameraMode?>(null) }
+    var lastCameraMode by rememberSaveable { mutableStateOf(CameraMode.Barcode) }
+    // True while adding a photo for a scanned barcode that wasn't found.
     var photoForScan by rememberSaveable { mutableStateOf(false) }
-    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val uri = photoUri
-        photoUri = null
-        if (saved && uri != null) viewModel.startPhotoAdd(Uri.parse(uri), forScan = photoForScan)
-        photoForScan = false
+    fun closeCamera() {
+        cameraMode = null
     }
-    val photo = {
-        val uri = viewModel.newCameraUri()
-        photoUri = uri.toString()
-        takePhoto.launch(uri)
-    }
+    val photo = { cameraMode = CameraMode.Photo }
     val photoForNotFoundScan = {
         photoForScan = true
         photo()
     }
-    // The same flow from a photo already on the phone.
+    // A photo already on the phone (from the camera's gallery button too).
     val choosePhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) viewModel.startPhotoAdd(uri, forScan = photoForScan)
-        photoForScan = false
+        if (uri != null) {
+            closeCamera()
+            viewModel.startPhotoAdd(uri, forScan = photoForScan)
+            photoForScan = false
+        }
     }
     val gallery = {
         choosePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -157,20 +157,19 @@ private fun App(viewModel: LibraryViewModel) {
         gallery()
     }
 
-    val scan = {
-        startBarcodeScan(context) { result ->
-            // Cancelling keeps you where you were; a code for something already in
-            // the library opens it.
-            viewModel.onScanResult(result) { target ->
-                val route = when (target) {
-                    ScanTarget.Screen -> SCAN
-                    is ScanTarget.OpenItem -> "$ITEM${target.id}"
-                    is ScanTarget.OpenTag -> "$TAG${target.id}"
-                }
-                if (stackText.split('|').last() != route) stackText = "$stackText|$route"
+    // A code read by the camera: something already in the library opens; anything else goes to the scan screen.
+    val onScanned = { result: ScanResult ->
+        viewModel.onScanResult(result) { target ->
+            val route = when (target) {
+                ScanTarget.Screen -> SCAN
+                is ScanTarget.OpenItem -> "$ITEM${target.id}"
+                is ScanTarget.OpenTag -> "$TAG${target.id}"
             }
+            if (stackText.split('|').last() != route) stackText = "$stackText|$route"
         }
     }
+    val scan = { cameraMode = CameraMode.Barcode }
+    val openCamera = { cameraMode = lastCameraMode }
     val leaveScan = {
         viewModel.endScanSession()
         pop()
@@ -179,7 +178,7 @@ private fun App(viewModel: LibraryViewModel) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
-            if (picker == null && artPicker == null && photoAdd == null && stack.size == 1) {
+            if (cameraMode == null && picker == null && artPicker == null && photoAdd == null && stack.size == 1) {
                 NavigationBar {
                     for (category in Category.entries) {
                         NavigationBarItem(
@@ -209,6 +208,34 @@ private fun App(viewModel: LibraryViewModel) {
         },
     ) { innerPadding ->
         val modifier = Modifier.padding(innerPadding)
+        val camera = cameraMode
+        if (camera != null) {
+            val close = {
+                closeCamera()
+                photoForScan = false
+            }
+            BackHandler(onBack = close)
+            CameraCapture(
+                mode = camera,
+                onModeChange = {
+                    cameraMode = it
+                    lastCameraMode = it
+                },
+                onBarcode = { result ->
+                    close()
+                    onScanned(result)
+                },
+                onPhoto = { uri ->
+                    closeCamera()
+                    viewModel.startPhotoAdd(uri, forScan = photoForScan)
+                    photoForScan = false
+                },
+                onGallery = gallery,
+                onClose = close,
+                modifier = modifier,
+            )
+            return@Scaffold
+        }
         if (picker != null) {
             BackHandler(onBack = viewModel::closeMatchPicker)
             MatchPickerContent(
@@ -427,9 +454,7 @@ private fun App(viewModel: LibraryViewModel) {
                 TagsListContent(
                     tags = tags,
                     onOpen = { push("$TAG${it.id}") },
-                    onScanClick = scan,
-                    onPhotoClick = photo,
-                    onGalleryClick = gallery,
+                    onAddClick = openCamera,
                     onAdd = {
                         newTagCode = null
                         namingTag = true
@@ -484,13 +509,11 @@ private fun App(viewModel: LibraryViewModel) {
                         items = tabItems,
                         listView = settings.listView,
                         onListViewChange = viewModel::setListView,
-                        onScanClick = scan,
+                        onAddClick = openCamera,
                         onOpenSettings = { push(SETTINGS) },
                         onItemClick = { push("$ITEM${it.id}") },
                         modifier = modifier,
                         onItemShown = viewModel::ensureArtwork,
-                        onPhotoClick = photo,
-                        onGalleryClick = gallery,
                         onDeleteItem = viewModel::delete,
                     )
                 }

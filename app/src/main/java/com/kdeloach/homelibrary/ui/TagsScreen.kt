@@ -83,9 +83,7 @@ fun TagsListContent(
     /** The header's "New tag" button: asks for the name (see [naming]). */
     onAdd: () -> Unit,
     /** The + menu's scan and photo actions for adding items, the same as on the other tabs. */
-    onScanClick: () -> Unit,
-    onPhotoClick: () -> Unit,
-    onGalleryClick: () -> Unit,
+    onAddClick: () -> Unit,
     /** Asking for the new tag's name; [newTagCode] is the code scanned for it, if any. */
     naming: Boolean,
     newTagCode: String?,
@@ -157,9 +155,7 @@ fun TagsListContent(
             }
         }
         AddButton(
-            onScanClick = onScanClick,
-            onPhotoClick = onPhotoClick,
-            onGalleryClick = onGalleryClick,
+            onClick = onAddClick,
             modifier = Modifier.align(Alignment.BottomEnd),
         )
     }
@@ -704,9 +700,7 @@ private fun TagsListPreview() {
         onAdd = {},
         onScanNewTagCode = {},
         onRemoveNewTagCode = {},
-        onScanClick = {},
-        onPhotoClick = {},
-        onGalleryClick = {},
+        onAddClick = {},
         naming = false,
         newTagCode = null,
         onCreate = {},

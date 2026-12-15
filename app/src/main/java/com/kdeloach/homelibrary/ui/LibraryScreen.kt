@@ -73,13 +73,12 @@ fun LibraryContent(
     items: List<Item>,
     listView: Boolean,
     onListViewChange: (Boolean) -> Unit,
-    onScanClick: () -> Unit,
+    /** The + button: opens the camera (scan a barcode or take a photo). */
+    onAddClick: () -> Unit,
     onOpenSettings: () -> Unit,
     onItemClick: (Item) -> Unit,
     modifier: Modifier = Modifier,
     onItemShown: (Item) -> Unit = {},
-    onPhotoClick: () -> Unit = {},
-    onGalleryClick: () -> Unit = {},
     onDeleteItem: (Item) -> Unit = {},
 ) {
     val query = rememberTextFieldState()
@@ -184,72 +183,17 @@ fun LibraryContent(
         }
 
         AddButton(
-            onScanClick = onScanClick,
-            onPhotoClick = onPhotoClick,
-            onGalleryClick = onGalleryClick,
+            onClick = onAddClick,
             modifier = Modifier.align(Alignment.BottomEnd),
         )
     }
 }
 
-/** The + speed dial on every tab, for adding items: take a photo or scan a barcode. */
+/** The + button on every tab, for adding items: opens the in-app camera. */
 @Composable
-fun AddButton(
-    onScanClick: () -> Unit,
-    onPhotoClick: () -> Unit,
-    onGalleryClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    if (expanded) {
-        BackHandler { expanded = false }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f))
-                .pointerInput(Unit) { detectTapGestures { expanded = false } },
-        )
-    }
-    Column(
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = modifier.padding(16.dp),
-    ) {
-        if (expanded) {
-            SpeedDialAction("Take photo", AppIcons.Camera) {
-                expanded = false
-                onPhotoClick()
-            }
-            SpeedDialAction("Choose photo", AppIcons.Image) {
-                expanded = false
-                onGalleryClick()
-            }
-            SpeedDialAction("Scan barcode", AppIcons.Barcode) {
-                expanded = false
-                onScanClick()
-            }
-        }
-        FloatingActionButton(onClick = { expanded = !expanded }) {
-            Icon(
-                if (expanded) AppIcons.Close else AppIcons.Add,
-                contentDescription = if (expanded) "Close" else "Add",
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpeedDialAction(label: String, icon: ImageVector, onClick: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 4.dp)) {
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            shadowElevation = 2.dp,
-            onClick = onClick,
-        ) {
-            Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        SmallFloatingActionButton(onClick = onClick) { Icon(icon, contentDescription = label) }
+fun AddButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    FloatingActionButton(onClick = onClick, modifier = modifier.padding(16.dp)) {
+        Icon(AppIcons.Add, contentDescription = "Add")
     }
 }
 
