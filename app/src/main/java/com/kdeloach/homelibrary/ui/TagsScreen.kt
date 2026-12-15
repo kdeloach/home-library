@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.TAG_COLOR_COUNT
+import com.kdeloach.homelibrary.data.UNCATEGORIZED
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagTree
 import com.kdeloach.homelibrary.data.TagWithCount
@@ -439,7 +440,7 @@ fun TagDetailContent(
                         "${if (items.size == 1) "is" else "are"} tagged. $what will be deleted; " +
                         "the items stay in your library." +
                         // The auto-generated movie/book tag says what its items are.
-                        tag.reserved?.let { " They'll no longer count as ${it}s until tagged again." }.orEmpty(),
+                        tag.reserved?.takeIf { it != UNCATEGORIZED }?.let { " They'll no longer count as ${it}s until tagged again." }.orEmpty(),
                 )
             },
             confirmButton = {

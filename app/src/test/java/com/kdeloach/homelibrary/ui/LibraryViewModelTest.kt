@@ -11,6 +11,7 @@ import com.kdeloach.homelibrary.data.TAG_COLOR_COUNT
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.data.UNCATEGORIZED
 import com.kdeloach.homelibrary.debug.SampleSet
 import com.kdeloach.homelibrary.metadata.ArtworkResult
 import com.kdeloach.homelibrary.metadata.CoverStore
@@ -135,14 +136,23 @@ private class FakeTagPhotos : TagPhotoStore {
     }
     override fun newCameraUri(): Uri = throw UnsupportedOperationException()
     override suspend fun importItemPhoto(uri: Uri): String = "/item-photos/1.jpg"
+    private var copies = 0
+    override suspend fun copyItemPhoto(path: String): String = "/item-photos/copy-${++copies}.jpg"
 }
 
 private class FakePhotoIdentifier : PhotoIdentifier {
-    var suggestion: PhotoSuggestion? = PhotoSuggestion("Dune", "Frank Herbert")
+    var suggestions: List<PhotoSuggestion> = listOf(PhotoSuggestion("Dune", "Frank Herbert"))
     var failure: String? = null
-    override suspend fun identify(photoPath: String, key: String, tagNames: List<String>): PhotoSuggestion? {
+    val descriptions = mutableListOf<String?>()
+    override suspend fun identify(
+        photoPath: String,
+        key: String,
+        tagNames: List<String>,
+        description: String?,
+    ): List<PhotoSuggestion> {
+        descriptions += description
         failure?.let { throw IdentifyException(it) }
-        return suggestion
+        return suggestions
     }
     var classification: Classification? = Classification(Category.Movie)
     val classified = mutableListOf<Pair<String?, List<String>>>()
@@ -347,11 +357,11 @@ class LibraryViewModelTest {
         assertTrue(scannedAgain)
         assertTrue(dao.items.value.isEmpty())
 
-        photos.suggestion = PhotoSuggestion("HDMI cable 2m")
+        photos.suggestions = listOf(PhotoSuggestion("HDMI cable 2m"))
         viewModel.beginPhotoAdd(forScan = true)
         assertNull(viewModel.status.value)
         viewModel.identifyPhoto("/item-photos/1.jpg")
-        viewModel.savePhotoAdd("HDMI cable 2m", null, "") {}
+        viewModel.savePhotoAdd {}
 
         val saved = dao.items.value.single()
         assertEquals("HDMI cable 2m", saved.title)
@@ -368,7 +378,8 @@ class LibraryViewModelTest {
         viewModel.onScanResult(scan)
         viewModel.beginPhotoAdd(forScan = false)
         viewModel.identifyPhoto("/item-photos/1.jpg")
-        viewModel.savePhotoAdd("Lamp", null, "") {}
+        viewModel.addPhotoItem("Lamp")
+        viewModel.savePhotoAdd {}
         assertEquals("", dao.items.value.single().barcode)
     }
 
@@ -1212,39 +1223,86 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun photo_suggestionIsShownThenSavedWithPhotoAsPicture() = kotlinx.coroutines.test.runTest(dispatcher) {
-        photos.suggestion = PhotoSuggestion("HDMI cable 2m")
+    fun photo_otherItem_isSavedWithACopyOfThePhotoAndClaudesTag() = kotlinx.coroutines.test.runTest(dispatcher) {
+        photos.suggestions = listOf(PhotoSuggestion("HDMI cable 2m", classification = Classification(Category.Misc, "cables")))
         viewModel.setAnthropicKey("good")
         viewModel.identifyPhoto("/item-photos/1.jpg")
-        assertEquals(
-            PhotoAddState.Suggested(PhotoSuggestion("HDMI cable 2m")),
-            viewModel.photoAdd.value!!.state,
-        )
+        val add = viewModel.photoAdd.value!!
+        assertEquals(PhotoAddState.Listed, add.state)
+        assertEquals(listOf("HDMI cable 2m"), add.items.map { it.title })
 
-        var opened = false
-        viewModel.savePhotoAdd("HDMI cable 2m", null, "In the drawer") { opened = true }
+        var savedIds: List<Long>? = null
+        viewModel.savePhotoAdd { savedIds = it }
 
         val saved = dao.items.value.single()
+        assertEquals(listOf(saved.id), savedIds)
         assertEquals("", saved.barcode)
         assertEquals("misc", saved.category)
         assertEquals("HDMI cable 2m", saved.title)
-        assertEquals("/item-photos/1.jpg", saved.coverPath)
-        assertEquals("In the drawer", saved.notes)
-        assertTrue(opened)
+        assertEquals("/item-photos/copy-1.jpg", saved.coverPath)
+        assertEquals(listOf("cables"), userTags().map { it.name })
         assertNull(viewModel.photoAdd.value)
-        assertEquals(LookupState.Done(), scanned().lookup)
+        // The original photo goes once each item has its copy.
+        assertTrue("/item-photos/1.jpg" in tagPhotos.deleted)
     }
 
     @Test
-    fun photo_nothingRecognised_asksToTypeName() = kotlinx.coroutines.test.runTest(dispatcher) {
-        photos.suggestion = null
+    fun photo_severalItems_areAllAdded_andUnknownOnesAreUncategorized() = kotlinx.coroutines.test.runTest(dispatcher) {
+        viewModel.setLookupOn(true)
+        viewModel.setTmdbKey("key")
+        viewModel.setAnthropicKey("good")
+        photos.suggestions = listOf(
+            PhotoSuggestion("Dune", "Frank Herbert", Classification(Category.Book)),
+            PhotoSuggestion("The Matrix", classification = Classification(Category.Movie)),
+            PhotoSuggestion("Mystery box"),
+            PhotoSuggestion("Lamp"),
+        )
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        // Looked up while reviewing.
+        val items = viewModel.photoAdd.value!!.items
+        assertEquals(1965, items[0].match?.year)
+        assertEquals(603L, items[1].match?.tmdbId)
+        assertNull(items[2].match)
+
+        // A wrong one is removed.
+        viewModel.removePhotoItem(items[3].key)
+        viewModel.createTag("Shelf 2") { viewModel.setPhotoTag(it, true) }
+        var savedIds: List<Long> = emptyList()
+        viewModel.savePhotoAdd { savedIds = it }
+
+        assertEquals(3, savedIds.size)
+        val byTitle = dao.items.value.associateBy { it.title }
+        assertEquals(setOf("Dune", "The Matrix", "Mystery box"), byTitle.keys)
+        assertEquals(Category.Book, byTitle.getValue("Dune").kind)
+        assertEquals(Category.Movie, byTitle.getValue("The Matrix").kind)
+        assertEquals("Lana Wachowski", byTitle.getValue("The Matrix").director)
+        assertEquals(Category.Misc, byTitle.getValue("Mystery box").kind)
+        // Official covers where found; a copy of the photo otherwise.
+        assertTrue(byTitle.getValue("Dune").coverPath!!.startsWith("/covers/"))
+        assertTrue(byTitle.getValue("Mystery box").coverPath!!.startsWith("/item-photos/copy-"))
+        val uncategorized = tagDao.tags.value.single { it.reserved == UNCATEGORIZED }
+        val shelf = tagNamed("shelf 2")
+        fun tagsOf(title: String) = runBlocking { tagDao.observeTagsForItem(byTitle.getValue(title).id).first() }.map { it.id }.toSet()
+        assertEquals(setOf(uncategorized.id, shelf.id), tagsOf("Mystery box"))
+        assertTrue(shelf.id in tagsOf("Dune") && shelf.id in tagsOf("The Matrix"))
+    }
+
+    @Test
+    fun photo_nothingRecognised_leavesAnEmptyListToTypeInto() = kotlinx.coroutines.test.runTest(dispatcher) {
+        photos.suggestions = emptyList()
         viewModel.setAnthropicKey("good")
         viewModel.identifyPhoto("/item-photos/1.jpg")
-        assertEquals(PhotoAddState.NotFound, viewModel.photoAdd.value!!.state)
+        assertEquals(PhotoAddState.Listed, viewModel.photoAdd.value!!.state)
+        assertTrue(viewModel.photoAdd.value!!.items.isEmpty())
+
+        viewModel.addPhotoItem("Desk lamp")
+        viewModel.savePhotoAdd {}
+        assertEquals("Desk lamp", dao.items.value.single().title)
+        assertEquals(UNCATEGORIZED, tagDao.tags.value.single { it.reserved != null && it.reserved !in setOf("movie", "book") }.reserved)
     }
 
     @Test
-    fun photo_withoutAnthropicKey_asksToTypeName() = kotlinx.coroutines.test.runTest(dispatcher) {
+    fun photo_withoutAnthropicKey_asksToTypeNames() = kotlinx.coroutines.test.runTest(dispatcher) {
         viewModel.identifyPhoto("/item-photos/1.jpg")
         assertEquals(PhotoAddState.NoKey, viewModel.photoAdd.value!!.state)
     }
@@ -1258,21 +1316,45 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun photoBook_isLookedUpByTitleAndPhotoReplaced() = kotlinx.coroutines.test.runTest(dispatcher) {
-        viewModel.setLookupOn(true)
-        covers.files += "/item-photos/1.jpg"
+    fun photo_retryWithDescription_keepsTypedItemsAndRemovedOnesStayRemoved() = kotlinx.coroutines.test.runTest(dispatcher) {
         viewModel.setAnthropicKey("good")
-        photos.suggestion = PhotoSuggestion("Dune", "Frank Herbert", Classification(Category.Book))
+        photos.suggestions = listOf(PhotoSuggestion("Lamp"), PhotoSuggestion("Table"))
         viewModel.identifyPhoto("/item-photos/1.jpg")
-        viewModel.savePhotoAdd("Dune", "Frank Herbert", "") {}
+        viewModel.removePhotoItem(viewModel.photoAdd.value!!.items.single { it.title == "Table" }.key)
+        viewModel.addPhotoItem("Rug")
 
-        val saved = dao.items.value.single()
-        assertEquals("Dune", saved.title)
-        assertEquals("Frank Herbert", saved.author)
-        assertEquals(1965, saved.year)
-        assertEquals("/covers/1.jpg", saved.coverPath)
-        assertTrue("/item-photos/1.jpg" !in covers.files)
-        assertTrue(scanned().lookup is LookupState.Done)
+        photos.suggestions = listOf(PhotoSuggestion("Lamp"), PhotoSuggestion("Table"), PhotoSuggestion("Chair"))
+        viewModel.retryPhoto("the furniture")
+        assertEquals("the furniture", photos.descriptions.last())
+        assertEquals(listOf("Lamp", "Chair", "Rug"), viewModel.photoAdd.value!!.items.map { it.title })
+    }
+
+    @Test
+    fun photo_fixingAnItem_looksItUpAsTheNewKind() = kotlinx.coroutines.test.runTest(dispatcher) {
+        viewModel.setLookupOn(true)
+        viewModel.setAnthropicKey("good")
+        photos.suggestions = listOf(PhotoSuggestion("Dune"))
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        val key = viewModel.photoAdd.value!!.items.single().key
+        assertTrue(lookup.bookSearches.isEmpty())
+
+        viewModel.editPhotoItem(key, "Dune", "Frank Herbert", Category.Book)
+        assertEquals(listOf("Dune Frank Herbert"), lookup.bookSearches)
+        assertEquals(1965, viewModel.photoAdd.value!!.items.single().match?.year)
+    }
+
+    @Test
+    fun photo_aScanWithNoMatch_givesItsBarcodeOnlyToASingleItem() = kotlinx.coroutines.test.runTest(dispatcher) {
+        lookup.productResult = MetadataResult.NotFound("nope")
+        viewModel.setLookupOn(true)
+        viewModel.setAnthropicKey("good")
+        useClaude(null)
+        viewModel.onScanResult(scan)
+        photos.suggestions = listOf(PhotoSuggestion("Lamp"), PhotoSuggestion("Rug"))
+        viewModel.beginPhotoAdd(forScan = true)
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        viewModel.savePhotoAdd {}
+        assertEquals(listOf("", ""), dao.items.value.map { it.barcode })
     }
 
     @Test
@@ -1286,61 +1368,6 @@ class LibraryViewModelTest {
         viewModel.onScanResult(scan)
         assertEquals(listOf("Sin City" to null), lookup.titleLookups)
         assertEquals("The Matrix", scanned().item.title)
-    }
-
-    @Test
-    fun photoMovie_isMatchedBeforeSaveAndUsesOfficialCover() = kotlinx.coroutines.test.runTest(dispatcher) {
-        viewModel.setLookupOn(true)
-        viewModel.setTmdbKey("key")
-        viewModel.setAnthropicKey("good")
-        covers.files += "/item-photos/1.jpg"
-        photos.suggestion = PhotoSuggestion("The Matrix", classification = Classification(Category.Movie))
-        viewModel.identifyPhoto("/item-photos/1.jpg")
-        val add = viewModel.photoAdd.value!!
-        assertEquals("https://img/x.jpg", add.match?.coverUrl)
-        assertEquals(listOf("The Matrix" to null), lookup.titleLookups)
-
-        viewModel.savePhotoAdd("The Matrix", null, "") {}
-        // The match found while adding is used, not looked up again.
-        assertEquals(1, lookup.titleLookups.size)
-        val saved = dao.items.value.single()
-        assertEquals(603L, saved.tmdbId)
-        assertEquals("/covers/1.jpg", saved.coverPath)
-        assertTrue("/item-photos/1.jpg" !in covers.files)
-    }
-
-    @Test
-    fun photoMovie_withoutMatch_keepsThePhoto() = kotlinx.coroutines.test.runTest(dispatcher) {
-        viewModel.setLookupOn(true)
-        viewModel.setTmdbKey("key")
-        viewModel.setAnthropicKey("good")
-        lookup.result = MetadataResult.NotFound("no")
-        photos.suggestion = PhotoSuggestion("Home video", classification = Classification(Category.Movie))
-        viewModel.identifyPhoto("/item-photos/1.jpg")
-        assertNull(viewModel.photoAdd.value!!.match)
-        assertEquals("Home video", viewModel.photoAdd.value!!.matchedTitle)
-
-        viewModel.savePhotoAdd("Home video", null, "") {}
-        assertEquals("/item-photos/1.jpg", dao.items.value.single().coverPath)
-    }
-
-    @Test
-    fun photoBook_renamedBeforeSave_isLookedUpAgain() = kotlinx.coroutines.test.runTest(dispatcher) {
-        viewModel.setLookupOn(true)
-        viewModel.setAnthropicKey("good")
-        photos.suggestion = PhotoSuggestion("Dune", "Frank Herbert", Classification(Category.Book))
-        viewModel.identifyPhoto("/item-photos/1.jpg")
-        assertEquals(listOf("Dune Frank Herbert"), lookup.bookSearches)
-        viewModel.savePhotoAdd("Dune Messiah", "Frank Herbert", "") {}
-        assertEquals(listOf("Dune Frank Herbert", "Dune Messiah Frank Herbert"), lookup.bookSearches)
-    }
-
-    @Test
-    fun photo_tagsApply() = kotlinx.coroutines.test.runTest(dispatcher) {
-        viewModel.identifyPhoto("/item-photos/1.jpg")
-        viewModel.createTag("Bin 1") { viewModel.setPhotoTag(it, true) }
-        viewModel.savePhotoAdd("Catan", null, "") {}
-        assertEquals(setOf(ItemTag(1, 3)), tagDao.links.value)
     }
 
     @Test
@@ -1435,25 +1462,6 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun photo_claudeUnsure_asksUserToCheck() = kotlinx.coroutines.test.runTest(dispatcher) {
-        viewModel.setAnthropicKey("good")
-        photos.suggestion = PhotoSuggestion("Dune", classification = Classification(Category.Movie, sure = false))
-        viewModel.identifyPhoto("/item-photos/1.jpg")
-        assertEquals(Category.Movie, viewModel.photoAdd.value!!.category)
-        assertTrue(viewModel.photoAdd.value!!.typeUnsure)
-        viewModel.setPhotoTag(1, true)
-        assertTrue(!viewModel.photoAdd.value!!.typeUnsure)
-    }
-
-    @Test
-    fun photo_withoutClaude_hasNoType() = kotlinx.coroutines.test.runTest(dispatcher) {
-        viewModel.identifyPhoto("/item-photos/1.jpg")
-        assertNull(viewModel.photoAdd.value!!.category)
-        viewModel.savePhotoAdd("Catan", null, "") {}
-        assertEquals("misc", dao.items.value.single().category)
-    }
-
-    @Test
     fun taggingDraftMovie_looksItUpAsAMovie() {
         viewModel.setLookupOn(true)
         viewModel.setTmdbKey("key")
@@ -1481,24 +1489,6 @@ class LibraryViewModelTest {
         viewModel.onScanResult(ScanResult.Success("5051892000001", "EAN-13", "Product"))
         assertEquals(setOf(tagNamed("Bin 3").id), scanned().draftTags.carried())
         assertEquals(setOf(tagNamed("Bin 3").id, tagNamed("movie").id), scanned().draftTags.ids)
-    }
-
-    @Test
-    fun photo_typeTagComesFromClaude() = kotlinx.coroutines.test.runTest(dispatcher) {
-        viewModel.setAnthropicKey("good")
-        photos.suggestion = PhotoSuggestion("DeWalt drill", classification = Classification(Category.Misc, "Tools"))
-        viewModel.identifyPhoto("/item-photos/1.jpg")
-        assertEquals("tools", viewModel.photoAdd.value!!.tags.newName)
-        assertEquals(Category.Misc, viewModel.photoAdd.value!!.category)
-
-        viewModel.setPhotoTag(2, true)
-        assertEquals(Category.Book, viewModel.photoAdd.value!!.category)
-        viewModel.setPhotoTag(2, false)
-        assertEquals(Category.Misc, viewModel.photoAdd.value!!.category)
-
-        viewModel.savePhotoAdd("DeWalt drill", null, "") {}
-        assertEquals(setOf(ItemTag(1, tagNamed("Tools").id)), tagDao.links.value)
-        assertEquals("misc", dao.items.value.single().category)
     }
 
     @Test

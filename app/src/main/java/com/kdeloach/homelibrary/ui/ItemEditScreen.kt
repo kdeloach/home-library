@@ -40,6 +40,7 @@ import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagTree
 import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.data.UNCATEGORIZED
 import com.kdeloach.homelibrary.data.treeOrder
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 
@@ -125,6 +126,7 @@ fun ItemEditContent(
 
 /** What a row says under a tag's name: what auto-generated tags mean, a sub-tag's parent, or the tag's notes. */
 private fun tagDetail(tag: Tag, tree: TagTree): String? = when {
+    tag.reserved == UNCATEGORIZED -> "Auto-generated · Claude couldn't tell what it is"
     tag.reserved != null -> "Auto-generated · marks it a ${tag.reserved}"
     tree.ancestors(tag).isNotEmpty() -> "Under ${tree.ancestors(tag).joinToString(" › ") { it.name }}"
     else -> tag.notes?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() }

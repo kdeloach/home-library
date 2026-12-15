@@ -21,8 +21,6 @@ import java.util.Base64
 
 /** Claude's answer about a photo. */
 data class PhotoGuess(
-    /** False when Claude can't tell what the item is. */
-    val found: Boolean,
     /** The item's name as a store would list it; for books and movies, the title. */
     val title: String,
     /** The author, for books; otherwise empty. */
@@ -56,8 +54,12 @@ class ClaudeVision {
         }
     }
 
-    /** Names and classifies the item in [photo]. [tagNames] are the user's tags, to reuse. */
-    suspend fun identify(key: String, photo: File, tagNames: List<String>): PhotoGuess? = withContext(Dispatchers.IO) {
+    /**
+     * Names and classifies every item in [photo]. [tagNames] are the user's tags, to reuse;
+     * [description] is what the user says the photo shows.
+     */
+    suspend fun identify(key: String, photo: File, tagNames: List<String>, description: String?): List<PhotoGuess> =
+        withContext(Dispatchers.IO) {
         val image = ImageBlockParam.builder()
             .source(
                 Base64ImageSource.builder()
@@ -66,15 +68,18 @@ class ClaudeVision {
                     .build(),
             )
             .build()
-        val prompt = "This photo shows one item from someone's home collection. Identify it. " +
-            "Set title to its name as a store would list it; for a book or movie, just the title. " +
+        val prompt = "This photo shows one or more items from someone's home collection, for example a single " +
+            "product or a shelf of books or movies. List every distinct item you can identify, at most " +
+            "$MAX_PHOTO_ITEMS, in the items array. For each, set title to its name as a store would list it; " +
+            "for a book or movie, just the title (read it from the cover or spine). " +
             "Set creator to the author for a book, otherwise leave it empty. " +
             KIND_AND_TAG + tagList(tagNames) +
-            " If you can't tell what the item is, set found to false."
+            (description?.let { " The user says the photo shows: \"$it\". Follow that." } ?: "") +
+            " Leave out anything you can't name at all; if there's nothing, return an empty items array."
         val params = MessageCreateParams.builder()
             .model(MODEL)
             .maxTokens(4000L)
-            .outputConfig(jsonOutput(PHOTO_FIELDS))
+            .outputConfig(jsonListOutput(PHOTO_FIELDS))
             .addUserMessageOfContentBlockParams(
                 listOf(
                     ContentBlockParam.ofImage(image),
@@ -82,17 +87,19 @@ class ClaudeVision {
                 ),
             )
             .build()
-        replyJson(key, params)?.let {
-            PhotoGuess(
-                found = it.optBoolean("found"),
-                title = it.optString("title"),
-                creator = it.optString("creator"),
-                kind = it.optString("kind"),
-                tag = it.optString("tag"),
-                sure = it.optBoolean("sure", true),
-            )
-        }?.takeIf { it.found && it.title.isNotBlank() }
-    }
+        val items = replyJson(key, params)?.optJSONArray("items") ?: return@withContext emptyList()
+        (0 until items.length()).mapNotNull { i ->
+            items.optJSONObject(i)?.let {
+                PhotoGuess(
+                    title = it.optString("title"),
+                    creator = it.optString("creator"),
+                    kind = it.optString("kind"),
+                    tag = it.optString("tag"),
+                    sure = it.optBoolean("sure", true),
+                )
+            }
+        }.filter { it.title.isNotBlank() }
+        }
 
     /** Classifies an item from its [barcode] and, if known, its barcode-database [name] and [category]. */
     suspend fun classify(key: String, barcode: String, name: String?, category: String?, tagNames: List<String>): ProductGuess? =
@@ -155,7 +162,7 @@ class ClaudeVision {
 
         /** Field names and JSON types of each answer. */
         val PHOTO_FIELDS = listOf(
-            "found" to "boolean", "title" to "string", "creator" to "string",
+            "title" to "string", "creator" to "string",
             "kind" to "string", "tag" to "string", "sure" to "boolean",
         )
         val PRODUCT_FIELDS = listOf("kind" to "string", "tag" to "string", "sure" to "boolean", "title" to "string")
@@ -165,6 +172,28 @@ class ClaudeVision {
          * class-based helper generates it by reflection, which crashes on Android
          * (it calls Method.getAnnotatedReturnType, which Android doesn't have).
          */
+        /** Most items asked for from one photo. */
+        const val MAX_PHOTO_ITEMS = 20
+
+        /** Like [jsonOutput], for an object with an "items" array of objects with [fields]. */
+        fun jsonListOutput(fields: List<Pair<String, String>>): OutputConfig {
+            val item = mapOf(
+                "type" to "object",
+                "properties" to fields.associate { (name, type) -> name to mapOf("type" to type) },
+                "required" to fields.map { it.first },
+                "additionalProperties" to false,
+            )
+            val schema = JsonOutputFormat.Schema.builder()
+                .putAdditionalProperty("type", JsonValue.from("object"))
+                .putAdditionalProperty("properties", JsonValue.from(mapOf("items" to mapOf("type" to "array", "items" to item))))
+                .putAdditionalProperty("required", JsonValue.from(listOf("items")))
+                .putAdditionalProperty("additionalProperties", JsonValue.from(false))
+                .build()
+            return OutputConfig.builder()
+                .format(JsonOutputFormat.builder().type(JsonValue.from("json_schema")).schema(schema).build())
+                .build()
+        }
+
         fun jsonOutput(fields: List<Pair<String, String>>): OutputConfig {
             val schema = JsonOutputFormat.Schema.builder()
                 .putAdditionalProperty("type", JsonValue.from("object"))

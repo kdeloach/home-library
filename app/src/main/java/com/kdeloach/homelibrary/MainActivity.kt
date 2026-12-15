@@ -123,9 +123,6 @@ private fun App(viewModel: LibraryViewModel) {
     val photoAddState by viewModel.photoAdd.collectAsStateWithLifecycle()
     val photoAdd = photoAddState
 
-    val openScan = {
-        if (stackText.split('|').last() != SCAN) stackText = "$stackText|$SCAN"
-    }
     // Camera for adding items without a barcode.
     var photoUri by rememberSaveable { mutableStateOf<String?>(null) }
     // True while the camera is open for a scanned barcode that wasn't found.
@@ -215,10 +212,22 @@ private fun App(viewModel: LibraryViewModel) {
             var editingPhotoTag by remember { mutableStateOf<Tag?>(null) }
             PhotoAddContent(
                 add = photoAdd,
-                onSave = { title, author, notes, another ->
-                    viewModel.savePhotoAdd(title, author, notes, another, onSaved = if (another) photo else openScan)
+                onSave = { another ->
+                    viewModel.savePhotoAdd(another) { ids ->
+                        when {
+                            another -> photo()
+                            // One item opens its page; several are announced.
+                            ids.size == 1 -> push("$ITEM${ids.single()}")
+                            else -> Toast.makeText(context, "Added ${ids.size} items.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 },
-                tags = photoAdd.tags.chips(tags.map { it.tag }),
+                allTags = tags.map { it.tag },
+                sharedTags = photoAdd.tags.chips(tags.map { it.tag }),
+                onRemoveItem = viewModel::removePhotoItem,
+                onEditItem = viewModel::editPhotoItem,
+                onAddItem = viewModel::addPhotoItem,
+                onRetry = viewModel::retryPhoto,
                 onAddTag = { pickingPhotoTags = true },
                 onTagClick = { editingPhotoTag = it },
                 onRetake = photo,

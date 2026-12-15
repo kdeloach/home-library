@@ -33,7 +33,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import android.net.Uri
+import com.kdeloach.homelibrary.data.RESERVED_KEYS
 import com.kdeloach.homelibrary.data.TAG_COLOR_COUNT
+import com.kdeloach.homelibrary.data.UNCATEGORIZED
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagTree
@@ -44,7 +46,6 @@ import com.kdeloach.homelibrary.photo.Classification
 import com.kdeloach.homelibrary.photo.IdentifyException
 import com.kdeloach.homelibrary.metadata.cleanProductTitle
 import com.kdeloach.homelibrary.photo.PhotoIdentifier
-import com.kdeloach.homelibrary.photo.PhotoSuggestion
 import com.kdeloach.homelibrary.tags.TagPhotoStore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -130,33 +131,48 @@ data class ArtworkPicker(
 /** Where "Add from photo" has got to. */
 sealed interface PhotoAddState {
     data object Identifying : PhotoAddState
-    data class Suggested(val suggestion: PhotoSuggestion) : PhotoAddState
-    data object NotFound : PhotoAddState
 
-    /** No Anthropic key, so the user types the name. */
+    /** Claude's answer is in [PhotoAdd.items] (empty if it couldn't tell what's in the photo). */
+    data object Listed : PhotoAddState
+
+    /** No Anthropic key, so the user types the names. */
     data object NoKey : PhotoAddState
 
     data class Failed(val message: String) : PhotoAddState
 }
 
-/** An item being added from a photo. */
+/**
+ * One thing in the photo, reviewed before it's added: what Claude read (or the user
+ * typed), and for movies and books what the catalogs found.
+ */
+data class PhotoItem(
+    /** Stable within one photo add, for list keys and edits. */
+    val key: Long,
+    val title: String,
+    /** A book's author, as read from the photo. */
+    val author: String? = null,
+    val category: Category = Category.Misc,
+    /** Claude's tag for an other item; null means the auto-generated "uncategorized" tag. */
+    val tag: String? = null,
+    /** Typed by the user, so a retry keeps it. */
+    val manual: Boolean = false,
+    /** True while a movie or book is being looked up by name. */
+    val lookingUp: Boolean = false,
+    /** What TMDB or the book catalogs found: its title, details and cover are saved. */
+    val match: MetadataResult.Found? = null,
+)
+
+/** Items being added from a photo. */
 data class PhotoAdd(
     val photoPath: String? = null,
     val state: PhotoAddState = PhotoAddState.Identifying,
+    val items: List<PhotoItem> = emptyList(),
     val saving: Boolean = false,
-    /** What the item was identified as (the user can change it); null until Claude or the user says. */
-    val category: Category? = null,
-    /** Claude wasn't sure what type this is, so the user should check it. */
-    val typeUnsure: Boolean = false,
+    /** Tags for every item, besides each one's type tag. */
     val tags: DraftTags = DraftTags(),
-    /** Claude's tag for an "other" item, reapplied if the type is switched back. */
-    val suggestedTag: String? = null,
-    /** True while a movie or book is being looked up by its suggested name. */
-    val matching: Boolean = false,
-    /** What TMDB or the book catalogs found for [matchedTitle]: its official cover is shown and saved. */
-    val match: MetadataResult.Found? = null,
-    val matchedTitle: String? = null,
-    /** The scan this photo stands in for (its barcode wasn't found); its barcode is saved with the item. */
+    /** Titles the user removed (normalized), so a retry doesn't bring them back. */
+    val removed: Set<String> = emptySet(),
+    /** The scan this photo stands in for (its barcode wasn't found); a single item keeps its barcode. */
     val scanned: Item? = null,
 )
 
@@ -223,14 +239,15 @@ class LibraryViewModel(
      * can be renamed; created if missing (it may have been deleted). Null for other items.
      * A top-level tag that already has the name becomes it.
      */
-    private suspend fun reservedTag(category: Category): Tag? {
-        val key = category.tagName ?: return null
-        return reservedLock.withLock {
+    private suspend fun reservedTag(category: Category): Tag? = category.tagName?.let { reservedTag(it) }
+
+    /** The auto-generated tag with hidden [key] (see [RESERVED_KEYS]), created if missing. */
+    private suspend fun reservedTag(key: String): Tag =
+        reservedLock.withLock {
             tagDao.findReserved(key)
                 ?: tagDao.findChild(key, null)?.copy(name = key, reserved = key)?.also { tagDao.update(it) }
                 ?: Tag(name = key, reserved = key, createdAt = clock(), color = newTagColor()).let { it.copy(id = tagDao.insert(it)) }
         }
-    }
 
     /** What items with tags [tagIds] are: a movie or book if tagged movie or book (or a sub-tag of one). */
     private suspend fun kindOf(tagIds: Set<Long>): Category {
@@ -488,12 +505,8 @@ class LibraryViewModel(
 
     private suspend fun ensureTag(name: String, parentId: Long? = null): Long {
         val lower = normalTagName(name)
-        // A new top-level "movie" or "book" tag, while that kind has none, becomes its tag.
-        if (parentId == null) {
-            Category.entries.firstOrNull { it.tagName == lower }?.let { category ->
-                if (tagDao.findReserved(lower) == null) return reservedTag(category)!!.id
-            }
-        }
+        // A new top-level "movie", "book" or "uncategorized" tag, while there's none, becomes the auto-generated one.
+        if (parentId == null && lower in RESERVED_KEYS && tagDao.findReserved(lower) == null) return reservedTag(lower).id
         return tagDao.findChild(lower, parentId)?.id
             ?: tagDao.insert(Tag(name = lower, parentId = parentId, createdAt = clock(), color = newTagColor()))
     }
@@ -1104,9 +1117,9 @@ class LibraryViewModel(
     val photoAdd: StateFlow<PhotoAdd?> = _photoAdd.asStateFlow()
 
     /**
-     * Starts adding an item from a camera photo at [uri] (also used for Retake).
+     * Starts adding items from a camera photo at [uri] (also used for Retake).
      * With [forScan], the photo replaces the current scan, whose barcode wasn't
-     * found, and keeps its barcode.
+     * found, and keeps its barcode if it shows a single item.
      */
     fun startPhotoAdd(uri: Uri, forScan: Boolean = false) {
         val previous = beginPhotoAdd(forScan)
@@ -1114,7 +1127,7 @@ class LibraryViewModel(
             previous?.photoPath?.let { tagPhotos.delete(it) }
             val path = tagPhotos.importItemPhoto(uri)
             if (path == null) {
-                _photoAdd.update { it?.copy(state = PhotoAddState.NotFound) }
+                _photoAdd.update { it?.copy(state = PhotoAddState.Failed("Couldn't read the photo.")) }
             } else {
                 identifyPhoto(path)
             }
@@ -1129,7 +1142,7 @@ class LibraryViewModel(
             discardPreview()
             _status.value = null
         }
-        // Retake keeps the tags already picked; a new item starts with carried tags.
+        // Retake keeps the tags already picked; new items start with carried tags.
         _photoAdd.value = PhotoAdd(
             tags = previous?.tags ?: DraftTags(_carriedTagIds.value),
             scanned = previous?.scanned ?: scanned,
@@ -1137,55 +1150,64 @@ class LibraryViewModel(
         return previous
     }
 
-    /** Asks Claude what the photo at [path] shows. */
-    internal suspend fun identifyPhoto(path: String) {
+    /** Asks Claude what the photo at [path] shows, with the user's [description] if they gave one. */
+    internal suspend fun identifyPhoto(path: String, description: String? = null) {
         val key = settings.value.anthropicKey
-        val tags = _photoAdd.value?.tags ?: DraftTags(_carriedTagIds.value)
-        val scanned = _photoAdd.value?.scanned
+        val current = _photoAdd.value
+        val tags = current?.tags ?: DraftTags(_carriedTagIds.value)
+        // Retrying keeps what the user typed and what they removed.
+        val kept = current?.takeIf { it.photoPath == path }?.items.orEmpty().filter { it.manual }
+        val removed = current?.takeIf { it.photoPath == path }?.removed.orEmpty()
+        val base = PhotoAdd(path, tags = tags, scanned = current?.scanned, items = kept, removed = removed)
         if (key.isBlank()) {
-            _photoAdd.value = PhotoAdd(path, PhotoAddState.NoKey, tags = tags, scanned = scanned)
+            _photoAdd.value = base.copy(state = PhotoAddState.NoKey)
             return
         }
-        _photoAdd.value = PhotoAdd(path, tags = tags, scanned = scanned)
-        val state = try {
-            photoIdentifier.identify(path, key, tagNames())?.let { PhotoAddState.Suggested(it) } ?: PhotoAddState.NotFound
+        _photoAdd.value = base
+        val (state, found) = try {
+            PhotoAddState.Listed to photoIdentifier.identify(path, key, tagNames(), description?.trim()?.ifBlank { null })
         } catch (e: IdentifyException) {
-            PhotoAddState.Failed(e.message.orEmpty())
+            PhotoAddState.Failed(e.message.orEmpty()) to emptyList()
         } catch (e: Exception) {
             DebugLog.e("Couldn't identify photo", e)
-            PhotoAddState.NotFound
+            PhotoAddState.Listed to emptyList()
         }
-        _photoAdd.update { add -> if (add?.photoPath != path) add else add.copy(state = state) }
-        if (state is PhotoAddState.Suggested) {
-            val found = state.suggestion.classification
-            applyPhotoType(found.category, found.tag, found.sure)
-            matchPhoto()
-        }
+        val items = found
+            .filter { titleKey(it.title) !in removed }
+            .distinctBy { titleKey(it.title) }
+            .map { PhotoItem(nextPhotoItemKey++, it.title, it.author, it.classification.category, it.classification.tag) }
+        _photoAdd.update { add -> if (add?.photoPath != path) add else add.copy(state = state, items = items + add.items) }
+        items.forEach { matchPhotoItem(path, it.key) }
+    }
+
+    private var nextPhotoItemKey = 1L
+
+    private fun titleKey(title: String) = title.trim().lowercase()
+
+    /** Asks Claude again about the current photo, with the user's [description] of what's in it. */
+    fun retryPhoto(description: String) {
+        val path = _photoAdd.value?.photoPath ?: return
+        viewModelScope.launch { identifyPhoto(path, description) }
     }
 
     /**
-     * Looks up a photographed movie or book by its suggested name, so its official
-     * cover can be shown and saved instead of the photo.
+     * Looks up photo item [key] by name if it's a movie or book, so its title, details
+     * and official cover can be shown and saved.
      */
-    private suspend fun matchPhoto() {
-        val add = _photoAdd.value ?: return
-        val path = add.photoPath ?: return
-        val suggestion = (add.state as? PhotoAddState.Suggested)?.suggestion
-        val category = add.category
-        if (suggestion == null || category == null || category == Category.Misc || !settings.value.lookupEnabledFor(category)) {
-            _photoAdd.update { if (it?.photoPath == path) it.copy(matching = false, match = null, matchedTitle = null) else it }
+    private suspend fun matchPhotoItem(path: String, key: Long) {
+        val item = _photoAdd.value?.takeIf { it.photoPath == path }?.items?.firstOrNull { it.key == key } ?: return
+        fun update(change: (PhotoItem) -> PhotoItem) = _photoAdd.update { add ->
+            if (add?.photoPath != path) add else add.copy(items = add.items.map { if (it.key == key) change(it) else it })
+        }
+        if (item.category == Category.Misc || !settings.value.lookupEnabledFor(item.category)) {
+            update { it.copy(lookingUp = false, match = null) }
             return
         }
-        _photoAdd.update { if (it?.photoPath == path) it.copy(matching = true, match = null, matchedTitle = null) else it }
-        val result = titleLookup(category, suggestion.title, suggestion.author)
-        DebugLog.d("Photo match for ${suggestion.title}: $result")
-        _photoAdd.update {
-            if (it?.photoPath == path && it.category == category) {
-                it.copy(matching = false, match = result as? MetadataResult.Found, matchedTitle = suggestion.title)
-            } else {
-                it
-            }
-        }
+        update { it.copy(lookingUp = true, match = null) }
+        val result = titleLookup(item.category, item.title, item.author)
+        DebugLog.d("Photo match for ${item.title}: $result")
+        // Unless the item was changed meanwhile.
+        update { if (it.title == item.title && it.category == item.category) it.copy(lookingUp = false, match = result as? MetadataResult.Found) else it }
     }
 
     /** Searches TMDB (movies) or the book catalogs (books) by name. */
@@ -1199,29 +1221,49 @@ class LibraryViewModel(
         MetadataResult.Error("Lookup failed: ${e.localizedMessage ?: e::class.simpleName}")
     }
 
-    private suspend fun applyPhotoType(category: Category, suggestedTag: String?, sure: Boolean = true) {
-        val (name, existing) = typeTag(category, suggestedTag)
+    /** Removes photo item [key]; a retry won't bring it back. */
+    fun removePhotoItem(key: Long) {
         _photoAdd.update { add ->
-            add?.copy(
-                category = category,
-                tags = add.tags.withType(name, existing),
-                suggestedTag = suggestedTag ?: add.suggestedTag,
-                typeUnsure = !sure,
-            )
+            val item = add?.items?.firstOrNull { it.key == key } ?: return@update add
+            add.copy(items = add.items - item, removed = add.removed + titleKey(item.title))
         }
     }
 
-    fun setPhotoTag(tagId: Long, on: Boolean) {
-        var tags: DraftTags? = null
-        _photoAdd.update { add -> add?.copy(tags = add.tags.toggle(tagId, on), typeUnsure = false).also { tags = it?.tags } }
-        val changed = tags ?: return
-        viewModelScope.launch {
-            val kind = kindOf(changed.ids)
-            val before = _photoAdd.value?.category
-            _photoAdd.update { add -> if (add?.tags == changed) add.copy(category = kind) else add }
-            // Now a movie or book (or no longer one): look it up as that.
-            if (before != kind && _photoAdd.value?.category == kind) matchPhoto()
+    /** Adds an item the user typed (Claude missed it, or there's no key); it's uncategorized until they say otherwise. */
+    fun addPhotoItem(title: String) {
+        val name = title.trim().ifEmpty { return }
+        _photoAdd.update { add ->
+            add?.copy(items = add.items + PhotoItem(nextPhotoItemKey++, name, manual = true), removed = add.removed - titleKey(name))
         }
+    }
+
+    /** Fixes photo item [key]'s name, author and type; a movie or book is looked up again. */
+    fun editPhotoItem(key: Long, title: String, author: String?, category: Category) {
+        val name = title.trim().ifEmpty { return }
+        val path = _photoAdd.value?.photoPath ?: return
+        var changed = false
+        _photoAdd.update { add ->
+            add?.copy(
+                items = add.items.map { item ->
+                    if (item.key != key) return@map item
+                    val updated = item.copy(
+                        title = name,
+                        author = author?.trim()?.ifBlank { null }.takeIf { category == Category.Book },
+                        category = category,
+                        // Claude's tag only fits the kind it guessed.
+                        tag = item.tag.takeIf { category == Category.Misc && item.category == Category.Misc },
+                    )
+                    changed = updated.title != item.title || updated.author != item.author || updated.category != item.category
+                    if (changed) updated.copy(match = null) else item
+                },
+            )
+        }
+        if (changed) viewModelScope.launch { matchPhotoItem(path, key) }
+    }
+
+    /** Adds or removes a tag for every item in the photo. */
+    fun setPhotoTag(tagId: Long, on: Boolean) {
+        _photoAdd.update { add -> add?.copy(tags = add.tags.toggle(tagId, on)) }
     }
 
     fun cancelPhotoAdd() {
@@ -1231,50 +1273,76 @@ class LibraryViewModel(
     }
 
     /**
-     * Saves the photographed item as [title] (and [author], for books), with the
-     * photo as its picture, then calls [onSaved] once the scan screen can show it.
-     * With [another], its tags (but not its type tag) carry over to the next photo.
-     * Books and movies are then looked up by title for proper artwork.
+     * Saves every item in the photo, each with its type tag (movie, book, Claude's tag
+     * or "uncategorized") and the shared tags, then passes their ids to [onSaved].
+     * Movies and books get what the catalogs found; anything without an official cover
+     * gets a copy of the photo. With [another], the shared tags carry over to the next photo.
      */
-    fun savePhotoAdd(title: String, author: String?, notes: String, another: Boolean = false, onSaved: () -> Unit) {
+    fun savePhotoAdd(another: Boolean = false, onSaved: (List<Long>) -> Unit) {
         val add = _photoAdd.value ?: return
-        if (title.isBlank() || add.saving) return
+        if (add.items.isEmpty() || add.saving) return
         _photoAdd.value = add.copy(saving = true)
-        val category = add.category ?: Category.Misc
         viewModelScope.launch {
-            val item = Item(
-                barcode = add.scanned?.barcode.orEmpty(),
-                barcodeFormat = add.scanned?.barcodeFormat.orEmpty(),
-                barcodeType = add.scanned?.barcodeType ?: "Photo",
-                addedAt = clock(),
-                title = title.trim(),
-                author = author?.trim()?.ifBlank { null }.takeIf { category == Category.Book },
-                category = category.key,
-                coverPath = add.photoPath,
-                notes = notes.trim().ifBlank { null },
-            )
-            val saved = try {
-                item.copy(id = dao.insert(item))
-            } catch (e: Exception) {
-                DebugLog.e("Couldn't save photo item", e)
+            val ids = mutableListOf<Long>()
+            val pending = mutableListOf<Item>()
+            for (photoItem in add.items) {
+                val saved = try {
+                    savePhotoItem(add, photoItem)
+                } catch (e: Exception) {
+                    DebugLog.e("Couldn't save photo item ${photoItem.title}", e)
+                    null
+                } ?: continue
+                ids += saved.id
+                // Still being looked up: finish in the background.
+                if (photoItem.lookingUp) pending += saved
+            }
+            if (ids.isEmpty()) {
                 _photoAdd.update { it?.copy(saving = false) }
                 return@launch
             }
-            val tags = linkDraftTags(saved.id, add.tags)
-            val lookUp = category != Category.Misc && settings.value.lookupEnabledFor(category)
-            if (another) {
-                _carriedTagIds.value = tags.carried()
-            } else {
-                _status.value = ScanStatus.Scanned(
-                    saved, isNew = true, if (lookUp) LookupState.InProgress else LookupState.Done(), draftTags = tags,
-                )
-            }
+            add.photoPath?.let { tagPhotos.delete(it) }
+            if (another) _carriedTagIds.value = add.tags.carried()
             _photoAdd.value = null
-            onSaved()
-            // The match found while adding, if the name wasn't changed since.
-            val known = add.match?.takeIf { add.matchedTitle == title.trim() && add.category == category }
-            if (lookUp) lookUpByTitle(saved, known)
+            onSaved(ids)
+            pending.forEach { lookUpByTitle(it) }
         }
+    }
+
+    private suspend fun savePhotoItem(add: PhotoAdd, photoItem: PhotoItem): Item? {
+        val match = photoItem.match
+        val category = photoItem.category
+        // The barcode of a scan with no match belongs to the photo's only item.
+        val scanned = add.scanned?.takeIf { add.items.size == 1 }
+        val item = Item(
+            barcode = scanned?.barcode.orEmpty(),
+            barcodeFormat = scanned?.barcodeFormat.orEmpty(),
+            barcodeType = scanned?.barcodeType ?: "Photo",
+            addedAt = clock(),
+            title = match?.title ?: photoItem.title,
+            author = (photoItem.author ?: match?.author).takeIf { category == Category.Book },
+            year = match?.year,
+            tmdbId = match?.tmdbId,
+            tmdbType = match?.tmdbType,
+            category = category.key,
+        ).withDetails(match?.details)
+        val id = dao.insert(item)
+        val cover = match?.let { saveFirstCover(posterFileName(id), it) }
+        val photo = if (cover == null) add.photoPath?.let { tagPhotos.copyItemPhoto(it) } else null
+        val saved = item.copy(
+            id = id,
+            coverUrl = cover?.first,
+            coverPath = cover?.second ?: photo,
+        )
+        if (saved.coverPath != null) dao.update(saved)
+        val typeTag = when {
+            category != Category.Misc -> reservedTag(category)?.id
+            photoItem.tag != null -> findTag(normalTagName(photoItem.tag))?.id ?: ensureTag(photoItem.tag)
+            else -> reservedTag(UNCATEGORIZED).id
+        }
+        (add.tags.ids + setOfNotNull(typeTag)).forEach { tagDao.addLink(id, it) }
+        linkGenres(id, category, genreTags(match?.details?.genres))
+        syncKind(id)
+        return saved
     }
 
     /**

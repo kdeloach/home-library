@@ -18,6 +18,9 @@ interface TagPhotoStore {
     /** Copies a photo of an item being added without a barcode; returns the saved file's path. */
     suspend fun importItemPhoto(uri: Uri): String?
 
+    /** Copies an item photo at [path] (one per item, when a photo shows several); returns the copy's path. */
+    suspend fun copyItemPhoto(path: String): String?
+
     /** Copies the image at [uri] for [tagId]; returns the saved file's path, or null on failure. */
     suspend fun import(tagId: Long, uri: Uri): String?
     suspend fun delete(path: String)
@@ -31,6 +34,19 @@ class FileTagPhotoStore(private val context: Context) : TagPhotoStore {
     override suspend fun import(tagId: Long, uri: Uri): String? = save(uri, dir, "tag-$tagId")
 
     override suspend fun importItemPhoto(uri: Uri): String? = save(uri, File(context.filesDir, "item-photos"), "item")
+
+    private var copies = 0
+
+    override suspend fun copyItemPhoto(path: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val source = File(path)
+            val copy = File(source.parentFile, "item-${System.currentTimeMillis()}-${copies++}.jpg")
+            source.copyTo(copy, overwrite = true).path
+        } catch (e: Exception) {
+            DebugLog.e("Couldn't copy item photo", e)
+            null
+        }
+    }
 
     private suspend fun save(uri: Uri, dir: File, prefix: String): String? = withContext(Dispatchers.IO) {
         try {

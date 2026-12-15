@@ -17,7 +17,8 @@ data class Tag(
     val name: String,
     val parentId: Long? = null,
     /**
-     * Hidden key, "movie" or "book", of the auto-generated tag that marks what an item is.
+     * Hidden key of an auto-generated tag: "movie" or "book" (marks what an item is), or
+     * [UNCATEGORIZED] (items added from a photo that Claude couldn't classify).
      * The tag is found by this, not its name, so it can be renamed; it can be deleted too,
      * and is recreated when a movie or book is next added.
      */
@@ -31,6 +32,12 @@ data class Tag(
     /** Index into the tag palette (0 until [TAG_COLOR_COUNT]); picked at random when the tag is created. */
     val color: Int? = null,
 )
+
+/** Hidden key of the auto-generated tag for items Claude couldn't classify. */
+const val UNCATEGORIZED = "uncategorized"
+
+/** Hidden keys of auto-generated tags: movie, book and uncategorized. */
+val RESERVED_KEYS = listOfNotNull(Category.Movie.tagName, Category.Book.tagName, UNCATEGORIZED)
 
 /** How many colors tags can have. */
 const val TAG_COLOR_COUNT = 12

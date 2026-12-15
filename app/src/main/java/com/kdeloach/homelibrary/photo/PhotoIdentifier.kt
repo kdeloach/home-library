@@ -31,10 +31,11 @@ class IdentifyException(message: String, cause: Throwable? = null) : Exception(m
 /** Uses Claude to say what an item is. Calls throw [IdentifyException] if the request fails. */
 interface PhotoIdentifier {
     /**
-     * Names and classifies the item in [photoPath] using the Anthropic [key], or
-     * returns null if it couldn't be recognised. [tagNames] are reused for its tag.
+     * Names and classifies every item in [photoPath] using the Anthropic [key]; empty if
+     * none could be recognised. [tagNames] are reused for their tags. [description] is the
+     * user's note on what the photo shows, for a retry.
      */
-    suspend fun identify(photoPath: String, key: String, tagNames: List<String>): PhotoSuggestion?
+    suspend fun identify(photoPath: String, key: String, tagNames: List<String>, description: String? = null): List<PhotoSuggestion>
 
     /** Classifies an item from its [barcode] and, if the barcode database knows it, its [name] and [category]. */
     suspend fun classify(key: String, barcode: String, name: String?, category: String?, tagNames: List<String>): Classification?
@@ -46,10 +47,15 @@ interface PhotoIdentifier {
 /** Asks Claude what the item is. */
 class ClaudePhotoIdentifier(private val claude: ClaudeVision = ClaudeVision()) : PhotoIdentifier {
 
-    override suspend fun identify(photoPath: String, key: String, tagNames: List<String>): PhotoSuggestion? {
-        val guess = ask { claude.identify(key.trim(), File(photoPath), tagNames) }
-        DebugLog.d("Claude suggested: ${guess?.title} / ${guess?.creator} (${guess?.kind}, ${guess?.tag})")
-        return guess?.let {
+    override suspend fun identify(
+        photoPath: String,
+        key: String,
+        tagNames: List<String>,
+        description: String?,
+    ): List<PhotoSuggestion> {
+        val guesses = ask { claude.identify(key.trim(), File(photoPath), tagNames, description) }
+        DebugLog.d("Claude found: " + guesses.joinToString("; ") { "${it.title} / ${it.creator} (${it.kind}, ${it.tag})" })
+        return guesses.map {
             val classification = classification(it.kind, it.tag, it.sure)
             PhotoSuggestion(
                 title = it.title.trim(),
