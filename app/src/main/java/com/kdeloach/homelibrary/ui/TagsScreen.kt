@@ -260,6 +260,8 @@ fun TagDetailContent(
     onItemShown: (Item) -> Unit = {},
     /** Opens the table of all direct sub-tags (offered when there are more than [RECENT_SUB_TAGS]). */
     onShowAllSubTags: () -> Unit = {},
+    /** The tag's parents, top level first; shown as breadcrumbs that open them. */
+    ancestors: List<Tag> = emptyList(),
 ) {
     var renaming by rememberSaveable { mutableStateOf(false) }
     var renameError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -364,6 +366,7 @@ fun TagDetailContent(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     tag.code?.let { CodeBadge(it, Modifier.padding(top = 12.dp)) }
+                    if (ancestors.isNotEmpty()) TagBreadcrumbs(ancestors, onOpenTag)
                     SectionLabel("Sub-tags")
                     SubTagChips(subTags, onOpenTag, onAdd = { addingSubTag = true }, onShowAll = onShowAllSubTags)
                     SectionLabel("Notes")
@@ -635,6 +638,39 @@ private fun SubTagChips(subTags: List<TagWithCount>, onOpen: (Tag) -> Unit, onAd
     }
 }
 
+/** A sub-tag's parents as chips in their own colors, top level first; each opens its page. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagBreadcrumbs(ancestors: List<Tag>, onOpen: (Tag) -> Unit) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.padding(top = 12.dp),
+    ) {
+        ancestors.forEachIndexed { index, parent ->
+            if (index > 0) {
+                Text(
+                    "›",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
+            }
+            val color = tagColor(parent)
+            AssistChip(
+                onClick = { onOpen(parent) },
+                label = { Text(parent.name) },
+                leadingIcon = { Icon(AppIcons.Tag, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                colors = AssistChipDefaults.assistChipColors(
+                    containerColor = color.container,
+                    labelColor = color.content,
+                    leadingIconContentColor = color.content,
+                ),
+                border = null,
+            )
+        }
+    }
+}
+
 fun subTagCountLabel(count: Int): String? = when (count) {
     0 -> null
     1 -> "1 sub-tag"
@@ -694,6 +730,10 @@ private fun TagDetailPreview() {
                 TagWithCount(Tag(id = 3, name = "Kids", parentId = 1, createdAt = 0, color = 10), 2),
             ),
             allSubTagCount = 2,
+            ancestors = listOf(
+                Tag(id = 8, name = "home", createdAt = 0, color = 3),
+                Tag(id = 9, name = "garage", parentId = 8, createdAt = 0, color = 4),
+            ),
             onOpenTag = {},
             onAddSubTag = {},
             onBack = {}, onRename = { _, _ -> }, onDelete = {}, onTakePhoto = {}, onChoosePhoto = {},

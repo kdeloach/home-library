@@ -563,6 +563,7 @@ private fun TagRoute(
             modifier = modifier,
             onItemShown = viewModel::ensureArtwork,
             onShowAllSubTags = onShowAllSubTags,
+            ancestors = TagTree(allTags.map { it.tag }).ancestors(shown),
         )
     }
 }
