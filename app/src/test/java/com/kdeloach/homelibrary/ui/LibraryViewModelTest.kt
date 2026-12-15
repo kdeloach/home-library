@@ -376,6 +376,7 @@ class LibraryViewModelTest {
         viewModel.setLookupOn(true)
         useClaude(null)
         viewModel.onScanResult(scan)
+        photos.suggestions = emptyList()
         viewModel.beginPhotoAdd(forScan = false)
         viewModel.identifyPhoto("/item-photos/1.jpg")
         viewModel.addPhotoItem("Lamp")
