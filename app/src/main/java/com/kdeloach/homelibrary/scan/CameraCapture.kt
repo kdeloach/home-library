@@ -182,7 +182,13 @@ private fun CameraViewfinder(
             }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
-            if (future.isDone) runCatching { future.get().unbindAll() }
+            if (future.isDone) {
+                try {
+                    future.get().unbindAll()
+                } catch (e: Exception) {
+                    DebugLog.e("Couldn't release the camera", e)
+                }
+            }
         }
     }
     DisposableEffect(Unit) {
