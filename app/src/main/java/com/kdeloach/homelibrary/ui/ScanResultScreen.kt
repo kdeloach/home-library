@@ -56,6 +56,7 @@ fun ScanResultContent(
     onTagClick: (Tag) -> Unit = {},
     onNotesChange: (notes: String) -> Unit = {},
     onTakePhoto: () -> Unit = {},
+    onChoosePhoto: () -> Unit = {},
 ) {
     // A barcode nothing was found for: offer a photo instead of an empty add form.
     val notFound = (status as? ScanStatus.Scanned)?.takeIf { it.notFound }
@@ -111,6 +112,11 @@ fun ScanResultContent(
                     Icon(AppIcons.Camera, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Take a photo")
+                }
+                OutlinedButton(onClick = onChoosePhoto, modifier = Modifier.fillMaxWidth()) {
+                    Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Choose a photo")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onScanAnother, modifier = Modifier.weight(1f)) { Text("Scan another") }
@@ -221,7 +227,7 @@ private fun NotFound(status: ScanStatus.Scanned) {
         is LookupState.Failed -> Note(lookup.message, MaterialTheme.colorScheme.error)
         else -> Unit
     }
-    Note("Take a photo of it instead. The barcode is kept, so scanning it later finds the item.")
+    Note("Take or choose a photo of it instead. The barcode is kept, so scanning it later finds the item.")
 }
 
 @Composable

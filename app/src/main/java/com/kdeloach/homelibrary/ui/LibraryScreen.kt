@@ -79,6 +79,7 @@ fun LibraryContent(
     modifier: Modifier = Modifier,
     onItemShown: (Item) -> Unit = {},
     onPhotoClick: () -> Unit = {},
+    onGalleryClick: () -> Unit = {},
     onDeleteItem: (Item) -> Unit = {},
 ) {
     val query = rememberTextFieldState()
@@ -185,6 +186,7 @@ fun LibraryContent(
         AddButton(
             onScanClick = onScanClick,
             onPhotoClick = onPhotoClick,
+            onGalleryClick = onGalleryClick,
             modifier = Modifier.align(Alignment.BottomEnd),
         )
     }
@@ -192,7 +194,12 @@ fun LibraryContent(
 
 /** The + speed dial on every tab, for adding items: take a photo or scan a barcode. */
 @Composable
-fun AddButton(onScanClick: () -> Unit, onPhotoClick: () -> Unit, modifier: Modifier = Modifier) {
+fun AddButton(
+    onScanClick: () -> Unit,
+    onPhotoClick: () -> Unit,
+    onGalleryClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     if (expanded) {
         BackHandler { expanded = false }
@@ -212,6 +219,10 @@ fun AddButton(onScanClick: () -> Unit, onPhotoClick: () -> Unit, modifier: Modif
             SpeedDialAction("Take photo", AppIcons.Camera) {
                 expanded = false
                 onPhotoClick()
+            }
+            SpeedDialAction("Choose photo", AppIcons.Image) {
+                expanded = false
+                onGalleryClick()
             }
             SpeedDialAction("Scan barcode", AppIcons.Barcode) {
                 expanded = false

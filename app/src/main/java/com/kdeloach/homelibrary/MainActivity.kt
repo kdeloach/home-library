@@ -142,6 +142,18 @@ private fun App(viewModel: LibraryViewModel) {
         photoForScan = true
         photo()
     }
+    // The same flow from a photo already on the phone.
+    val choosePhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.startPhotoAdd(uri, forScan = photoForScan)
+        photoForScan = false
+    }
+    val gallery = {
+        choosePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+    val galleryForNotFoundScan = {
+        photoForScan = true
+        gallery()
+    }
 
     val scan = {
         startBarcodeScan(context) { result ->
@@ -318,6 +330,7 @@ private fun App(viewModel: LibraryViewModel) {
                     onTagClick = { editingScanTag = it },
                     onNotesChange = viewModel::setScanNotes,
                     onTakePhoto = photoForNotFoundScan,
+                    onChoosePhoto = galleryForNotFoundScan,
                 )
                 if (picking) {
                     TagPickerSheet(
@@ -402,6 +415,7 @@ private fun App(viewModel: LibraryViewModel) {
                     onOpen = { push("$TAG${it.id}") },
                     onScanClick = scan,
                     onPhotoClick = photo,
+                    onGalleryClick = gallery,
                     onAdd = {
                         newTagCode = null
                         namingTag = true
@@ -462,6 +476,7 @@ private fun App(viewModel: LibraryViewModel) {
                         modifier = modifier,
                         onItemShown = viewModel::ensureArtwork,
                         onPhotoClick = photo,
+                        onGalleryClick = gallery,
                         onDeleteItem = viewModel::delete,
                     )
                 }
