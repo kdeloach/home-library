@@ -325,4 +325,57 @@ class OnlineMetadataLookupTest {
         assertEquals("The Matrix (1999) [Blu-ray]", result.title)
         assertNull(result.tmdbId)
     }
+
+    private val upcEmpty = HttpResponse(200, """{"code":"OK","total":0,"offset":0,"items":[]}""")
+    private val offFound = HttpResponse(
+        200,
+        """{"code":"3017620422003","status":1,"product":{"product_name":"Nutella","brands":"Ferrero,Nutella",
+            "image_front_url":"https://images.openfoodfacts.org/n.jpg","categories":"Spreads,Hazelnut spreads"}}""",
+    )
+    private val openFactsMissing = HttpResponse(404, """{"status":0,"status_verbose":"product not found"}""")
+
+    @Test
+    fun lookupProduct_fallsBackToOpenFoodFacts() = runTest {
+        val http = FakeHttp { url ->
+            when {
+                "upcitemdb" in url -> upcEmpty
+                "openfoodfacts" in url -> offFound
+                else -> openFactsMissing
+            }
+        }
+        val result = OnlineMetadataLookup(http).lookupProduct("3017620422003") as MetadataResult.Found
+        assertEquals("Ferrero Nutella", result.title)
+        assertEquals(listOf("https://images.openfoodfacts.org/n.jpg"), result.boxArtUrls)
+        assertEquals("Hazelnut spreads", result.productCategory)
+        val off = http.requests.single { "openfoodfacts" in it.first }
+        assertEquals("HomeLibrary/1.0 (Android app)", off.second["User-Agent"])
+        assertTrue(http.requests.none { "openproductsfacts" in it.first })
+    }
+
+    @Test
+    fun lookupProduct_triesOpenProductsFactsAfterFood() = runTest {
+        val http = FakeHttp { url ->
+            when {
+                "upcitemdb" in url -> upcEmpty
+                "openproductsfacts" in url -> HttpResponse(200, """{"status":1,"product":{"product_name":"LEGO City Fire Truck","brands":"LEGO"}}""")
+                else -> openFactsMissing
+            }
+        }
+        val result = OnlineMetadataLookup(http).lookupProduct("5702017416434") as MetadataResult.Found
+        assertEquals("LEGO City Fire Truck", result.title)
+    }
+
+    @Test
+    fun lookupProduct_skipsSwitchedOffDatabases() = runTest {
+        val http = FakeHttp { url -> if ("upcitemdb" in url) upcEmpty else offFound }
+        val lookup = OnlineMetadataLookup(http) { ProductSources(openFoodFacts = false, openProductsFacts = false) }
+        assertTrue(lookup.lookupProduct("3017620422003") is MetadataResult.NotFound)
+        assertEquals(1, http.requests.size)
+    }
+
+    @Test
+    fun lookupProduct_rateLimitedFallsBackToOpenFoodFacts() = runTest {
+        val http = FakeHttp { url -> if ("upcitemdb" in url) HttpResponse(429, "{}") else offFound }
+        assertTrue(OnlineMetadataLookup(http).lookupProduct("3017620422003") is MetadataResult.Found)
+    }
 }

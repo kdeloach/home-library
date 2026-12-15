@@ -9,6 +9,7 @@ import com.kdeloach.homelibrary.metadata.CoverStore
 import com.kdeloach.homelibrary.metadata.FileCoverStore
 import com.kdeloach.homelibrary.metadata.MetadataLookup
 import com.kdeloach.homelibrary.metadata.OnlineMetadataLookup
+import com.kdeloach.homelibrary.metadata.ProductSources
 import com.kdeloach.homelibrary.metadata.UrlConnectionHttpGet
 import com.kdeloach.homelibrary.photo.ClaudePhotoIdentifier
 import com.kdeloach.homelibrary.photo.PhotoIdentifier
@@ -21,7 +22,11 @@ class HomeLibraryApp : Application() {
     val crashReporter: CrashReporter by lazy { CrashReporter(filesDir) }
     val database: AppDatabase by lazy { AppDatabase.create(this) }
     val settingsStore: SettingsStore by lazy { SharedPrefsSettingsStore(this) }
-    val metadataLookup: MetadataLookup by lazy { OnlineMetadataLookup(LoggingHttpGet(UrlConnectionHttpGet)) }
+    val metadataLookup: MetadataLookup by lazy {
+        OnlineMetadataLookup(LoggingHttpGet(UrlConnectionHttpGet)) {
+            settingsStore.settings.value.let { ProductSources(it.openFoodFacts, it.openProductsFacts) }
+        }
+    }
     val coverStore: CoverStore by lazy { FileCoverStore(filesDir.resolve("covers")) }
     val tagPhotos: TagPhotoStore by lazy { FileTagPhotoStore(this) }
     val photoIdentifier: PhotoIdentifier by lazy { ClaudePhotoIdentifier() }

@@ -56,6 +56,8 @@ fun SettingsContent(
     anthropicKeyCheck: KeyCheck? = null,
     onAnthropicKeyChange: (String) -> Unit = {},
     onCheckAnthropicKey: () -> Unit = {},
+    onOpenFoodFactsChange: (Boolean) -> Unit = {},
+    onOpenProductsFactsChange: (Boolean) -> Unit = {},
 ) {
     var showKey by rememberSaveable { mutableStateOf(false) }
     val keyState = rememberTextFieldState(initialText = settings.tmdbKey)
@@ -139,6 +141,26 @@ fun SettingsContent(
 
         HorizontalDivider()
 
+        Text("More barcode databases", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Tried when UPCitemdb doesn't know a barcode. Free, no key needed.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        SettingSwitch(
+            title = "Open Food Facts",
+            detail = "Food and drink",
+            checked = settings.openFoodFacts,
+            onCheckedChange = onOpenFoodFactsChange,
+        )
+        SettingSwitch(
+            title = "Open Products Facts",
+            detail = "Toys, household and other products",
+            checked = settings.openProductsFacts,
+            onCheckedChange = onOpenProductsFactsChange,
+        )
+
+        HorizontalDivider()
+
         Text("How lookups work", style = MaterialTheme.typography.titleSmall)
         Text(
             "Movies: the barcode is sent to UPCitemdb to find the product name (free, about 100 lookups " +
@@ -209,7 +231,7 @@ fun SettingsContent(
 
         Text(
             "This product uses the TMDB API but is not endorsed or certified by TMDB. " +
-                "Barcode data from UPCitemdb.",
+                "Barcode data from UPCitemdb, Open Food Facts and Open Products Facts (ODbL).",
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -230,6 +252,19 @@ private fun SettingsPreview() {
             onClearDebugLog = {},
             onBack = {},
         )
+    }
+}
+
+/** A titled row with a switch on the right. */
+@Composable
+private fun SettingSwitch(title: String, detail: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(detail, style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

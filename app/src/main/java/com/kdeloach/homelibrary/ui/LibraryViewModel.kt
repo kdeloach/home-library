@@ -1084,6 +1084,10 @@ class LibraryViewModel(
 
     fun setLookupOn(on: Boolean) = settingsStore.update { it.copy(lookupOn = on) }
 
+    fun setOpenFoodFacts(on: Boolean) = settingsStore.update { it.copy(openFoodFacts = on) }
+
+    fun setOpenProductsFacts(on: Boolean) = settingsStore.update { it.copy(openProductsFacts = on) }
+
     fun setListView(on: Boolean) = settingsStore.update { it.copy(listView = on) }
 
     fun setDebugLog(on: Boolean) {

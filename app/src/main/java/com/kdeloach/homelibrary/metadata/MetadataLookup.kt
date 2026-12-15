@@ -98,7 +98,11 @@ interface MetadataLookup {
  * Barcode -> product name via UPCitemdb's free tier (no key, ~100 lookups/day),
  * then product name -> title and poster via TMDB search.
  */
-class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : MetadataLookup {
+class OnlineMetadataLookup(
+    private val http: HttpGet = UrlConnectionHttpGet,
+    /** Which open databases to try when UPCitemdb doesn't know a barcode (read on every lookup). */
+    private val productSources: () -> ProductSources = { ProductSources() },
+) : MetadataLookup {
 
     override suspend fun lookup(barcode: String, tmdbKey: String): MetadataResult {
         if (!barcode.matches(Regex("""\d{8,14}"""))) {
@@ -477,7 +481,54 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         data class Failed(val result: MetadataResult) : UpcOutcome
     }
 
+    /**
+     * UPCitemdb first; when it doesn't know the barcode (or its daily limit is spent),
+     * Open Food Facts and Open Products Facts, if switched on in Settings.
+     */
     private suspend fun findProductName(barcode: String): UpcOutcome {
+        val upc = try {
+            findOnUpcItemDb(barcode)
+        } catch (e: Exception) {
+            UpcOutcome.Failed(MetadataResult.Error("Couldn't reach the barcode database: ${e.describe()}")).also {
+                DebugLog.e("UPCitemdb lookup failed", e)
+            }
+        }
+        if (upc is UpcOutcome.Name) return upc
+        val sources = productSources()
+        val fallbacks = buildList {
+            if (sources.openFoodFacts) add(OPEN_FOOD_FACTS)
+            if (sources.openProductsFacts) add(OPEN_PRODUCTS_FACTS)
+        }
+        for (base in fallbacks) {
+            val found = try {
+                findOnOpenFacts(base, barcode)
+            } catch (e: Exception) {
+                DebugLog.e("Open Facts lookup failed ($base)", e)
+                null
+            }
+            if (found != null) return found
+        }
+        return upc
+    }
+
+    /** A product on an Open Food Facts-style database (same API for food and other products). */
+    private suspend fun findOnOpenFacts(base: String, barcode: String): UpcOutcome.Name? {
+        val response = http.get("$base/api/v2/product/$barcode.json?fields=$OPEN_FACTS_FIELDS", OPEN_LIBRARY_HEADERS)
+        if (response.code !in 200..299) return null
+        val result = json.decodeFromString<OpenFactsResponse>(response.body)
+        val product = result.product?.takeIf { result.status == 1 } ?: return null
+        val name = listOf(product.productName, product.productNameEn, product.genericName)
+            .firstOrNull { !it.isNullOrBlank() }?.trim() ?: return null
+        val brand = product.brands?.split(',')?.firstOrNull()?.trim()?.ifBlank { null }
+        val title = if (brand == null || name.contains(brand, ignoreCase = true)) name else "$brand $name"
+        return UpcOutcome.Name(
+            title,
+            listOfNotNull(product.imageFrontUrl, product.imageUrl).mapNotNull(::secureImageUrl).distinct(),
+            product.categories?.split(',')?.lastOrNull()?.trim()?.ifBlank { null },
+        )
+    }
+
+    private suspend fun findOnUpcItemDb(barcode: String): UpcOutcome {
         val response = http.get("$UPCITEMDB_LOOKUP?upc=$barcode", emptyMap())
         val notFound = UpcOutcome.Failed(MetadataResult.NotFound("This barcode isn't in the barcode database."))
         return when (response.code) {
@@ -577,10 +628,30 @@ class OnlineMetadataLookup(private val http: HttpGet = UrlConnectionHttpGet) : M
         const val TITLE_COVER_MATCHES = 10
 
         // Open Library asks apps to identify themselves.
+        const val OPEN_FOOD_FACTS = "https://world.openfoodfacts.org"
+        const val OPEN_PRODUCTS_FACTS = "https://world.openproductsfacts.org"
+        const val OPEN_FACTS_FIELDS = "product_name,product_name_en,generic_name,brands,image_front_url,image_url,categories"
         val OPEN_LIBRARY_HEADERS = mapOf("User-Agent" to "HomeLibrary/1.0 (Android app)")
         val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     }
 }
+
+/** Open databases tried when UPCitemdb doesn't know a barcode. */
+data class ProductSources(val openFoodFacts: Boolean = true, val openProductsFacts: Boolean = true)
+
+@Serializable
+internal data class OpenFactsResponse(val status: Int = 0, val product: OpenFactsProduct? = null)
+
+@Serializable
+internal data class OpenFactsProduct(
+    @SerialName("product_name") val productName: String? = null,
+    @SerialName("product_name_en") val productNameEn: String? = null,
+    @SerialName("generic_name") val genericName: String? = null,
+    val brands: String? = null,
+    @SerialName("image_front_url") val imageFrontUrl: String? = null,
+    @SerialName("image_url") val imageUrl: String? = null,
+    val categories: String? = null,
+)
 
 @Serializable
 internal data class UpcResponse(val items: List<UpcItem> = emptyList())

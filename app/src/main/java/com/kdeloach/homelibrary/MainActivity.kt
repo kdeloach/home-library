@@ -547,6 +547,8 @@ private fun SettingsRoute(viewModel: LibraryViewModel, onBack: () -> Unit, modif
         onTmdbKeyChange = viewModel::setTmdbKey,
         onCheckKey = viewModel::checkTmdbKey,
         onDebugLogChange = viewModel::setDebugLog,
+        onOpenFoodFactsChange = viewModel::setOpenFoodFacts,
+        onOpenProductsFactsChange = viewModel::setOpenProductsFacts,
         onShareDebugLog = {
             val log = DebugLog.read()
             if (log.isBlank()) {
