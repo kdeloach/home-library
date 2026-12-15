@@ -99,8 +99,8 @@ class OnlineMetadataLookupTest {
 
     @Test
     fun tmdbDetails_failureIsNull() = runTest {
-        assertNull(OnlineMetadataLookup { _, _ -> HttpResponse(500, "") }.tmdbDetails(603, "movie", "k"))
-        assertNull(OnlineMetadataLookup { _, _ -> throw java.io.IOException("offline") }.tmdbDetails(603, "movie", "k"))
+        assertNull(OnlineMetadataLookup(HttpGet { _, _ -> HttpResponse(500, "") }).tmdbDetails(603, "movie", "k"))
+        assertNull(OnlineMetadataLookup(HttpGet { _, _ -> throw java.io.IOException("offline") }).tmdbDetails(603, "movie", "k"))
     }
 
     @Test
@@ -160,15 +160,15 @@ class OnlineMetadataLookupTest {
 
     @Test
     fun networkFailure_isError() = runTest {
-        val lookup = OnlineMetadataLookup { _, _ -> throw java.io.IOException("offline") }
+        val lookup = OnlineMetadataLookup(HttpGet { _, _ -> throw java.io.IOException("offline") })
         val result = lookup.lookup("883929140855", "k")
         assertTrue(result is MetadataResult.Error && "offline" in result.message)
     }
 
     @Test
     fun checkTmdbKey() = runTest {
-        assertNull(OnlineMetadataLookup { _, _ -> HttpResponse(200, "{}") }.checkTmdbKey("k"))
-        assertEquals("TMDB rejected this key.", OnlineMetadataLookup { _, _ -> HttpResponse(401, "{}") }.checkTmdbKey("k"))
+        assertNull(OnlineMetadataLookup(HttpGet { _, _ -> HttpResponse(200, "{}") }).checkTmdbKey("k"))
+        assertEquals("TMDB rejected this key.", OnlineMetadataLookup(HttpGet { _, _ -> HttpResponse(401, "{}") }).checkTmdbKey("k"))
     }
 
     @Test
@@ -181,7 +181,7 @@ class OnlineMetadataLookupTest {
 
     @Test
     fun searchTmdb_networkFailureIsError() = runTest {
-        val lookup = OnlineMetadataLookup { _, _ -> throw java.io.IOException("offline") }
+        val lookup = OnlineMetadataLookup(HttpGet { _, _ -> throw java.io.IOException("offline") })
         assertTrue(lookup.searchTmdb("matrix", "k") is TmdbSearchResult.Error)
     }
 
