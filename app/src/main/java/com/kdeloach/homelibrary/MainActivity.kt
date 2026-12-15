@@ -57,6 +57,7 @@ import com.kdeloach.homelibrary.ui.ScanStatus
 import com.kdeloach.homelibrary.ui.ScanTarget
 import kotlinx.coroutines.flow.flowOf
 import com.kdeloach.homelibrary.ui.SettingsContent
+import com.kdeloach.homelibrary.ui.SubTagsContent
 import com.kdeloach.homelibrary.ui.TagDetailContent
 import com.kdeloach.homelibrary.ui.NEW_TAG_ID
 import com.kdeloach.homelibrary.ui.TagEditSheet
@@ -97,6 +98,7 @@ private const val SCAN = "scan"
 private const val ITEM = "item:"
 private const val TAG = "tag:"
 private const val EDIT = "edit:"
+private const val SUBTAGS = "subtags:"
 
 @Composable
 private fun App(viewModel: LibraryViewModel) {
@@ -403,6 +405,18 @@ private fun App(viewModel: LibraryViewModel) {
                     onBack = ::pop,
                     onItemClick = { push("$ITEM${it.id}") },
                     onOpenTag = { push("$TAG${it.id}") },
+                    onShowAllSubTags = { push("$SUBTAGS$id") },
+                    modifier = modifier,
+                )
+            }
+            top.startsWith(SUBTAGS) -> {
+                val id = top.removePrefix(SUBTAGS).toLong()
+                val parent = tags.firstOrNull { it.tag.id == id }?.tag ?: return@Scaffold
+                SubTagsContent(
+                    tag = parent,
+                    subTags = tags.filter { it.tag.parentId == id },
+                    onOpen = { push("$TAG${it.id}") },
+                    onBack = ::pop,
                     modifier = modifier,
                 )
             }
@@ -493,9 +507,12 @@ private fun TagRoute(
     onBack: () -> Unit,
     onItemClick: (Item) -> Unit,
     onOpenTag: (Tag) -> Unit,
+    onShowAllSubTags: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    // Opening a tag moves it to the front of its parent's sub-tags.
+    LaunchedEffect(id) { viewModel.markTagViewed(id) }
     val tag by remember(id) { viewModel.tag(id) }.collectAsStateWithLifecycle(initialValue = null)
     val items by remember(id) { viewModel.itemsForTag(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
     var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -545,6 +562,7 @@ private fun TagRoute(
             onItemClick = onItemClick,
             modifier = modifier,
             onItemShown = viewModel::ensureArtwork,
+            onShowAllSubTags = onShowAllSubTags,
         )
     }
 }

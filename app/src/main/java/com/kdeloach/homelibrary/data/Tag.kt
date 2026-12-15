@@ -31,6 +31,8 @@ data class Tag(
     val code: String? = null,
     /** Index into the tag palette (0 until [TAG_COLOR_COUNT]); picked at random when the tag is created. */
     val color: Int? = null,
+    /** When the tag's page was last opened (ms), null if never; orders a tag page's sub-tags. */
+    val lastViewedAt: Long? = null,
 )
 
 /** Hidden key of the auto-generated tag for items Claude couldn't classify. */

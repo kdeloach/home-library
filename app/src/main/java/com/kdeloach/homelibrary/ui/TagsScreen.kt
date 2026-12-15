@@ -67,7 +67,9 @@ import coil3.compose.AsyncImage
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.TAG_COLOR_COUNT
 import com.kdeloach.homelibrary.data.UNCATEGORIZED
+import com.kdeloach.homelibrary.data.RECENT_SUB_TAGS
 import com.kdeloach.homelibrary.data.Tag
+import com.kdeloach.homelibrary.data.recentFirst
 import com.kdeloach.homelibrary.data.TagTree
 import com.kdeloach.homelibrary.data.TagWithCount
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
@@ -256,6 +258,8 @@ fun TagDetailContent(
     onItemClick: (Item) -> Unit,
     modifier: Modifier = Modifier,
     onItemShown: (Item) -> Unit = {},
+    /** Opens the table of all direct sub-tags (offered when there are more than [RECENT_SUB_TAGS]). */
+    onShowAllSubTags: () -> Unit = {},
 ) {
     var renaming by rememberSaveable { mutableStateOf(false) }
     var renameError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -361,7 +365,7 @@ fun TagDetailContent(
                 Column {
                     tag.code?.let { CodeBadge(it, Modifier.padding(top = 12.dp)) }
                     SectionLabel("Sub-tags")
-                    SubTagChips(subTags, onOpenTag, onAdd = { addingSubTag = true })
+                    SubTagChips(subTags, onOpenTag, onAdd = { addingSubTag = true }, onShowAll = onShowAllSubTags)
                     SectionLabel("Notes")
                     OutlinedTextField(
                         state = notes,
@@ -598,9 +602,11 @@ private fun TagColorDialog(selected: Int?, onSelect: (Int) -> Unit, onDismiss: (
 /** A tag's direct sub-tags (tap to open) and an "Add sub-tag" chip. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SubTagChips(subTags: List<TagWithCount>, onOpen: (Tag) -> Unit, onAdd: () -> Unit) {
+private fun SubTagChips(subTags: List<TagWithCount>, onOpen: (Tag) -> Unit, onAdd: () -> Unit, onShowAll: () -> Unit) {
+    // Only the most recently opened few; the rest are in the "All" table.
+    val shown = recentFirst(subTags) { it.tag }.take(RECENT_SUB_TAGS)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-        subTags.forEach { entry ->
+        shown.forEach { entry ->
             val color = tagColor(entry.tag)
             AssistChip(
                 onClick = { onOpen(entry.tag) },
@@ -612,6 +618,13 @@ private fun SubTagChips(subTags: List<TagWithCount>, onOpen: (Tag) -> Unit, onAd
                     leadingIconContentColor = color.content,
                 ),
                 border = null,
+            )
+        }
+        if (subTags.size > shown.size) {
+            AssistChip(
+                onClick = onShowAll,
+                label = { Text("All ${subTags.size} sub-tags ›") },
+                colors = AssistChipDefaults.assistChipColors(labelColor = MaterialTheme.colorScheme.primary),
             )
         }
         AssistChip(

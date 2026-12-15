@@ -11,7 +11,7 @@ import androidx.sqlite.execSQL
 
 // A schema change with no migration wipes the database. From version 10 on,
 // changes come with a migration so the library is kept.
-@Database(entities = [Item::class, Tag::class, ItemTag::class], version = 12, exportSchema = false)
+@Database(entities = [Item::class, Tag::class, ItemTag::class], version = 13, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
     abstract fun tagDao(): TagDao
@@ -21,7 +21,7 @@ abstract class AppDatabase : RoomDatabase() {
             Room.databaseBuilder<AppDatabase>(context.applicationContext, "home-library.db")
                 // Use the platform's SQLite rather than bundling a copy.
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
 
@@ -37,6 +37,13 @@ abstract class AppDatabase : RoomDatabase() {
         private val MIGRATION_11_12 = object : Migration(11, 12) {
             override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL("ALTER TABLE tags ADD COLUMN color INTEGER")
+            }
+        }
+
+        /** Tags remember when their page was last opened ([Tag.lastViewedAt]). */
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE tags ADD COLUMN lastViewedAt INTEGER")
             }
         }
     }

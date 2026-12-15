@@ -954,6 +954,13 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun openingATag_recordsWhenItWasViewed() {
+        assertNull(tagNamed("movie").lastViewedAt)
+        viewModel.markTagViewed(tagNamed("movie").id)
+        assertEquals(1_000L, tagNamed("movie").lastViewedAt)
+    }
+
+    @Test
     fun tagsSavedWithoutAColor_getOneAtStartup() {
         runBlocking { tagDao.insert(Tag(name = "old", createdAt = 0)) }
         LibraryViewModel(dao, settings, lookup, covers, tagDao, tagPhotos, photos, clock = { 1_000L })

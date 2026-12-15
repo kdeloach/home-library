@@ -42,4 +42,13 @@ class TagTreeTest {
         val b = Tag(id = 2, name = "B", parentId = 1, createdAt = 0)
         assertEquals(1, TagTree(listOf(a, b)).depth(a))
     }
+
+    @Test
+    fun recentFirst_opensFirstThenNewest() {
+        val old = Tag(id = 10, name = "old", parentId = 1, createdAt = 1)
+        val new = Tag(id = 11, name = "new", parentId = 1, createdAt = 5)
+        val seenLongAgo = Tag(id = 12, name = "a", parentId = 1, createdAt = 0, lastViewedAt = 100)
+        val seenNow = Tag(id = 13, name = "b", parentId = 1, createdAt = 0, lastViewedAt = 200)
+        assertEquals(listOf(seenNow, seenLongAgo, new, old), recentFirst(listOf(old, seenLongAgo, new, seenNow)) { it })
+    }
 }

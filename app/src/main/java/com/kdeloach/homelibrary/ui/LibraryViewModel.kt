@@ -520,6 +520,17 @@ class LibraryViewModel(
     }
 
     /** Sets tag [tagId]'s color (an index into the tag palette). */
+    /** Records that the tag's page was opened, so its parent's page lists it first. */
+    fun markTagViewed(tagId: Long) {
+        viewModelScope.launch {
+            try {
+                tagDao.getTag(tagId)?.let { tagDao.update(it.copy(lastViewedAt = clock())) }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't mark tag $tagId as viewed", e)
+            }
+        }
+    }
+
     fun setTagColor(tagId: Long, color: Int) {
         if (color !in 0 until TAG_COLOR_COUNT) return
         viewModelScope.launch {

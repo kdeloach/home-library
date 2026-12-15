@@ -45,3 +45,16 @@ fun <T> treeOrder(items: List<T>, tagOf: (T) -> Tag): List<T> {
     visit(null)
     return result
 }
+
+/** How many sub-tags a tag's page shows before "All N sub-tags". */
+const val RECENT_SUB_TAGS = 10
+
+/**
+ * Sub-tags in the order a tag page shows them: most recently opened first,
+ * then those never opened, newest first.
+ */
+fun <T> recentFirst(subTags: List<T>, tagOf: (T) -> Tag): List<T> = subTags.sortedWith(
+    compareByDescending<T> { tagOf(it).lastViewedAt ?: Long.MIN_VALUE }
+        .thenByDescending { tagOf(it).createdAt }
+        .thenByDescending { tagOf(it).id },
+)
