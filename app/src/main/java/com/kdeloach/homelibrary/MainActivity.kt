@@ -116,6 +116,12 @@ private fun App(viewModel: LibraryViewModel) {
     fun pop() {
         if (stack.size > 1) stackText = stack.dropLast(1).joinToString("|")
     }
+    // An item page's up arrow: back past any other item pages to the nearest tag page or tab
+    // (system Back still goes one screen at a time).
+    fun navigateUp() {
+        val kept = stack.dropLast(1).dropLastWhile { it.startsWith(ITEM) || it.startsWith(EDIT) }
+        stackText = kept.ifEmpty { stack.take(1) }.joinToString("|")
+    }
 
     val matchPicker by viewModel.matchPicker.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -382,7 +388,7 @@ private fun App(viewModel: LibraryViewModel) {
                         item = shown,
                         tags = itemTags,
                         canChooseArtwork = settings.lookupEnabledFor(shown.kind),
-                        onBack = ::pop,
+                        onBack = ::navigateUp,
                         onAddTag = { picking = true },
                         onTagClick = { push("$TAG${it.id}") },
                         onRemoveTag = { viewModel.setItemTag(id, it.id, false) },

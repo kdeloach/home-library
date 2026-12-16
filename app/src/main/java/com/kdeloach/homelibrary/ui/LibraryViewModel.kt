@@ -1302,6 +1302,7 @@ class LibraryViewModel(
         viewModelScope.launch {
             val ids = mutableListOf<Long>()
             val pending = mutableListOf<Item>()
+            val covers = mutableListOf<Pair<Item, MetadataResult.Found>>()
             for (photoItem in add.items) {
                 val saved = try {
                     savePhotoItem(add, photoItem)
@@ -1312,17 +1313,38 @@ class LibraryViewModel(
                 ids += saved.id
                 // Still being looked up: finish in the background.
                 if (photoItem.lookingUp) pending += saved
+                photoItem.match?.let { covers += saved to it }
             }
             if (ids.isEmpty()) {
                 _photoAdd.update { it?.copy(saving = false) }
                 return@launch
             }
-            add.photoPath?.let { tagPhotos.delete(it) }
             if (another) _carriedTagIds.value = add.tags.carried()
             _photoAdd.value = null
             onSaved(ids)
-            pending.forEach { lookUpByTitle(it) }
+            // Covers download after the screen has closed, a few at a time; the photo is
+            // kept until then as the fallback for items without one.
+            val downloads = Semaphore(COVER_DOWNLOADS)
+            val jobs = covers.map { (item, match) ->
+                launch { downloads.withPermit { attachPhotoItemCover(item, match, add.photoPath) } }
+            } + pending.map { item -> launch { downloads.withPermit { lookUpByTitle(item) } } }
+            jobs.forEach { it.join() }
+            add.photoPath?.let { tagPhotos.delete(it) }
         }
+    }
+
+    /** Downloads the official cover for a saved photo item, or falls back to a copy of [photoPath]. */
+    private suspend fun attachPhotoItemCover(item: Item, match: MetadataResult.Found, photoPath: String?) {
+        val cover = try {
+            saveFirstCover(posterFileName(item.id), match)
+        } catch (e: Exception) {
+            DebugLog.e("Couldn't download the cover for item ${item.id}", e)
+            null
+        }
+        val photo = if (cover == null) photoPath?.let { tagPhotos.copyItemPhoto(it) } else null
+        if (cover == null && photo == null) return
+        val latest = dao.getById(item.id) ?: return
+        dao.update(latest.copy(coverUrl = cover?.first ?: latest.coverUrl, coverPath = cover?.second ?: photo))
     }
 
     private suspend fun savePhotoItem(add: PhotoAdd, photoItem: PhotoItem): Item? {
@@ -1343,13 +1365,9 @@ class LibraryViewModel(
             category = category.key,
         ).withDetails(match?.details)
         val id = dao.insert(item)
-        val cover = match?.let { saveFirstCover(posterFileName(id), it) }
-        val photo = if (cover == null) add.photoPath?.let { tagPhotos.copyItemPhoto(it) } else null
-        val saved = item.copy(
-            id = id,
-            coverUrl = cover?.first,
-            coverPath = cover?.second ?: photo,
-        )
+        // A matched item's cover is downloaded after saving (attachPhotoItemCover); others keep the photo.
+        val photo = if (match == null) add.photoPath?.let { tagPhotos.copyItemPhoto(it) } else null
+        val saved = item.copy(id = id, coverPath = photo)
         if (saved.coverPath != null) dao.update(saved)
         val typeTag = when {
             category != Category.Misc -> reservedTag(category)?.id
@@ -1674,6 +1692,8 @@ class LibraryViewModel(
     private companion object {
         const val MAX_BOX_ART_TRIES = 3
         const val MAX_ARTWORK_JOBS = 4
+        /** Covers downloaded at once after adding items from a photo. */
+        const val COVER_DOWNLOADS = 4
         const val SAVE_DEBOUNCE_MS = 400L
     }
 }
