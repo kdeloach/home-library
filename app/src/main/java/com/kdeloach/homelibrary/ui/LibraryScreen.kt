@@ -193,7 +193,7 @@ fun LibraryContent(
 @Composable
 fun AddButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     FloatingActionButton(onClick = onClick, modifier = modifier.padding(16.dp)) {
-        Icon(AppIcons.Add, contentDescription = "Add")
+        Icon(AppIcons.AddAPhoto, contentDescription = "Add items with the camera")
     }
 }
 
