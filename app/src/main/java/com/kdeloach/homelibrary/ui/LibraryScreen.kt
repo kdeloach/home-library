@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Item
@@ -131,20 +132,7 @@ fun LibraryContent(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
-                SingleChoiceSegmentedButtonRow {
-                    SegmentedButton(
-                        selected = !listView,
-                        onClick = { onListViewChange(false) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                        icon = {},
-                    ) { Icon(AppIcons.GridView, contentDescription = "Shelf view", modifier = Modifier.size(20.dp)) }
-                    SegmentedButton(
-                        selected = listView,
-                        onClick = { onListViewChange(true) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                        icon = {},
-                    ) { Icon(AppIcons.ViewList, contentDescription = "List view", modifier = Modifier.size(20.dp)) }
-                }
+                ViewToggle(listView, onListViewChange)
             }
 
             when {
@@ -304,15 +292,36 @@ private fun LibraryTable(
     }
 }
 
+/** The Shelf/List switch (library tabs and tag pages share the setting). */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TableRow(item: Item, press: Modifier) {
+internal fun ViewToggle(listView: Boolean, onListViewChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    SingleChoiceSegmentedButtonRow(modifier = modifier) {
+        SegmentedButton(
+            selected = !listView,
+            onClick = { onListViewChange(false) },
+            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+            icon = {},
+        ) { Icon(AppIcons.GridView, contentDescription = "Shelf view", modifier = Modifier.size(20.dp)) }
+        SegmentedButton(
+            selected = listView,
+            onClick = { onListViewChange(true) },
+            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+            icon = {},
+        ) { Icon(AppIcons.ViewList, contentDescription = "List view", modifier = Modifier.size(20.dp)) }
+    }
+}
+
+/** One item as a table row: cover, title and author, year, day added. [inset] is the side padding. */
+@Composable
+internal fun TableRow(item: Item, press: Modifier, inset: Dp = 16.dp) {
     Column {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(press)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = inset, vertical = 8.dp),
         ) {
             Cover(item, Modifier.size(width = 36.dp, height = 50.dp), placeholder = "")
             Spacer(Modifier.width(12.dp))

@@ -536,6 +536,7 @@ private fun TagRoute(
     val context = LocalContext.current
     // Opening a tag moves it to the front of its parent's sub-tags.
     LaunchedEffect(id) { viewModel.markTagViewed(id) }
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val tag by remember(id) { viewModel.tag(id) }.collectAsStateWithLifecycle(initialValue = null)
     val items by remember(id) { viewModel.itemsForTag(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
     var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -587,6 +588,8 @@ private fun TagRoute(
             onItemShown = viewModel::ensureArtwork,
             onShowAllSubTags = onShowAllSubTags,
             ancestors = TagTree(allTags.map { it.tag }).ancestors(shown),
+            listView = settings.listView,
+            onListViewChange = viewModel::setListView,
         )
     }
 }

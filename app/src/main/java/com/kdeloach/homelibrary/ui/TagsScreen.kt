@@ -258,6 +258,9 @@ fun TagDetailContent(
     onShowAllSubTags: () -> Unit = {},
     /** The tag's parents, top level first; shown as breadcrumbs that open them. */
     ancestors: List<Tag> = emptyList(),
+    /** Items as a list (table rows) instead of a grid of covers; shared with the library tabs. */
+    listView: Boolean = false,
+    onListViewChange: (Boolean) -> Unit = {},
 ) {
     var renaming by rememberSaveable { mutableStateOf(false) }
     var renameError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -323,11 +326,11 @@ fun TagDetailContent(
             columns = GridCells.Adaptive(104.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (listView) 0.dp else 12.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Box {
+                Box(modifier = Modifier.padding(bottom = if (listView) 12.dp else 0.dp)) {
                     TagPhoto(tag, onClick = { photoMenu = true })
                     DropdownMenu(expanded = photoMenu, onDismissRequest = { photoMenu = false }) {
                         DropdownMenuItem(
@@ -373,7 +376,10 @@ fun TagDetailContent(
                             .fillMaxWidth()
                             .padding(top = 8.dp),
                     )
-                    SectionLabel(itemCountLabel(items.size).replaceFirstChar { it.uppercase() })
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { SectionLabel(itemCountLabel(items.size).replaceFirstChar { it.uppercase() }) }
+                        if (items.isNotEmpty()) ViewToggle(listView, onListViewChange, Modifier.padding(top = 12.dp))
+                    }
                     if (items.isEmpty()) {
                         Text(
                             "Nothing tagged yet. Add this tag from an item, or while scanning.",
@@ -384,15 +390,22 @@ fun TagDetailContent(
                     }
                 }
             }
-            items(items, key = { it.id }) { item ->
-                FetchArtworkWhenShown(item, onItemShown)
-                Cover(
-                    item = item,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(COVER_ASPECT)
-                        .clickable { onItemClick(item) },
-                )
+            if (listView) {
+                items(items, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { item ->
+                    FetchArtworkWhenShown(item, onItemShown)
+                    TableRow(item, Modifier.clickable { onItemClick(item) }, inset = 0.dp)
+                }
+            } else {
+                items(items, key = { it.id }) { item ->
+                    FetchArtworkWhenShown(item, onItemShown)
+                    Cover(
+                        item = item,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(COVER_ASPECT)
+                            .clickable { onItemClick(item) },
+                    )
+                }
             }
         }
     }
