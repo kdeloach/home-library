@@ -69,6 +69,10 @@ interface TagDao {
     @Query("DELETE FROM item_tags WHERE tagId = :id")
     suspend fun deleteLinksForTag(id: Long)
 
+    /** Moves tag [from]'s items to tag [to] (items already on [to] keep their link there). */
+    @Query("UPDATE OR IGNORE item_tags SET tagId = :to WHERE tagId = :from")
+    suspend fun moveLinks(from: Long, to: Long)
+
     @Query("DELETE FROM tags WHERE id = :id")
     suspend fun deleteById(id: Long)
 

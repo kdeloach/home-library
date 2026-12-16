@@ -111,6 +111,10 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
     override suspend fun update(tag: Tag) {
         tags.value = tags.value.map { if (it.id == tag.id) tag else it }
     }
+    override suspend fun moveLinks(from: Long, to: Long) {
+        val moved = links.value.filter { it.tagId == from }.map { ItemTag(it.itemId, to) }
+        links.value = (links.value.filterNot { it.tagId == from } + moved).toSet()
+    }
     override suspend fun deleteLinksForTag(id: Long) {
         links.value = links.value.filterNot { it.tagId == id }.toSet()
     }
@@ -951,6 +955,32 @@ class LibraryViewModelTest {
         assertEquals(5, tagNamed("tag 0").color)
         viewModel.setTagColor(tagNamed("tag 0").id, TAG_COLOR_COUNT)
         assertEquals(5, tagNamed("tag 0").color)
+    }
+
+    @Test
+    fun duplicateSiblingTags_areMerged() = runBlocking {
+        // Saved by the old race: the fake DAO's insert refuses duplicates, so add them directly.
+        val comedy1 = 101L
+        val comedy2 = 102L
+        val sub = 103L
+        val otherParent = 104L
+        tagDao.tags.value += listOf(
+            Tag(id = comedy1, name = "comedy", parentId = 1, createdAt = 0, color = 0, notes = "funny"),
+            Tag(id = comedy2, name = "comedy", parentId = 1, createdAt = 0, color = 1),
+            Tag(id = sub, name = "dark", parentId = comedy2, createdAt = 0, color = 2),
+            Tag(id = otherParent, name = "comedy", createdAt = 0, color = 3),
+        )
+        tagDao.addLink(10, comedy1)
+        tagDao.addLink(11, comedy2)
+        tagDao.addLink(10, comedy2)
+
+        viewModel.mergeDuplicateTags()
+
+        val comedies = tagDao.tags.value.filter { it.name == "comedy" }
+        assertEquals(setOf(comedy1, otherParent), comedies.map { it.id }.toSet())
+        assertEquals("funny", comedies.single { it.id == comedy1 }.notes)
+        assertEquals(setOf(10L, 11L), tagDao.links.value.filter { it.tagId == comedy1 }.map { it.itemId }.toSet())
+        assertEquals(comedy1, tagDao.tags.value.single { it.id == sub }.parentId)
     }
 
     @Test

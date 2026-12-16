@@ -209,6 +209,9 @@ class LibraryViewModel(
     private val pendingSaves = mutableMapOf<String, Job>()
 
     private val reservedLock = Mutex()
+    // Finding a tag by name and creating it if missing must not interleave (parallel lookups
+    // adding the same genre made duplicate sub-tags).
+    private val tagLock = Mutex()
 
     init {
         // The movie and book tags aren't created here: they come back when a movie or book is
@@ -222,6 +225,11 @@ class LibraryViewModel(
                 }
             } catch (e: Exception) {
                 DebugLog.e("Couldn't lowercase tag names", e)
+            }
+            try {
+                mergeDuplicateTags()
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't merge duplicate tags", e)
             }
             // Every tag has a color; give one to any saved before that.
             try {
@@ -507,8 +515,41 @@ class LibraryViewModel(
         val lower = normalTagName(name)
         // A new top-level "movie", "book" or "uncategorized" tag, while there's none, becomes the auto-generated one.
         if (parentId == null && lower in RESERVED_KEYS && tagDao.findReserved(lower) == null) return reservedTag(lower).id
-        return tagDao.findChild(lower, parentId)?.id
-            ?: tagDao.insert(Tag(name = lower, parentId = parentId, createdAt = clock(), color = newTagColor()))
+        return tagLock.withLock {
+            tagDao.findChild(lower, parentId)?.id
+                ?: tagDao.insert(Tag(name = lower, parentId = parentId, createdAt = clock(), color = newTagColor()))
+        }
+    }
+
+    /**
+     * Merges sibling tags with the same name (made by an old race in [ensureTag]): the
+     * auto-generated or oldest one keeps the others' items, sub-tags, notes, photo and code.
+     */
+    internal suspend fun mergeDuplicateTags() {
+        // Moving sub-tags can make new duplicates a level down, so repeat until there are none.
+        repeat(MAX_TAG_DEPTH) {
+            val all = tagDao.observeTagsWithCounts().first().map { it.tag }
+            val groups = all.groupBy { it.parentId to normalTagName(it.name) }.values.filter { it.size > 1 }
+            if (groups.isEmpty()) return
+            for (group in groups) {
+                var keep = group.firstOrNull { it.reserved != null } ?: group.minBy { it.id }
+                for (dupe in group.filter { it.id != keep.id }) {
+                    DebugLog.d("Merging duplicate tag ${dupe.id} into ${keep.id} (${keep.name})")
+                    tagDao.moveLinks(dupe.id, keep.id)
+                    tagDao.deleteLinksForTag(dupe.id)
+                    all.filter { it.parentId == dupe.id }.forEach { tagDao.update(it.copy(parentId = keep.id)) }
+                    keep = keep.copy(
+                        notes = keep.notes ?: dupe.notes,
+                        photoPath = keep.photoPath ?: dupe.photoPath,
+                        code = keep.code ?: dupe.code,
+                        lastViewedAt = listOfNotNull(keep.lastViewedAt, dupe.lastViewedAt).maxOrNull(),
+                    )
+                    tagDao.deleteById(dupe.id)
+                    if (dupe.photoPath != null && dupe.photoPath != keep.photoPath) tagPhotos.delete(dupe.photoPath)
+                }
+                tagDao.update(keep)
+            }
+        }
     }
 
     /** A random color for a new tag, among the ones fewest tags have, so tags look different. */
@@ -1694,6 +1735,8 @@ class LibraryViewModel(
         const val MAX_ARTWORK_JOBS = 4
         /** Covers downloaded at once after adding items from a photo. */
         const val COVER_DOWNLOADS = 4
+        /** Passes when merging duplicate tags (one per level of nesting). */
+        const val MAX_TAG_DEPTH = 10
         const val SAVE_DEBOUNCE_MS = 400L
     }
 }
