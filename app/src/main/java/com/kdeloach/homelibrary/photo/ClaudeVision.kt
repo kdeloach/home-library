@@ -75,7 +75,10 @@ class ClaudeVision {
             "Set creator to the author for a book, otherwise leave it empty. " +
             KIND_AND_TAG + tagList(tagNames) +
             (description?.let { " The user says the photo shows: \"$it\". Follow that." } ?: "") +
-            " Leave out anything you can't name at all; if there's nothing, return an empty items array."
+            " If you can't name an item, describe it instead in a few plain words as its title (for example " +
+            "Framed family photo, Blue ceramic vase, Stuffed bear) and set sure to false. Don't say who a person " +
+            "is from how they look; use a name only when it's printed or written on the item. " +
+            "Return an empty items array only if the photo shows no items at all."
         val params = MessageCreateParams.builder()
             .model(MODEL)
             .maxTokens(4000L)
