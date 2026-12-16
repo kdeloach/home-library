@@ -258,7 +258,7 @@ fun TagDetailContent(
     onShowAllSubTags: () -> Unit = {},
     /** The tag's parents, top level first; shown as breadcrumbs that open them. */
     ancestors: List<Tag> = emptyList(),
-    /** Items as a list (table rows) instead of a grid of covers; shared with the library tabs. */
+    /** Items as a list (table rows) instead of a grid of covers; its own setting, apart from the library tabs'. */
     listView: Boolean = false,
     onListViewChange: (Boolean) -> Unit = {},
 ) {

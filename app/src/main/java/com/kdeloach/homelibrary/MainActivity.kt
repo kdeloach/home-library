@@ -588,8 +588,8 @@ private fun TagRoute(
             onItemShown = viewModel::ensureArtwork,
             onShowAllSubTags = onShowAllSubTags,
             ancestors = TagTree(allTags.map { it.tag }).ancestors(shown),
-            listView = settings.listView,
-            onListViewChange = viewModel::setListView,
+            listView = settings.tagListView,
+            onListViewChange = viewModel::setTagListView,
         )
     }
 }

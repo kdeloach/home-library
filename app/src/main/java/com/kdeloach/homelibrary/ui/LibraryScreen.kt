@@ -292,7 +292,7 @@ private fun LibraryTable(
     }
 }
 
-/** The Shelf/List switch (library tabs and tag pages share the setting). */
+/** The Shelf/List switch, on the library tabs and on tag pages (each with its own setting). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ViewToggle(listView: Boolean, onListViewChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {

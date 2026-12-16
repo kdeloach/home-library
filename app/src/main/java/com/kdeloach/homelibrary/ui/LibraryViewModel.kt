@@ -1099,6 +1099,8 @@ class LibraryViewModel(
 
     fun setOpenProductsFacts(on: Boolean) = settingsStore.update { it.copy(openProductsFacts = on) }
 
+    fun setTagListView(on: Boolean) = settingsStore.update { it.copy(tagListView = on) }
+
     fun setListView(on: Boolean) = settingsStore.update { it.copy(listView = on) }
 
     fun setDebugLog(on: Boolean) {

@@ -15,6 +15,8 @@ data class MetadataSettings(
     val debugLog: Boolean = true,
     /** Library shows a list (table) instead of the shelf of covers. */
     val listView: Boolean = false,
+    /** Tag pages list their items as table rows instead of a grid of covers (separate from [listView]). */
+    val tagListView: Boolean = false,
     /** Anthropic API key, for identifying items from photos. */
     val anthropicKey: String = "",
     /** Try Open Food Facts when UPCitemdb doesn't know a barcode. */
@@ -45,6 +47,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             tmdbKey = prefs.getString(KEY_TMDB_KEY, "").orEmpty(),
             debugLog = prefs.getBoolean(KEY_DEBUG_LOG, true),
             listView = prefs.getBoolean(KEY_LIST_VIEW, false),
+            tagListView = prefs.getBoolean(KEY_TAG_LIST_VIEW, false),
             anthropicKey = prefs.getString(KEY_ANTHROPIC_KEY, "").orEmpty(),
             openFoodFacts = prefs.getBoolean(KEY_OPEN_FOOD_FACTS, true),
             openProductsFacts = prefs.getBoolean(KEY_OPEN_PRODUCTS_FACTS, true),
@@ -60,6 +63,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             .putString(KEY_TMDB_KEY, next.tmdbKey)
             .putBoolean(KEY_DEBUG_LOG, next.debugLog)
             .putBoolean(KEY_LIST_VIEW, next.listView)
+            .putBoolean(KEY_TAG_LIST_VIEW, next.tagListView)
             .putString(KEY_ANTHROPIC_KEY, next.anthropicKey)
             .putBoolean(KEY_OPEN_FOOD_FACTS, next.openFoodFacts)
             .putBoolean(KEY_OPEN_PRODUCTS_FACTS, next.openProductsFacts)
@@ -71,6 +75,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         const val KEY_TMDB_KEY = "tmdb_key"
         const val KEY_DEBUG_LOG = "debug_log"
         const val KEY_LIST_VIEW = "list_view"
+        const val KEY_TAG_LIST_VIEW = "tag_list_view"
         const val KEY_ANTHROPIC_KEY = "anthropic_key"
         const val KEY_OPEN_FOOD_FACTS = "open_food_facts"
         const val KEY_OPEN_PRODUCTS_FACTS = "open_products_facts"
