@@ -120,23 +120,13 @@ fun PhotoAddContent(
             }
             Spacer(Modifier.height(10.dp))
             when (add.state) {
-                PhotoAddState.Identifying -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Hint("Asking Claude what's in the photo…")
-                }
+                PhotoAddState.Identifying -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 PhotoAddState.NoKey -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Hint("Add an Anthropic key to identify photos, or type the names below.", Modifier.weight(1f))
+                    Hint("No Anthropic key", Modifier.weight(1f))
                     TextButton(onClick = onOpenSettings) { Text("Settings") }
                 }
-                is PhotoAddState.Failed -> Hint("${add.state.message} Type the names below, or try again.")
-                PhotoAddState.Listed -> Hint(
-                    if (count == 0) {
-                        "Couldn't tell what's in the photo. Describe it below, or type the names."
-                    } else {
-                        "Remove anything that's wrong. Tap an item to fix it."
-                    },
-                )
+                is PhotoAddState.Failed -> Hint(add.state.message)
+                PhotoAddState.Listed -> if (count == 0) Hint("Nothing recognized")
             }
             add.items.forEach { item ->
                 PhotoItemRow(
@@ -198,8 +188,8 @@ fun photoTypeTag(item: PhotoItem, tags: List<Tag>): Tag {
     }
 }
 
-/** "Frank Herbert · 1965 · 412 pages", what's known about [item] so far. */
-private fun photoItemDetails(item: PhotoItem): String {
+/** "Frank Herbert · 1965 · 412 pages", what's known about [item] so far; null if nothing worth saying. */
+private fun photoItemDetails(item: PhotoItem): String? {
     if (item.lookingUp) return "Looking up details…"
     val match = item.match
     val details = match?.details
@@ -210,12 +200,12 @@ private fun photoItemDetails(item: PhotoItem): String {
             match?.year?.toString(),
             details?.runtimeMinutes?.let(::formatRuntime),
         )
-        Category.Misc -> listOf(if (item.tag == null) "Couldn't tell what sort of thing this is" else null)
+        Category.Misc -> emptyList()
     }.filterNotNull()
     return when {
         parts.isNotEmpty() -> parts.joinToString(" · ")
-        item.category != Category.Misc -> "Not found in the catalogs; your photo will be used"
-        else -> "Your photo will be used"
+        item.category != Category.Misc -> "Not found"
+        else -> null
     }
 }
 
@@ -256,13 +246,15 @@ private fun PhotoItemRow(item: PhotoItem, photoPath: String?, typeTag: Tag, onCl
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                photoItemDetails(item),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            photoItemDetails(item)?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             SmallTagLabel(typeTag)
         }
         IconButton(onClick = onRemove) { Icon(AppIcons.Close, contentDescription = "Remove ${item.title}") }
@@ -311,7 +303,7 @@ private fun DescribeAndRetry(onRetry: (String) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 16.dp)) {
         OutlinedTextField(
             state = description,
-            placeholder = { Text("Not right? Describe what's in the photo") },
+            placeholder = { Text("Describe what's in the photo") },
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
@@ -319,7 +311,6 @@ private fun DescribeAndRetry(onRetry: (String) -> Unit) {
             Text("Retry")
         }
     }
-    Hint("Asks Claude again with your description. Removed items stay removed.", Modifier.padding(top = 4.dp))
 }
 
 /** Fixes an item's name, author (books) and type. */

@@ -198,7 +198,7 @@ private fun ScannedItem(
             Text("Identifying…", style = MaterialTheme.typography.bodyMedium)
         }
         LookupState.Disabled -> {
-            Note("Want to know what this is? Turn on online lookup in Settings.")
+            Note("Online lookup is off")
             OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open settings") }
         }
         // Only a TMDB match can be swapped; a fresh search is what the lookup just did.
@@ -227,7 +227,6 @@ private fun NotFound(status: ScanStatus.Scanned) {
         is LookupState.Failed -> Note(lookup.message, MaterialTheme.colorScheme.error)
         else -> Unit
     }
-    Note("Take or choose a photo of it instead. The barcode is kept, so scanning it later finds the item.")
 }
 
 @Composable
