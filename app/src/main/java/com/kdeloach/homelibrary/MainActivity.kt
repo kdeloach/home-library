@@ -127,6 +127,19 @@ private fun App(viewModel: LibraryViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val tags by viewModel.tags.collectAsStateWithLifecycle()
+    // A tag page's up arrow: to its parent tag (reusing that page if it's already in the trail),
+    // or to the Tags tab from a top-level tag.
+    fun tagUp(id: Long) {
+        val parentId = tags.firstOrNull { it.tag.id == id }?.tag?.parentId
+        if (parentId == null || tags.none { it.tag.id == parentId }) {
+            stackText = TAGS
+            return
+        }
+        val below = stack.dropLast(1)
+        val parentRoute = "$TAG$parentId"
+        val at = below.lastIndexOf(parentRoute)
+        stackText = (if (at >= 0) below.take(at + 1) else below + parentRoute).joinToString("|")
+    }
     val picker = matchPicker
     val artworkPicker by viewModel.artworkPicker.collectAsStateWithLifecycle()
     val artPicker = artworkPicker
@@ -435,7 +448,7 @@ private fun App(viewModel: LibraryViewModel) {
                 val id = top.removePrefix(TAG).toLong()
                 TagRoute(
                     viewModel, id, tags,
-                    onBack = ::pop,
+                    onBack = { tagUp(id) },
                     onItemClick = { push("$ITEM${it.id}") },
                     onOpenTag = { push("$TAG${it.id}") },
                     onShowAllSubTags = { push("$SUBTAGS$id") },
