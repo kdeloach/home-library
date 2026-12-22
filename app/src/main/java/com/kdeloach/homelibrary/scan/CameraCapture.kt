@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -155,6 +157,7 @@ private fun CameraViewfinder(
         ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
     }
     val analyzerThread = remember { Executors.newSingleThreadExecutor() }
+    val captureThread = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember { BarcodeScanning.getClient() }
     // Read on the analyzer thread: only look for codes in Barcode mode, and report one code only.
     val scanning = remember { AtomicBoolean(mode == CameraMode.Barcode) }
@@ -217,25 +220,43 @@ private fun CameraViewfinder(
             analysis.clearAnalyzer()
             scanner.close()
             analyzerThread.shutdown()
+            captureThread.shutdown()
         }
     }
 
     val takePhoto = {
         capturing = true
-        val file = File(File(context.cacheDir, "camera").apply { mkdirs() }, "capture.jpg")
+        val main = ContextCompat.getMainExecutor(context)
+        // The phone's current rotation, so the camera reports how far to turn the picture.
+        previewView.display?.let { imageCapture.targetRotation = it.rotation }
         imageCapture.takePicture(
-            ImageCapture.OutputFileOptions.Builder(file).build(),
-            ContextCompat.getMainExecutor(context),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    capturing = false
-                    onPhoto(Uri.fromFile(file))
+            captureThread,
+            object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    // Turn the pixels upright before saving: an EXIF orientation note alone
+                    // left photos sideways.
+                    val file = File(File(context.cacheDir, "camera").apply { mkdirs() }, "capture.jpg")
+                    val saved = try {
+                        saveUpright(image, file)
+                        true
+                    } catch (e: Exception) {
+                        DebugLog.e("Couldn't save the photo", e)
+                        false
+                    } finally {
+                        image.close()
+                    }
+                    main.execute {
+                        capturing = false
+                        if (saved) onPhoto(Uri.fromFile(file)) else message = "Couldn't take the photo. Try again."
+                    }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
-                    capturing = false
                     DebugLog.e("Couldn't take a photo", exception)
-                    message = "Couldn't take the photo. Try again."
+                    main.execute {
+                        capturing = false
+                        message = "Couldn't take the photo. Try again."
+                    }
                 }
             },
         )
@@ -395,6 +416,23 @@ private fun RoundIcon(icon: ImageVector, label: String, onClick: () -> Unit, act
         ),
     ) { Icon(icon, contentDescription = label) }
 }
+
+/** Writes [image] to [file] as a JPEG turned upright (by its rotation) and at most [MAX_PHOTO_SIZE] px. */
+private fun saveUpright(image: ImageProxy, file: File) {
+    val full = image.toBitmap()
+    val longest = maxOf(full.width, full.height)
+    val scale = if (longest > MAX_PHOTO_SIZE) MAX_PHOTO_SIZE.toFloat() / longest else 1f
+    val matrix = Matrix().apply {
+        postScale(scale, scale)
+        postRotate(image.imageInfo.rotationDegrees.toFloat())
+    }
+    val upright = Bitmap.createBitmap(full, 0, 0, full.width, full.height, matrix, true)
+    file.outputStream().use { upright.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+    if (upright !== full) upright.recycle()
+    full.recycle()
+}
+
+private const val MAX_PHOTO_SIZE = 2400
 
 private fun hasCameraPermission(context: Context) =
     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
