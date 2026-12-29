@@ -308,6 +308,8 @@ fun TagDetailContent(
     var ascending by rememberSaveable { mutableStateOf(false) }
     val queryText = query.text.toString()
     val shown = filterAndSort(items, queryText, sortKey, ascending, taggedAt)
+    // The Year column only when something on this tag has a year (movies and books usually do).
+    val showYear = items.any { it.year != null }
     var renaming by rememberSaveable { mutableStateOf(false) }
     var renameError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -480,6 +482,7 @@ fun TagDetailContent(
                                         }
                                     },
                                     dateKey = SortKey.Tagged,
+                                    showYear = showYear,
                                     selecting = selection.active,
                                     inset = 0.dp,
                                 )
@@ -497,6 +500,7 @@ fun TagDetailContent(
                         inset = 0.dp,
                         selected = if (selection.active) item.id in selection.ids else null,
                         date = taggedAt[item.id] ?: item.addedAt,
+                        showYear = showYear,
                     )
                 }
             } else {

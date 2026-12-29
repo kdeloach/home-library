@@ -150,8 +150,8 @@ fun LibraryContent(
                     onClick = onItemClick,
                     onShown = onItemShown,
                     selection = selection.takeIf { bulk != null },
-                    // Other things mostly have no year.
-                    showYear = category != Category.Misc,
+                    // Only when something here has a year (movies and books usually do).
+                    showYear = items.any { it.year != null },
                 )
                 else -> LibraryShelf(
                     aspect = tileAspect(category),
