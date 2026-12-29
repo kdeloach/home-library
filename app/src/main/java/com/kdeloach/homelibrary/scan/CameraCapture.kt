@@ -338,7 +338,7 @@ private fun CameraControls(
     // Swipe anywhere: left for Photo, right for Barcode (the toggle's order).
     val swipeModes = Modifier.pointerInput(Unit) {
         var dragged = 0f
-        val settle = {
+        val settle: () -> Unit = {
             val target = when {
                 dragged <= -swipeDistance -> CameraMode.Photo
                 dragged >= swipeDistance -> CameraMode.Barcode
