@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.net.Uri
 import android.provider.Settings
+import android.view.OrientationEventListener
+import android.view.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -194,6 +196,17 @@ private fun CameraViewfinder(
             }
         }
     }
+    // Follow how the phone is held (accelerometer), not the screen, so photos come out the right
+    // way up even with auto-rotate off. The camera then reports how far to turn each picture.
+    DisposableEffect(Unit) {
+        val listener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation != ORIENTATION_UNKNOWN) imageCapture.targetRotation = surfaceRotation(orientation)
+            }
+        }
+        if (listener.canDetectOrientation()) listener.enable()
+        onDispose { listener.disable() }
+    }
     DisposableEffect(Unit) {
         val main = ContextCompat.getMainExecutor(context)
         analysis.setAnalyzer(analyzerThread) { proxy: ImageProxy ->
@@ -227,8 +240,6 @@ private fun CameraViewfinder(
     val takePhoto = {
         capturing = true
         val main = ContextCompat.getMainExecutor(context)
-        // The phone's current rotation, so the camera reports how far to turn the picture.
-        previewView.display?.let { imageCapture.targetRotation = it.rotation }
         imageCapture.takePicture(
             captureThread,
             object : ImageCapture.OnImageCapturedCallback() {
@@ -433,6 +444,14 @@ private fun saveUpright(image: ImageProxy, file: File) {
 }
 
 private const val MAX_PHOTO_SIZE = 2400
+
+/** Maps the phone's tilt (degrees clockwise from upright, as `OrientationEventListener` gives it) to a `Surface` rotation. */
+internal fun surfaceRotation(orientation: Int): Int = when (orientation) {
+    in 45 until 135 -> Surface.ROTATION_270
+    in 135 until 225 -> Surface.ROTATION_180
+    in 225 until 315 -> Surface.ROTATION_90
+    else -> Surface.ROTATION_0
+}
 
 private fun hasCameraPermission(context: Context) =
     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
