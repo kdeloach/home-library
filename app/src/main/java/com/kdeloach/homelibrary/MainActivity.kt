@@ -272,6 +272,23 @@ private fun App(viewModel: LibraryViewModel) {
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
                 NavigationDrawerItem(
+                    label = { Text("Bins") },
+                    icon = { Icon(AppIcons.Bin, contentDescription = null) },
+                    badge = { Text(bins.size.toString()) },
+                    selected = stack.size == 1 && top == BINS,
+                    onClick = { fromDrawer(BINS) },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                )
+                NavigationDrawerItem(
+                    label = { Text("Tags") },
+                    icon = { Icon(AppIcons.Tag, contentDescription = null) },
+                    badge = { Text(tags.size.toString()) },
+                    selected = stack.size == 1 && top == TAGS,
+                    onClick = { fromDrawer(TAGS) },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
+                NavigationDrawerItem(
                     label = { Text("Settings") },
                     icon = { Icon(AppIcons.Settings, contentDescription = null) },
                     selected = false,
