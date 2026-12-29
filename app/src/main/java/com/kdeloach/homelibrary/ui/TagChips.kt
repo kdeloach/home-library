@@ -138,6 +138,6 @@ fun TypeHint(noGuess: Boolean, modifier: Modifier = Modifier) {
     )
 }
 
-/** Tag it movie or book if there's no guess. */
+/** Tag it movie, book, music or game if there's no guess. */
 fun typePrompt(noGuess: Boolean): String? =
-    if (noGuess) "Movie or book? Add its tag." else null
+    if (noGuess) "Movie, book, music or game? Add its tag." else null

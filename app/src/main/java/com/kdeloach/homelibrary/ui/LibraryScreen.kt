@@ -6,6 +6,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.foundation.background
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.remember
@@ -80,6 +83,8 @@ fun LibraryContent(
     onItemShown: (Item) -> Unit = {},
     /** What bulk mode (a long press on an item) can do; null turns it off (previews). */
     bulk: BulkActions? = null,
+    /** Picks another kind with the chips under the search box. */
+    onCategoryChange: (Category) -> Unit = {},
 ) {
     val query = rememberTextFieldState()
     val selection = rememberItemSelection()
@@ -97,13 +102,13 @@ fun LibraryContent(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp),
                 ) {
-                    Text(category.label, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                    Text("Library", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                     IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, contentDescription = "Settings") }
                 }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
             ) {
                 TextField(
                     state = query,
@@ -125,12 +130,25 @@ fun LibraryContent(
                 Spacer(Modifier.width(8.dp))
                 ViewToggle(listView, onListViewChange)
             }
+            // Which kind of item the Library shows.
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            ) {
+                for (kind in Category.entries) {
+                    FilterChip(selected = kind == category, onClick = { onCategoryChange(kind) }, label = { Text(kind.label) })
+                }
+            }
 
             when {
                 items.isEmpty() -> EmptyMessage(
                     when (category) {
                         Category.Movie -> "No movies yet. Tap + to add one."
                         Category.Book -> "No books yet. Tap + to add one."
+                        Category.Music -> "No music yet. Tap + to add an album."
+                        Category.Game -> "No games yet. Tap + to add one."
                         Category.Misc -> "Nothing here yet. Tap + to add something."
                     },
                 )

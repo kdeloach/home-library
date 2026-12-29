@@ -378,4 +378,66 @@ class OnlineMetadataLookupTest {
         val http = FakeHttp { url -> if ("upcitemdb" in url) HttpResponse(429, "{}") else offFound }
         assertTrue(OnlineMetadataLookup(http).lookupProduct("3017620422003") is MetadataResult.Found)
     }
+
+    @Test
+    fun lookupMusic_findsAlbumByBarcode() = runTest {
+        val http = FakeHttp { url ->
+            when {
+                "/release/?query=barcode" in url -> HttpResponse(
+                    200,
+                    """{"releases":[{"id":"r1","title":"OK Computer","date":"1997-05-21",
+                        "artist-credit":[{"name":"Radiohead","joinphrase":""}],
+                        "release-group":{"id":"g1","primary-type":"Album"},
+                        "label-info":[{"label":{"name":"Parlophone"}}]}]}""",
+                )
+                "/release-group/g1" in url -> HttpResponse(
+                    200,
+                    """{"genres":[{"name":"electronic","count":2},{"name":"alternative rock","count":9}]}""",
+                )
+                else -> HttpResponse(404, "")
+            }
+        }
+        val result = OnlineMetadataLookup(http).lookupMusic("724385522925") as MetadataResult.Found
+        assertEquals("OK Computer", result.title)
+        assertEquals("Radiohead", result.author)
+        assertEquals(1997, result.year)
+        assertEquals("https://coverartarchive.org/release/r1/front-500", result.coverUrl)
+        assertEquals(listOf("https://coverartarchive.org/release-group/g1/front-500"), result.moreCoverUrls)
+        assertEquals(Details(genres = "alternative rock, electronic", publisher = "Parlophone"), result.details)
+        assertTrue(http.requests.all { it.second["User-Agent"] == "HomeLibrary/1.0 (Android app)" })
+    }
+
+    @Test
+    fun searchGame_needsAKeyAndReadsRawg() = runTest {
+        val http = FakeHttp { url ->
+            when {
+                "/games?search=" in url -> HttpResponse(
+                    200,
+                    """{"results":[{"id":3328,"name":"The Witcher 3: Wild Hunt","released":"2015-05-18",
+                        "background_image":"https://media.rawg.io/w3.jpg",
+                        "platforms":[{"platform":{"name":"PC"}},{"platform":{"name":"PlayStation 4"}}],
+                        "genres":[{"name":"RPG"}]}]}""",
+                )
+                "/games/3328" in url -> HttpResponse(
+                    200,
+                    """{"description_raw":"Geralt hunts monsters.","developers":[{"name":"CD PROJEKT RED"}],
+                        "publishers":[{"name":"CD PROJEKT RED"}]}""",
+                )
+                else -> HttpResponse(404, "")
+            }
+        }
+        val lookup = OnlineMetadataLookup(http)
+        assertTrue(lookup.searchGame("Witcher 3", "") is MetadataResult.NotFound)
+        val result = lookup.searchGame("Witcher 3", "k") as MetadataResult.Found
+        assertEquals("The Witcher 3: Wild Hunt", result.title)
+        assertEquals(2015, result.year)
+        assertEquals("https://media.rawg.io/w3.jpg", result.coverUrl)
+        assertEquals(
+            Details(
+                director = "CD PROJEKT RED", genres = "RPG", overview = "Geralt hunts monsters.",
+                publisher = "CD PROJEKT RED", platforms = "PC, PlayStation 4",
+            ),
+            result.details,
+        )
+    }
 }

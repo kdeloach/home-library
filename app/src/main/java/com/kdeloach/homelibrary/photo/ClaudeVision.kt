@@ -23,9 +23,9 @@ import java.util.Base64
 data class PhotoGuess(
     /** The item's name as a store would list it; for books and movies, the title. */
     val title: String,
-    /** The author, for books; otherwise empty. */
+    /** The author for books, the artist for music; otherwise empty. */
     val creator: String,
-    /** "movie", "book" or "other". */
+    /** "movie", "book", "music", "game" or "other". */
     val kind: String,
     /** For other items, a tag naming what sort of thing it is; otherwise empty. */
     val tag: String,
@@ -38,7 +38,7 @@ data class ProductGuess(
     val kind: String,
     val tag: String,
     val sure: Boolean,
-    /** For movies and books, the title to search the catalogs for; otherwise empty. */
+    /** For movies, books, music and games, the title to search the catalogs for; otherwise empty. */
     val title: String = "",
 )
 
@@ -69,10 +69,10 @@ class ClaudeVision {
             )
             .build()
         val prompt = "This photo shows one or more items from someone's home collection, for example a single " +
-            "product or a shelf of books or movies. List every distinct item you can identify, at most " +
+            "product or a shelf of books, movies, albums or games. List every distinct item you can identify, at most " +
             "$MAX_PHOTO_ITEMS, in the items array. For each, set title to its name as a store would list it; " +
-            "for a book or movie, just the title (read it from the cover or spine). " +
-            "Set creator to the author for a book, otherwise leave it empty. " +
+            "for a book, movie, album or game, just the title (read it from the cover or spine). " +
+            "Set creator to the author for a book or the artist for music, otherwise leave it empty. " +
             KIND_AND_TAG + tagList(tagNames) +
             (description?.let { " The user says the photo shows: \"$it\". Follow that." } ?: "") +
             " If you can't name an item, describe it instead in a few plain words as its title (for example " +
@@ -114,8 +114,8 @@ class ClaudeVision {
             }
             val prompt = "An item in someone's home collection has the barcode $barcode. $listing " +
                 KIND_AND_TAG + tagList(tagNames) +
-                " For a movie or book, set title to just its title as TMDB or a library catalog would list it " +
-                "(no studio, format, edition or packaging words); otherwise leave title empty."
+                " For a movie, book, album or game, set title to just its title as a catalog would list it " +
+                "(no studio, artist, platform, format, edition or packaging words); otherwise leave title empty."
             val params = MessageCreateParams.builder()
                 .model(MODEL)
                 .maxTokens(1000L)
@@ -212,9 +212,10 @@ class ClaudeVision {
                 .build()
         }
         const val KIND_AND_TAG = "Set kind to \"movie\" for a film or TV show on disc, \"book\" for a book, " +
+            "\"music\" for a music album or single (CD, vinyl, cassette), \"game\" for a video game, " +
             "otherwise \"other\". For other items, set tag to a short plural name for what sort of thing it is " +
             "(for example Tools, Board games, Furniture), using one of the user's existing tags when one fits; " +
-            "for movies and books leave tag empty. Give your best guess, but set sure to false if it could " +
+            "for movies, books, music and games leave tag empty. Give your best guess, but set sure to false if it could " +
             "reasonably be more than one kind, so the user checks it."
     }
 }

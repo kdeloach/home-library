@@ -58,6 +58,9 @@ fun SettingsContent(
     onCheckAnthropicKey: () -> Unit = {},
     onOpenFoodFactsChange: (Boolean) -> Unit = {},
     onOpenProductsFactsChange: (Boolean) -> Unit = {},
+    rawgKeyCheck: KeyCheck? = null,
+    onRawgKeyChange: (String) -> Unit = {},
+    onCheckRawgKey: () -> Unit = {},
 ) {
     var showKey by rememberSaveable { mutableStateOf(false) }
     val keyState = rememberTextFieldState(initialText = settings.tmdbKey)
@@ -104,7 +107,7 @@ fun SettingsContent(
 
         if (settings.lookupOn && settings.tmdbKey.isBlank()) {
             Text(
-                "Add a TMDB key to look up movies. Books and Misc work without one.",
+                "Add a TMDB key to look up movies. Books, music and other items work without one.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -167,9 +170,27 @@ fun SettingsContent(
                 "a day), then the name is searched on TMDB for the title, year and poster.\n" +
                 "Books: the ISBN is looked up on Open Library for the title, author and cover, falling back " +
                 "to UPCitemdb.\n" +
-                "Misc: UPCitemdb's product name and photo.",
+                "Music: the barcode is looked up on MusicBrainz for the album, artist and year, with the cover " +
+                "from the Cover Art Archive.\n" +
+                "Games: the product name is searched on RAWG (needs a key, below) for the title, year, platforms " +
+                "and a picture.\n" +
+                "Other: UPCitemdb's product name and photo.",
             style = MaterialTheme.typography.bodyMedium,
         )
+        HorizontalDivider()
+
+        Text("Video games", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Games are looked up on RAWG, which needs a free key.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        SecretKeyField(
+            initial = settings.rawgKey,
+            label = "RAWG API key",
+            onChange = onRawgKeyChange,
+        )
+        KeyTestRow(enabled = settings.rawgKey.isNotBlank(), check = rawgKeyCheck, onCheck = onCheckRawgKey)
+        Text("Get a key at rawg.io/apidocs. Stored only on this phone.", style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
 
         Text("Identify from photos", style = MaterialTheme.typography.titleSmall)

@@ -72,6 +72,8 @@ fun ArtworkPickerContent(
                         when (item.kind) {
                             Category.Movie -> "TMDB has no posters for this title."
                             Category.Book -> "Open Library has no covers for this book."
+                            Category.Music -> "The Cover Art Archive has no covers for this album."
+                            Category.Game -> "RAWG has no pictures of this game."
                             Category.Misc -> "The barcode database has no photos of this product."
                         },
                     )
@@ -100,6 +102,8 @@ fun ArtworkPickerContent(
                 picker.error ?: when (item.kind) {
                     Category.Movie -> "Posters from TMDB."
                     Category.Book -> "Covers of every edition, from Open Library."
+                    Category.Music -> "Album covers from the Cover Art Archive (some may not load)."
+                    Category.Game -> "Pictures from RAWG."
                     Category.Misc -> "Product photos from the barcode database."
                 },
                 style = MaterialTheme.typography.bodySmall,

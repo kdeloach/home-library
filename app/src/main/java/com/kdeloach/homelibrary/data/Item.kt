@@ -53,9 +53,11 @@ data class Item(
     val runtimeMinutes: Int? = null,
     /** Book page count. */
     val pageCount: Int? = null,
+    /** Game platforms, comma-separated (e.g. "PlayStation 4, Nintendo Switch"). */
+    val platforms: String? = null,
 )
 
-/** Catalog details beyond title and year, from TMDB, Open Library or Google Books. */
+/** Catalog details beyond title and year, from TMDB, Open Library, Google Books, MusicBrainz or RAWG. */
 data class Details(
     val director: String? = null,
     val cast: String? = null,
@@ -64,6 +66,7 @@ data class Details(
     val publisher: String? = null,
     val runtimeMinutes: Int? = null,
     val pageCount: Int? = null,
+    val platforms: String? = null,
 ) {
     /** Null if the catalog had none of these details. */
     fun orNull(): Details? = takeUnless { it == Details() }
@@ -77,11 +80,12 @@ data class Details(
         publisher = publisher ?: other.publisher,
         runtimeMinutes = runtimeMinutes ?: other.runtimeMinutes,
         pageCount = pageCount ?: other.pageCount,
+        platforms = platforms ?: other.platforms,
     )
 }
 
 val Item.details: Details
-    get() = Details(director, cast, genres, overview, publisher, runtimeMinutes, pageCount)
+    get() = Details(director, cast, genres, overview, publisher, runtimeMinutes, pageCount, platforms)
 
 /** The item with [details] replacing its own, keeping its own where [details] has none. */
 fun Item.withDetails(details: Details?): Item {
@@ -94,17 +98,19 @@ fun Item.withDetails(details: Details?): Item {
         publisher = d.publisher,
         runtimeMinutes = d.runtimeMinutes,
         pageCount = d.pageCount,
+        platforms = d.platforms,
     )
 }
 
 /** The item with its catalog details cleared (a different match was chosen). */
 fun Item.withoutDetails(): Item = copy(
     director = null, cast = null, genres = null, overview = null, publisher = null, runtimeMinutes = null, pageCount = null,
+    platforms = null,
 )
 
 /**
- * What an item is, from its tags: tagged with the reserved "movie" or "book" tag
- * ([tagName]) or a sub-tag of one. Decides its tab and how it's looked up.
+ * What an item is, from its tags: tagged with the reserved "movie", "book", "music" or
+ * "game" tag ([tagName]) or a sub-tag of one. Decides its Library chip and how it's looked up.
  */
 enum class Category(val key: String, val label: String, val tagName: String?) {
     /** TMDB for title and poster. */
@@ -113,9 +119,18 @@ enum class Category(val key: String, val label: String, val tagName: String?) {
     /** Open Library, then Google Books. */
     Book("book", "Books", "book"),
 
+    /** MusicBrainz (by barcode, else by name) and the Cover Art Archive. */
+    Music("music", "Music", "music"),
+
+    /** RAWG, by name (needs a key). */
+    Game("game", "Games", "game"),
+
     /** Anything else: product name and photos from the barcode database. */
     Misc("misc", "Other", null),
     ;
+
+    /** Books have an author and albums an artist (both kept in [Item.author]). */
+    val hasCreator: Boolean get() = this == Book || this == Music
 
     companion object {
         fun of(key: String?): Category = entries.firstOrNull { it.key == key } ?: Misc

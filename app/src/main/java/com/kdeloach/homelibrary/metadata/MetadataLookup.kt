@@ -92,6 +92,26 @@ interface MetadataLookup {
 
     /** Finds a book by title (and author), for items added from a photo. */
     suspend fun searchBook(query: String): MetadataResult
+
+    /** Finds an album by its barcode on MusicBrainz, with its cover from the Cover Art Archive. */
+    suspend fun lookupMusic(barcode: String): MetadataResult = MetadataResult.NotFound("Music lookup isn't available.")
+
+    /** Finds an album by [title] (and [artist]) on MusicBrainz. */
+    suspend fun searchMusic(title: String, artist: String?): MetadataResult =
+        MetadataResult.NotFound("Music lookup isn't available.")
+
+    /** Covers of the albums matching [title] (and [artist]), from the Cover Art Archive. */
+    suspend fun musicCoversFor(title: String, artist: String?): ArtworkResult = ArtworkResult.Found(emptyList())
+
+    /** Finds a video game by [title] on RAWG (needs [rawgKey]). */
+    suspend fun searchGame(title: String, rawgKey: String): MetadataResult =
+        MetadataResult.NotFound("Game lookup isn't available.")
+
+    /** Pictures of the games matching [title] on RAWG. */
+    suspend fun gameArtFor(title: String, rawgKey: String): ArtworkResult = ArtworkResult.Found(emptyList())
+
+    /** Returns null if the RAWG key works, otherwise a reason it doesn't. */
+    suspend fun checkRawgKey(rawgKey: String): String? = null
 }
 
 /**
@@ -448,6 +468,151 @@ class OnlineMetadataLookup(
 
     private fun cleanIsbn(isbn: String) = isbn.filter { it.isDigit() || it == 'X' }
 
+    override suspend fun lookupMusic(barcode: String): MetadataResult {
+        val digits = barcode.filter { it.isDigit() }
+        if (digits.length < 8) return MetadataResult.NotFound("Not a music barcode.")
+        return musicBrainzRelease("barcode:$digits", barcode)
+    }
+
+    override suspend fun searchMusic(title: String, artist: String?): MetadataResult {
+        val query = buildString {
+            append("release:\"${luceneQuote(title)}\"")
+            artist?.takeIf { it.isNotBlank() }?.let { append(" AND artist:\"${luceneQuote(it)}\"") }
+        }
+        return musicBrainzRelease(query, listOfNotNull(title, artist).joinToString(" "))
+    }
+
+    /** The best MusicBrainz release for a search [query], with its cover and genres. */
+    private suspend fun musicBrainzRelease(query: String, shownQuery: String): MetadataResult = try {
+        val releases = musicBrainzSearch(query, limit = 5)
+        val release = releases.firstOrNull { !it.title.isNullOrBlank() }
+        if (release?.title == null) {
+            MetadataResult.NotFound("No match on MusicBrainz.")
+        } else {
+            val group = release.releaseGroup?.id
+            MetadataResult.Found(
+                title = release.title,
+                year = release.date?.take(4)?.toIntOrNull(),
+                coverUrl = "$COVER_ART_ARCHIVE/release/${release.id}/front-500",
+                tmdbId = null,
+                tmdbType = null,
+                query = shownQuery,
+                author = release.artistCredit.joinToString("") { (it.name ?: "") + it.joinphrase }.trim().ifBlank { null },
+                // The release may have no art of its own; its release group's front cover is the fallback.
+                moreCoverUrls = listOfNotNull(group?.let { "$COVER_ART_ARCHIVE/release-group/$it/front-500" }),
+                details = Details(
+                    genres = group?.let { musicGenres(it) },
+                    publisher = release.labelInfo.mapNotNull { it.label?.name }.joinNames(),
+                ).orNull(),
+            )
+        }
+    } catch (e: Exception) {
+        MetadataResult.Error("Couldn't reach MusicBrainz: ${e.describe()}")
+    }
+
+    private suspend fun musicBrainzSearch(query: String, limit: Int): List<MbRelease> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val response = http.get("$MUSICBRAINZ/release/?query=$encoded&limit=$limit&fmt=json", OPEN_LIBRARY_HEADERS)
+        if (response.code !in 200..299) throw java.io.IOException("HTTP ${response.code}")
+        return json.decodeFromString<MbReleases>(response.body).releases
+    }
+
+    /** A release group's most-voted genres, or null (it's only extra detail). */
+    private suspend fun musicGenres(groupId: String): String? = try {
+        val response = http.get("$MUSICBRAINZ/release-group/$groupId?inc=genres&fmt=json", OPEN_LIBRARY_HEADERS)
+        if (response.code !in 200..299) {
+            null
+        } else {
+            json.decodeFromString<MbGenres>(response.body).genres
+                .sortedByDescending { it.count }.take(SUBJECTS_SIZE).map { it.name }.joinNames()
+        }
+    } catch (e: Exception) {
+        DebugLog.e("Couldn't get genres from MusicBrainz", e)
+        null
+    }
+
+    override suspend fun musicCoversFor(title: String, artist: String?): ArtworkResult = try {
+        val query = buildString {
+            append("release:\"${luceneQuote(title)}\"")
+            artist?.takeIf { it.isNotBlank() }?.let { append(" AND artist:\"${luceneQuote(it)}\"") }
+        }
+        val groups = musicBrainzSearch(query, limit = TITLE_COVER_MATCHES).mapNotNull { it.releaseGroup?.id }.distinct()
+        ArtworkResult.Found(groups.map { "$COVER_ART_ARCHIVE/release-group/$it/front-500" })
+    } catch (e: Exception) {
+        ArtworkResult.Error("Couldn't reach MusicBrainz: ${e.describe()}")
+    }
+
+    override suspend fun searchGame(title: String, rawgKey: String): MetadataResult {
+        if (rawgKey.isBlank()) return MetadataResult.NotFound("Add a RAWG key in Settings to look up games.")
+        return try {
+            val game = rawgSearch(title, rawgKey, size = 5).firstOrNull { !it.name.isNullOrBlank() }
+            if (game?.name == null) {
+                MetadataResult.NotFound("No match on RAWG.")
+            } else {
+                val more = rawgDetails(game.id, rawgKey)
+                MetadataResult.Found(
+                    title = game.name,
+                    year = game.released?.take(4)?.toIntOrNull(),
+                    coverUrl = game.backgroundImage,
+                    tmdbId = null,
+                    tmdbType = null,
+                    query = title,
+                    details = Details(
+                        // The developer shows under the title, like a movie's director.
+                        director = more?.developers?.mapNotNull { it.name }?.joinNames(),
+                        genres = game.genres.mapNotNull { it.name }.joinNames(),
+                        overview = more?.description?.trim()?.ifBlank { null },
+                        publisher = more?.publishers?.mapNotNull { it.name }?.joinNames(),
+                        platforms = game.platforms.orEmpty().mapNotNull { it.platform?.name }.joinNames(),
+                    ).orNull(),
+                )
+            }
+        } catch (e: Exception) {
+            MetadataResult.Error("Couldn't reach RAWG: ${e.describe()}")
+        }
+    }
+
+    private suspend fun rawgSearch(title: String, rawgKey: String, size: Int): List<RawgGame> {
+        val response = http.get(
+            "$RAWG/games?search=${URLEncoder.encode(title.trim(), "UTF-8")}&page_size=$size&key=${URLEncoder.encode(rawgKey.trim(), "UTF-8")}",
+            emptyMap(),
+        )
+        if (response.code !in 200..299) throw java.io.IOException("HTTP ${response.code}")
+        return json.decodeFromString<RawgSearch>(response.body).results
+    }
+
+    /** A game's description, developers and publishers, or null (it's only extra detail). */
+    private suspend fun rawgDetails(id: Long, rawgKey: String): RawgDetails? = try {
+        val response = http.get("$RAWG/games/$id?key=${URLEncoder.encode(rawgKey.trim(), "UTF-8")}", emptyMap())
+        if (response.code in 200..299) json.decodeFromString<RawgDetails>(response.body) else null
+    } catch (e: Exception) {
+        DebugLog.e("Couldn't get game details from RAWG", e)
+        null
+    }
+
+    override suspend fun gameArtFor(title: String, rawgKey: String): ArtworkResult {
+        if (rawgKey.isBlank()) return ArtworkResult.Error("Add a RAWG key in Settings to find game pictures.")
+        return try {
+            ArtworkResult.Found(rawgSearch(title, rawgKey, size = TITLE_COVER_MATCHES).mapNotNull { it.backgroundImage }.distinct())
+        } catch (e: Exception) {
+            ArtworkResult.Error("Couldn't reach RAWG: ${e.describe()}")
+        }
+    }
+
+    override suspend fun checkRawgKey(rawgKey: String): String? = try {
+        val response = http.get("$RAWG/games?page_size=1&key=${URLEncoder.encode(rawgKey.trim(), "UTF-8")}", emptyMap())
+        when (response.code) {
+            in 200..299 -> null
+            401, 403 -> "RAWG rejected the key."
+            else -> "RAWG returned an error (HTTP ${response.code})."
+        }
+    } catch (e: Exception) {
+        "Couldn't reach RAWG: ${e.describe()}"
+    }
+
+    /** [text] safe inside a quoted MusicBrainz (Lucene) search term. */
+    private fun luceneQuote(text: String) = text.trim().replace("\\", "\\\\").replace("\"", "\\\"")
+
     private suspend fun findOnOpenLibrary(clean: String): MetadataResult {
         val response = http.get(
             "$OPEN_LIBRARY/api/books?bibkeys=ISBN:$clean&format=json&jscmd=data",
@@ -622,6 +787,9 @@ class OnlineMetadataLookup(
         const val TMDB_IMAGES = "https://image.tmdb.org/t/p/w342"
         const val OPEN_LIBRARY = "https://openlibrary.org"
         const val GOOGLE_BOOKS = "https://www.googleapis.com/books/v1/volumes"
+        const val MUSICBRAINZ = "https://musicbrainz.org/ws/2"
+        const val COVER_ART_ARCHIVE = "https://coverartarchive.org"
+        const val RAWG = "https://api.rawg.io/api"
         const val CAST_SIZE = 10
         const val SUBJECTS_SIZE = 8
         /** How many title-search matches to take covers from. */
@@ -793,3 +961,60 @@ internal data class TmdbCast(val name: String = "", val order: Int = Int.MAX_VAL
 
 @Serializable
 internal data class TmdbCrew(val name: String = "", val job: String? = null)
+
+@Serializable
+internal data class MbReleases(val releases: List<MbRelease> = emptyList())
+
+@Serializable
+internal data class MbRelease(
+    val id: String,
+    val title: String? = null,
+    val date: String? = null,
+    @SerialName("artist-credit") val artistCredit: List<MbCredit> = emptyList(),
+    @SerialName("release-group") val releaseGroup: MbGroup? = null,
+    @SerialName("label-info") val labelInfo: List<MbLabelInfo> = emptyList(),
+)
+
+@Serializable
+internal data class MbCredit(val name: String? = null, val joinphrase: String = "")
+
+@Serializable
+internal data class MbGroup(val id: String? = null)
+
+@Serializable
+internal data class MbLabelInfo(val label: MbLabel? = null)
+
+@Serializable
+internal data class MbLabel(val name: String? = null)
+
+@Serializable
+internal data class MbGenres(val genres: List<MbGenre> = emptyList())
+
+@Serializable
+internal data class MbGenre(val name: String, val count: Int = 0)
+
+@Serializable
+internal data class RawgSearch(val results: List<RawgGame> = emptyList())
+
+@Serializable
+internal data class RawgGame(
+    val id: Long,
+    val name: String? = null,
+    val released: String? = null,
+    @SerialName("background_image") val backgroundImage: String? = null,
+    val platforms: List<RawgPlatformEntry>? = null,
+    val genres: List<RawgNamed> = emptyList(),
+)
+
+@Serializable
+internal data class RawgPlatformEntry(val platform: RawgNamed? = null)
+
+@Serializable
+internal data class RawgNamed(val name: String? = null)
+
+@Serializable
+internal data class RawgDetails(
+    @SerialName("description_raw") val description: String? = null,
+    val developers: List<RawgNamed> = emptyList(),
+    val publishers: List<RawgNamed> = emptyList(),
+)

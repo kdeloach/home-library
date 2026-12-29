@@ -148,18 +148,21 @@ fun ItemContent(
                 Spacer(Modifier.width(16.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(item.title ?: item.barcode, style = MaterialTheme.typography.headlineSmall)
-                    // Author for books, director (or a show's creators) for movies.
+                    // Author for books, artist for music, director (or a show's creators) for movies, developer for games.
                     (item.author ?: item.director)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                     listOfNotNull(
                         item.year?.toString(),
                         when {
                             item.kind == Category.Book -> "Book"
+                            item.kind == Category.Music -> "Album"
+                            item.kind == Category.Game -> "Game"
                             item.tmdbType == "movie" -> "Movie"
                             item.tmdbType == "tv" -> "TV series"
                             else -> null
                         },
                         item.runtimeMinutes?.let(::formatRuntime),
                         item.pageCount?.let { "$it pages" },
+                        item.platforms,
                     ).takeIf { it.isNotEmpty() }?.let {
                         Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
                     }

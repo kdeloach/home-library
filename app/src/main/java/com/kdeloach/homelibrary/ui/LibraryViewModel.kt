@@ -258,7 +258,7 @@ class LibraryViewModel(
                 ?: Tag(name = key, reserved = key, createdAt = clock(), color = newTagColor()).let { it.copy(id = tagDao.insert(it)) }
         }
 
-    /** What items with tags [tagIds] are: a movie or book if tagged movie or book (or a sub-tag of one). */
+    /** What items with tags [tagIds] are: a movie, book, music or game if tagged so (or with a sub-tag of one). */
     private suspend fun kindOf(tagIds: Set<Long>): Category {
         val all = tagDao.observeTagsWithCounts().first().map { it.tag }
         val tree = TagTree(all)
@@ -267,11 +267,7 @@ class LibraryViewModel(
             val reserved = all.firstOrNull { it.reserved == category.tagName } ?: return false
             return tagged.any { it.id == reserved.id || tree.isUnder(it, reserved.id) }
         }
-        return when {
-            has(Category.Movie) -> Category.Movie
-            has(Category.Book) -> Category.Book
-            else -> Category.Misc
-        }
+        return Category.entries.firstOrNull { it.tagName != null && has(it) } ?: Category.Misc
     }
 
     /** Updates a saved item's [Category] to match its tags. */
@@ -783,7 +779,7 @@ class LibraryViewModel(
                 artworkLimit.withPermit {
                     if (needsSearch) {
                         artworkSearched += item.id
-                        findArtworkByTitle(item, current.tmdbKey)
+                        findArtworkByTitle(item)
                     } else {
                         saveArtworkLocally(item)
                     }
@@ -805,26 +801,22 @@ class LibraryViewModel(
         updateFresh(item.id) { it.copy(coverPath = poster ?: it.coverPath, boxArtPath = boxArt ?: it.boxArtPath) }
     }
 
-    private suspend fun findArtworkByTitle(item: Item, tmdbKey: String) {
+    private suspend fun findArtworkByTitle(item: Item) {
         val title = item.title ?: return
-        val result = if (item.kind == Category.Book) {
-            metadataLookup.searchBook(listOfNotNull(title, item.author).joinToString(" "))
-        } else {
-            metadataLookup.lookupTitle(title, item.year, tmdbKey)
-        }
+        val result = titleLookup(item.kind, title, item.author, item.year)
         when (val found = result) {
             is MetadataResult.Found -> {
-                // Book covers fall back to the next source if one won't download.
+                // Book and album covers fall back to the next source if one won't download.
                 val saved = saveFirstCover(posterFileName(item.id), found)
-                val isBook = item.kind == Category.Book
+                val isMovie = item.kind == Category.Movie
                 updateFresh(item.id) {
                     it.copy(
-                        // A book search's title can differ (subtitles, editions): keep the one given.
-                        title = if (isBook) it.title else found.title,
+                        // A book, album or game search's title can differ (subtitles, editions): keep the one given.
+                        title = if (isMovie) found.title else it.title,
                         year = found.year ?: it.year,
                         author = it.author ?: found.author,
-                        // A TMDB poster that didn't download is retried later; a book cover isn't.
-                        coverUrl = saved?.first ?: found.coverUrl.takeUnless { isBook },
+                        // A TMDB poster that didn't download is retried later; other covers aren't.
+                        coverUrl = saved?.first ?: found.coverUrl.takeIf { isMovie },
                         coverPath = saved?.second,
                         tmdbId = found.tmdbId,
                         tmdbType = found.tmdbType,
@@ -917,6 +909,10 @@ class LibraryViewModel(
                     ArtworkChoices.Failed("This item has no TMDB match, so there are no posters to choose from.")
                 }
                 Category.Book -> metadataLookup.bookCoversFor(item.barcode, item.title, item.author).toChoices()
+                Category.Music -> item.title?.let { metadataLookup.musicCoversFor(it, item.author).toChoices() }
+                    ?: metadataLookup.boxArtFor(item.barcode).toChoices()
+                Category.Game -> item.title?.let { metadataLookup.gameArtFor(it, settings.value.rawgKey).toChoices() }
+                    ?: metadataLookup.boxArtFor(item.barcode).toChoices()
                 Category.Misc -> metadataLookup.boxArtFor(item.barcode).toChoices()
             }
             _artworkPicker.update { if (it?.item?.id == item.id) it.copy(posters = posters) else it }
@@ -1222,6 +1218,22 @@ class LibraryViewModel(
         }
     }
 
+    private val _rawgKeyCheck = MutableStateFlow<KeyCheck?>(null)
+    val rawgKeyCheck: StateFlow<KeyCheck?> = _rawgKeyCheck.asStateFlow()
+
+    fun setRawgKey(key: String) {
+        settingsStore.update { it.copy(rawgKey = key.trim()) }
+        _rawgKeyCheck.value = null
+    }
+
+    fun checkRawgKey() {
+        _rawgKeyCheck.value = KeyCheck.Checking
+        viewModelScope.launch {
+            val problem = metadataLookup.checkRawgKey(settings.value.rawgKey)
+            _rawgKeyCheck.value = if (problem == null) KeyCheck.Valid else KeyCheck.Invalid(problem)
+        }
+    }
+
     private val _photoAdd = MutableStateFlow<PhotoAdd?>(null)
     val photoAdd: StateFlow<PhotoAdd?> = _photoAdd.asStateFlow()
 
@@ -1319,12 +1331,14 @@ class LibraryViewModel(
         update { if (it.title == item.title && it.category == item.category) it.copy(lookingUp = false, match = result as? MetadataResult.Found) else it }
     }
 
-    /** Searches TMDB (movies) or the book catalogs (books) by name. */
-    private suspend fun titleLookup(category: Category, title: String, author: String?): MetadataResult = try {
+    /** Searches TMDB (movies), the book catalogs, MusicBrainz or RAWG by name; [author] is a book's author or an album's artist. */
+    private suspend fun titleLookup(category: Category, title: String, author: String?, year: Int? = null): MetadataResult = try {
         when (category) {
-            Category.Movie -> metadataLookup.lookupTitle(title, null, settings.value.tmdbKey)
+            Category.Movie -> metadataLookup.lookupTitle(title, year, settings.value.tmdbKey)
             Category.Book -> metadataLookup.searchBook(listOfNotNull(title, author).joinToString(" "))
-            Category.Misc -> MetadataResult.NotFound("Only movies and books are looked up by name.")
+            Category.Music -> metadataLookup.searchMusic(title, author)
+            Category.Game -> metadataLookup.searchGame(title, settings.value.rawgKey)
+            Category.Misc -> MetadataResult.NotFound("Only movies, books, music and games are looked up by name.")
         }
     } catch (e: Exception) {
         MetadataResult.Error("Lookup failed: ${e.localizedMessage ?: e::class.simpleName}")
@@ -1357,7 +1371,7 @@ class LibraryViewModel(
                     if (item.key != key) return@map item
                     val updated = item.copy(
                         title = name,
-                        author = author?.trim()?.ifBlank { null }.takeIf { category == Category.Book },
+                        author = author?.trim()?.ifBlank { null }.takeIf { category.hasCreator },
                         category = category,
                         // Claude's tag only fits the kind it guessed.
                         tag = item.tag.takeIf { category == Category.Misc && item.category == Category.Misc },
@@ -1450,7 +1464,7 @@ class LibraryViewModel(
             barcodeType = scanned?.barcodeType ?: "Photo",
             addedAt = clock(),
             title = match?.title ?: photoItem.title,
-            author = (photoItem.author ?: match?.author).takeIf { category == Category.Book },
+            author = (photoItem.author ?: match?.author).takeIf { category.hasCreator },
             year = match?.year,
             tmdbId = match?.tmdbId,
             tmdbType = match?.tmdbType,
@@ -1591,8 +1605,9 @@ class LibraryViewModel(
             return
         }
         setType(key, classification.category, classification.tag, classification.sure)
-        // Only books can be looked up by barcode alone (it may be an ISBN); others need the database's name.
-        if (found == null && classification.category != Category.Book && classification.title == null) {
+        // Only books (an ISBN) and music (MusicBrainz knows album barcodes) can be looked up by barcode alone;
+        // others need the database's name.
+        if (found == null && classification.category !in BARCODE_KINDS && classification.title == null) {
             applyLookup(key, item.copy(category = classification.category.key), product.problem()) { it }
             return
         }
@@ -1640,6 +1655,18 @@ class LibraryViewModel(
                     byBarcode as? MetadataResult.Found
                         ?: fromProduct?.let { metadataLookup.searchBook(it.title) as? MetadataResult.Found ?: it }
                         ?: byBarcode
+                }
+                Category.Music -> {
+                    // MusicBrainz knows most album barcodes; if not, search by the product's name.
+                    val byBarcode = item.barcode.takeIf { it.isNotBlank() && current.lookupOn }?.let { metadataLookup.lookupMusic(it) }
+                    byBarcode as? MetadataResult.Found
+                        ?: fromProduct?.let { metadataLookup.searchMusic(it.title, null) as? MetadataResult.Found ?: it }
+                        ?: byBarcode
+                }
+                Category.Game -> if (fromProduct != null && current.lookupEnabledFor(Category.Game)) {
+                    metadataLookup.searchGame(fromProduct.title, current.rawgKey) as? MetadataResult.Found ?: fromProduct
+                } else {
+                    fromProduct
                 }
                 Category.Misc -> fromProduct
             } ?: MetadataResult.NotFound("This barcode isn't in the barcode database.")
@@ -1782,6 +1809,8 @@ class LibraryViewModel(
     }
 
     private companion object {
+        /** Kinds whose catalogs can find an item from its barcode alone. */
+        val BARCODE_KINDS = setOf(Category.Book, Category.Music)
         const val MAX_BOX_ART_TRIES = 3
         const val MAX_ARTWORK_JOBS = 4
         /** Covers downloaded at once after adding items from a photo. */

@@ -23,13 +23,18 @@ data class MetadataSettings(
     val openFoodFacts: Boolean = true,
     /** Try Open Products Facts when UPCitemdb doesn't know a barcode. */
     val openProductsFacts: Boolean = true,
+    /** RAWG API key, for looking up video games. */
+    val rawgKey: String = "",
 ) {
     /** Movie lookups only run when switched on and a TMDB key is present. */
     val lookupEnabled: Boolean get() = lookupOn && tmdbKey.isNotBlank()
 
-    /** Books and Misc need no key, only the switch. */
-    fun lookupEnabledFor(category: Category): Boolean =
-        if (category == Category.Movie) lookupEnabled else lookupOn
+    /** Movies need a TMDB key and games a RAWG key; books, music and others only the switch. */
+    fun lookupEnabledFor(category: Category): Boolean = when (category) {
+        Category.Movie -> lookupEnabled
+        Category.Game -> lookupOn && rawgKey.isNotBlank()
+        else -> lookupOn
+    }
 }
 
 interface SettingsStore {
@@ -51,6 +56,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             anthropicKey = prefs.getString(KEY_ANTHROPIC_KEY, "").orEmpty(),
             openFoodFacts = prefs.getBoolean(KEY_OPEN_FOOD_FACTS, true),
             openProductsFacts = prefs.getBoolean(KEY_OPEN_PRODUCTS_FACTS, true),
+            rawgKey = prefs.getString(KEY_RAWG_KEY, "").orEmpty(),
         ),
     )
     override val settings: StateFlow<MetadataSettings> = state.asStateFlow()
@@ -67,6 +73,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             .putString(KEY_ANTHROPIC_KEY, next.anthropicKey)
             .putBoolean(KEY_OPEN_FOOD_FACTS, next.openFoodFacts)
             .putBoolean(KEY_OPEN_PRODUCTS_FACTS, next.openProductsFacts)
+            .putString(KEY_RAWG_KEY, next.rawgKey)
             .apply()
     }
 
@@ -79,5 +86,6 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         const val KEY_ANTHROPIC_KEY = "anthropic_key"
         const val KEY_OPEN_FOOD_FACTS = "open_food_facts"
         const val KEY_OPEN_PRODUCTS_FACTS = "open_products_facts"
+        const val KEY_RAWG_KEY = "rawg_key"
     }
 }

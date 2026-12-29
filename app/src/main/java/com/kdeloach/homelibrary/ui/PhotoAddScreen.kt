@@ -2,6 +2,7 @@ package com.kdeloach.homelibrary.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -200,6 +201,8 @@ private fun photoItemDetails(item: PhotoItem): String? {
             match?.year?.toString(),
             details?.runtimeMinutes?.let(::formatRuntime),
         )
+        Category.Music -> listOf(item.author ?: match?.author, match?.year?.toString())
+        Category.Game -> listOf(match?.year?.toString(), details?.platforms)
         Category.Misc -> emptyList()
     }.filterNotNull()
     return when {
@@ -328,8 +331,11 @@ private fun PhotoItemDialog(
         title = { Text("Fix item") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(Category.Movie to "Movie", Category.Book to "Book", Category.Misc to "Other").forEach { (kind, label) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    listOf(
+                        Category.Movie to "Movie", Category.Book to "Book", Category.Music to "Music",
+                        Category.Game to "Game", Category.Misc to "Other",
+                    ).forEach { (kind, label) ->
                         FilterChip(selected = category == kind, onClick = { category = kind }, label = { Text(label) })
                     }
                 }
@@ -339,10 +345,10 @@ private fun PhotoItemDialog(
                     lineLimits = TextFieldLineLimits.SingleLine,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (category == Category.Book) {
+                if (category.hasCreator) {
                     OutlinedTextField(
                         state = author,
-                        label = { Text("Author") },
+                        label = { Text(if (category == Category.Music) "Artist" else "Author") },
                         lineLimits = TextFieldLineLimits.SingleLine,
                         modifier = Modifier.fillMaxWidth(),
                     )

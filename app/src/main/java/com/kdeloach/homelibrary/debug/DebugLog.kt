@@ -58,4 +58,4 @@ object DebugLog {
 }
 
 /** Hides API keys in URLs before they're logged. */
-fun redactUrl(url: String): String = url.replace(Regex("""(api_key=)[^&]*"""), "$1***")
+fun redactUrl(url: String): String = url.replace(Regex("""([?&](?:api_)?key=)[^&]*"""), "$1***")

@@ -33,8 +33,8 @@ import java.time.format.FormatStyle
 /** Width:height of a cover tile; between a Blu-ray case (~0.79) and a poster (~0.67). */
 const val COVER_ASPECT = 0.72f
 
-/** Tile shape for a category: square for Misc product photos, cover-shaped otherwise. */
-fun tileAspect(category: Category) = if (category == Category.Misc) 1f else COVER_ASPECT
+/** Tile shape for a category: square for album covers and Misc product photos, cover-shaped otherwise. */
+fun tileAspect(category: Category) = if (category == Category.Misc || category == Category.Music) 1f else COVER_ASPECT
 
 /** An item's artwork (box art, then poster); shows the title on a plain tile when there's none. */
 @Composable

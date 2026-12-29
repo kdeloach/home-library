@@ -109,8 +109,13 @@ private fun App(viewModel: LibraryViewModel) {
     var stackText by rememberSaveable { mutableStateOf(Category.Movie.key) }
     val stack = stackText.split('|')
     val top = stack.last()
-    // The tab under everything else.
+    // The Library chip (or Tags) under everything else.
     val tabCategory = Category.of(stack.first())
+    // The Library tab reopens on the chip last shown.
+    var libraryCategory by rememberSaveable { mutableStateOf(Category.Movie.key) }
+    LaunchedEffect(stack.first()) {
+        if (Category.entries.any { it.key == stack.first() }) libraryCategory = stack.first()
+    }
     fun push(route: String) {
         if (top != route) stackText = "$stackText|$route"
     }
@@ -209,23 +214,12 @@ private fun App(viewModel: LibraryViewModel) {
         bottomBar = {
             if (cameraMode == null && picker == null && artPicker == null && photoAdd == null && stack.size == 1) {
                 NavigationBar {
-                    for (category in Category.entries) {
-                        NavigationBarItem(
-                            selected = top == category.key,
-                            onClick = { stackText = category.key },
-                            icon = {
-                                Icon(
-                                    when (category) {
-                                        Category.Movie -> AppIcons.Movie
-                                        Category.Book -> AppIcons.Book
-                                        Category.Misc -> AppIcons.Misc
-                                    },
-                                    contentDescription = null,
-                                )
-                            },
-                            label = { Text(category.label) },
-                        )
-                    }
+                    NavigationBarItem(
+                        selected = top != TAGS,
+                        onClick = { stackText = libraryCategory },
+                        icon = { Icon(AppIcons.Library, contentDescription = null) },
+                        label = { Text("Library") },
+                    )
                     NavigationBarItem(
                         selected = top == TAGS,
                         onClick = { stackText = TAGS },
@@ -340,7 +334,7 @@ private fun App(viewModel: LibraryViewModel) {
         }
         when {
             top == SCAN -> BackHandler(onBack = leaveScan)
-            stack.size == 1 && top != Category.Movie.key -> BackHandler { stackText = Category.Movie.key }
+            stack.size == 1 && top == TAGS -> BackHandler { stackText = libraryCategory }
             stack.size > 1 -> BackHandler { pop() }
         }
         when {
@@ -539,6 +533,7 @@ private fun App(viewModel: LibraryViewModel) {
                 key(tabCategory) {
                     LibraryContent(
                         category = tabCategory,
+                        onCategoryChange = { stackText = it.key },
                         items = tabItems,
                         listView = settings.listView,
                         onListViewChange = viewModel::setListView,
@@ -645,6 +640,7 @@ private fun SettingsRoute(viewModel: LibraryViewModel, onBack: () -> Unit, modif
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val keyCheck by viewModel.keyCheck.collectAsStateWithLifecycle()
     val anthropicKeyCheck by viewModel.anthropicKeyCheck.collectAsStateWithLifecycle()
+    val rawgKeyCheck by viewModel.rawgKeyCheck.collectAsStateWithLifecycle()
     SettingsContent(
         settings = settings,
         keyCheck = keyCheck,
@@ -670,6 +666,9 @@ private fun SettingsRoute(viewModel: LibraryViewModel, onBack: () -> Unit, modif
         anthropicKeyCheck = anthropicKeyCheck,
         onAnthropicKeyChange = viewModel::setAnthropicKey,
         onCheckAnthropicKey = viewModel::checkAnthropicKey,
+        rawgKeyCheck = rawgKeyCheck,
+        onRawgKeyChange = viewModel::setRawgKey,
+        onCheckRawgKey = viewModel::checkRawgKey,
         showDeveloperOptions = BuildConfig.DEBUG,
         onAddSamples = { set ->
             viewModel.addSamples(set)

@@ -14,7 +14,7 @@ data class Classification(
     val category: Category,
     val tag: String? = null,
     val sure: Boolean = true,
-    /** For a barcode that's a movie or book, its clean title to search for. */
+    /** For a barcode that's a movie, book, album or game, its clean title to search for. */
     val title: String? = null,
 )
 
@@ -59,7 +59,7 @@ class ClaudePhotoIdentifier(private val claude: ClaudeVision = ClaudeVision()) :
             val classification = classification(it.kind, it.tag, it.sure)
             PhotoSuggestion(
                 title = it.title.trim(),
-                author = it.creator.trim().takeIf { author -> classification.category == Category.Book && author.isNotEmpty() },
+                author = it.creator.trim().takeIf { author -> classification.category.hasCreator && author.isNotEmpty() },
                 classification = classification,
             )
         }
@@ -98,11 +98,13 @@ class ClaudePhotoIdentifier(private val claude: ClaudeVision = ClaudeVision()) :
     }
 }
 
-/** Maps Claude's "movie" / "book" / "other" and tag to a [Classification]. */
+/** Maps Claude's "movie" / "book" / "music" / "game" / "other" and tag to a [Classification]. */
 internal fun classification(kind: String, tag: String, sure: Boolean = true): Classification {
     val category = when (kind.trim().lowercase()) {
         "movie" -> Category.Movie
         "book" -> Category.Book
+        "music" -> Category.Music
+        "game" -> Category.Game
         else -> Category.Misc
     }
     return Classification(category, tag.trim().takeIf { category == Category.Misc && it.isNotEmpty() }, sure)

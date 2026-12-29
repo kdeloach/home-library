@@ -40,7 +40,7 @@ data class Tag(
 const val UNCATEGORIZED = "uncategorized"
 
 /** Hidden keys of auto-generated tags: movie, book and uncategorized. */
-val RESERVED_KEYS = listOfNotNull(Category.Movie.tagName, Category.Book.tagName, UNCATEGORIZED)
+val RESERVED_KEYS = Category.entries.mapNotNull { it.tagName } + UNCATEGORIZED
 
 /** How many colors tags can have. */
 const val TAG_COLOR_COUNT = 12

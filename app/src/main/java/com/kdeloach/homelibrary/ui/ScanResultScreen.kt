@@ -164,7 +164,7 @@ private fun ScannedItem(
         item = item,
         placeholder = if (status.lookup == LookupState.InProgress) "Finding cover art…" else "No cover art",
         modifier = Modifier
-            .width(if (item.kind == Category.Misc) 220.dp else 200.dp)
+            .width(if (tileAspect(item.kind) == 1f) 220.dp else 200.dp)
             .aspectRatio(tileAspect(item.kind))
             .shadow(6.dp, RoundedCornerShape(4.dp)),
     )
