@@ -25,6 +25,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,7 +60,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview as ComposePreview
 import androidx.compose.ui.unit.dp
@@ -310,7 +313,26 @@ private fun CameraControls(
     message: String?,
     viewfinder: @Composable () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize()) {
+    val currentMode by rememberUpdatedState(mode)
+    val currentOnModeChange by rememberUpdatedState(onModeChange)
+    val swipeDistance = with(LocalDensity.current) { SWIPE_DISTANCE.toPx() }
+    // Swipe anywhere: left for Photo, right for Barcode (the toggle's order).
+    val swipeModes = Modifier.pointerInput(Unit) {
+        var dragged = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { dragged = 0f },
+            onHorizontalDrag = { _, amount -> dragged += amount },
+            onDragEnd = {
+                val target = when {
+                    dragged <= -swipeDistance -> CameraMode.Photo
+                    dragged >= swipeDistance -> CameraMode.Barcode
+                    else -> null
+                }
+                if (target != null && target != currentMode) currentOnModeChange(target)
+            },
+        )
+    }
+    Column(Modifier.fillMaxSize().then(swipeModes)) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -444,6 +466,9 @@ private fun saveUpright(image: ImageProxy, file: File) {
 }
 
 private const val MAX_PHOTO_SIZE = 2400
+
+/** How far a horizontal swipe must go to switch modes. */
+private val SWIPE_DISTANCE = 48.dp
 
 /** Maps the phone's tilt (degrees clockwise from upright, as `OrientationEventListener` gives it) to a `Surface` rotation. */
 internal fun surfaceRotation(orientation: Int): Int = when (orientation) {
