@@ -101,11 +101,10 @@ fun SubTagsContent(
                             .background(tagColor(entry.tag).content, CircleShape),
                     )
                     Spacer(Modifier.width(14.dp))
-                    Text(
+                    TagNameWithCode(
                         entry.tag.name,
+                        hasCode = entry.tag.code != null,
                         style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     Text(

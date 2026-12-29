@@ -39,7 +39,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedTextField
@@ -58,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -187,7 +187,7 @@ private fun TagRow(entry: TagWithCount, title: String, subTags: Int, onClick: ()
         TagThumbnail(entry.tag, size = 48.dp)
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TagNameWithCode(title, hasCode = entry.tag.code != null, style = MaterialTheme.typography.titleMedium)
             Text(
                 listOfNotNull(
                     itemCountLabel(entry.itemCount),
@@ -285,34 +285,6 @@ fun TagDetailContent(
             IconButton(onClick = { choosingColor = true }) {
                 Icon(AppIcons.Palette, contentDescription = "Tag color", tint = tagColor(tag).content)
             }
-            // Link a code stuck on the box or shelf; once linked, a menu to replace or remove it.
-            Box {
-                IconButton(onClick = { if (tag.code == null) onScanCode() else codeMenu = true }) {
-                    Icon(
-                        AppIcons.QrCode,
-                        contentDescription = if (tag.code == null) "Link a code" else "Linked code",
-                        tint = if (tag.code == null) LocalContentColor.current else MaterialTheme.colorScheme.primary,
-                    )
-                }
-                DropdownMenu(expanded = codeMenu, onDismissRequest = { codeMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Scan a new code") },
-                        leadingIcon = { Icon(AppIcons.QrCode, contentDescription = null) },
-                        onClick = {
-                            codeMenu = false
-                            onScanCode()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Remove code") },
-                        leadingIcon = { Icon(AppIcons.Delete, contentDescription = null) },
-                        onClick = {
-                            codeMenu = false
-                            onRemoveCode()
-                        },
-                    )
-                }
-            }
             IconButton(onClick = {
                 renameError = null
                 renaming = true
@@ -364,7 +336,36 @@ fun TagDetailContent(
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    tag.code?.let { CodeBadge(it, Modifier.padding(top = 12.dp)) }
+                    // Link a code stuck on the box or shelf; once linked, tap it to replace or remove it.
+                    Box(Modifier.padding(top = 12.dp)) {
+                        if (tag.code == null) {
+                            OutlinedButton(onClick = onScanCode) {
+                                Icon(AppIcons.QrCode, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                                Text("Link a code")
+                            }
+                        } else {
+                            CodeBadge(tag.code, onClick = { codeMenu = true })
+                        }
+                        DropdownMenu(expanded = codeMenu, onDismissRequest = { codeMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Scan a new code") },
+                                leadingIcon = { Icon(AppIcons.QrCode, contentDescription = null) },
+                                onClick = {
+                                    codeMenu = false
+                                    onScanCode()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Remove code") },
+                                leadingIcon = { Icon(AppIcons.Delete, contentDescription = null) },
+                                onClick = {
+                                    codeMenu = false
+                                    onRemoveCode()
+                                },
+                            )
+                        }
+                    }
                     if (ancestors.isNotEmpty()) TagBreadcrumbs(ancestors, onOpenTag)
                     SectionLabel("Sub-tags")
                     SubTagChips(subTags, onOpenTag, onAdd = { addingSubTag = true }, onShowAll = onShowAllSubTags)
@@ -474,17 +475,42 @@ fun TagDetailContent(
 
 /** Shows that a code is linked: scanning it opens this tag. */
 @Composable
-private fun CodeBadge(code: String, modifier: Modifier = Modifier) {
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = RoundedCornerShape(8.dp),
-        modifier = modifier,
-    ) {
+private fun CodeBadge(code: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val content: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Icon(AppIcons.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text(code, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    val color = MaterialTheme.colorScheme.secondaryContainer
+    val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+    val shape = RoundedCornerShape(8.dp)
+    if (onClick == null) {
+        Surface(color = color, contentColor = contentColor, shape = shape, modifier = modifier, content = content)
+    } else {
+        Surface(onClick = onClick, color = color, contentColor = contentColor, shape = shape, modifier = modifier, content = content)
+    }
+}
+
+/** A tag's name, followed by a small QR icon when a code is linked to it. */
+@Composable
+internal fun TagNameWithCode(
+    name: String,
+    hasCode: Boolean,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        Text(name, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (hasCode) {
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                AppIcons.QrCode,
+                contentDescription = "Has a linked code",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }
