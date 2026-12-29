@@ -243,9 +243,14 @@ private fun App(viewModel: LibraryViewModel) {
     val drawerScope = rememberCoroutineScope()
     val openDrawer: () -> Unit = { drawerScope.launch { drawerState.open() } }
     val closeDrawer: () -> Unit = { drawerScope.launch { drawerState.close() } }
+    // A tab (bottom bar or sidebar) starts its own back stack; an unsaved scan is dropped.
+    fun toTab(route: String) {
+        if (SCAN in stack) viewModel.endScanSession()
+        stackText = route
+    }
     fun fromDrawer(route: String) {
         closeDrawer()
-        stackText = if (route == SETTINGS) "$stackText|$SETTINGS" else route
+        if (route == SETTINGS) stackText = "$stackText|$SETTINGS" else toTab(route)
     }
     val allItems by viewModel.items.collectAsStateWithLifecycle()
     val kindCounts = remember(allItems) { allItems.groupingBy { it.kind }.eachCount() }
@@ -301,23 +306,25 @@ private fun App(viewModel: LibraryViewModel) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             bottomBar = {
-                if (cameraMode == null && picker == null && artPicker == null && photoAdd == null && stack.size == 1) {
+                // On every screen, except while the camera or a full-screen picker is open.
+                if (cameraMode == null && picker == null && artPicker == null && photoAdd == null) {
+                    val root = stack.first()
                     NavigationBar {
                         NavigationBarItem(
-                            selected = top != TAGS && top != BINS,
-                            onClick = { stackText = libraryCategory },
+                            selected = root != TAGS && root != BINS && root != SETTINGS,
+                            onClick = { toTab(libraryCategory) },
                             icon = { Icon(AppIcons.Library, contentDescription = null) },
                             label = { Text("Library") },
                         )
                         NavigationBarItem(
-                            selected = top == BINS,
-                            onClick = { stackText = BINS },
+                            selected = root == BINS,
+                            onClick = { toTab(BINS) },
                             icon = { Icon(AppIcons.Bin, contentDescription = null) },
                             label = { Text("Bins") },
                         )
                         NavigationBarItem(
-                            selected = top == TAGS,
-                            onClick = { stackText = TAGS },
+                            selected = root == TAGS,
+                            onClick = { toTab(TAGS) },
                             icon = { Icon(AppIcons.Tag, contentDescription = null) },
                             label = { Text("Tags") },
                         )
