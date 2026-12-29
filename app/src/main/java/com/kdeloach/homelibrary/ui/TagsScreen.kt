@@ -128,7 +128,7 @@ fun TagsListContent(
             ) {
                 TextField(
                     state = query,
-                    placeholder = { Text(if (parent == null) "Search tags" else "Search ${parent.name}") },
+                    placeholder = { Text("Search") },
                     leadingIcon = {
                         if (parent == null) {
                             MenuButton(onOpenMenu)
@@ -418,7 +418,6 @@ fun TagDetailContent(
                     } else {
                         ItemSearchBar(
                             query = query,
-                            placeholder = "Search ${tag.name}",
                             listView = listView,
                             onListViewChange = onListViewChange,
                             modifier = Modifier.padding(top = 8.dp),

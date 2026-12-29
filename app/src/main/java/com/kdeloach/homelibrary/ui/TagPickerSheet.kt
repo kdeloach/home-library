@@ -152,7 +152,7 @@ private fun TagPickerContent(
         } else {
             OutlinedTextField(
                 state = query,
-                placeholder = { Text("Search or create a tag") },
+                placeholder = { Text("Search") },
                 leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 modifier = Modifier.fillMaxWidth(),

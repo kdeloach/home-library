@@ -85,7 +85,7 @@ fun BinsListContent(
         Column(modifier = Modifier.fillMaxSize()) {
             TextField(
                 state = query,
-                placeholder = { Text("Search bins") },
+                placeholder = { Text("Search") },
                 leadingIcon = { MenuButton(onOpenMenu) },
                 trailingIcon = if (queryText.isNotEmpty()) {
                     { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
@@ -276,7 +276,6 @@ fun BinDetailContent(
                     } else {
                         ItemSearchBar(
                             query = query,
-                            placeholder = "Search ${bin.label}",
                             listView = listView,
                             onListViewChange = onListViewChange,
                             modifier = Modifier.padding(top = 8.dp),

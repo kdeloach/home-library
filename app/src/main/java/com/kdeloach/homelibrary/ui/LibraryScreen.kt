@@ -102,7 +102,6 @@ fun LibraryContent(
             }
             ItemSearchBar(
                 query = query,
-                placeholder = if (category == Category.Misc) "Search other items" else "Search ${category.label.lowercase()}",
                 listView = listView,
                 onListViewChange = onListViewChange,
                 leadingIcon = { MenuButton(onOpenMenu) },
@@ -175,7 +174,6 @@ fun LibraryContent(
 @Composable
 internal fun ItemSearchBar(
     query: TextFieldState,
-    placeholder: String,
     listView: Boolean,
     onListViewChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -185,7 +183,7 @@ internal fun ItemSearchBar(
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
         TextField(
             state = query,
-            placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text("Search") },
             leadingIcon = leadingIcon,
             trailingIcon = if (queryText.isNotEmpty()) {
                 { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
