@@ -11,7 +11,7 @@ import androidx.sqlite.execSQL
 
 // A schema change with no migration wipes the database. From version 10 on,
 // changes come with a migration so the library is kept.
-@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 16, exportSchema = false)
+@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 17, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
     abstract fun tagDao(): TagDao
@@ -21,7 +21,7 @@ abstract class AppDatabase : RoomDatabase() {
             Room.databaseBuilder<AppDatabase>(context.applicationContext, "home-library.db")
                 // Use the platform's SQLite rather than bundling a copy.
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
+                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
 
@@ -44,6 +44,30 @@ abstract class AppDatabase : RoomDatabase() {
         private val MIGRATION_12_13 = object : Migration(12, 13) {
             override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL("ALTER TABLE tags ADD COLUMN lastViewedAt INTEGER")
+            }
+        }
+
+        /**
+         * Items go in a bin directly ([Item.binId]): each takes the bin its tags (or their
+         * parents) were in, and tags stop having codes.
+         */
+        private val MIGRATION_16_17 = object : Migration(16, 17) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE items ADD COLUMN binId INTEGER")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_items_binId ON items (binId)")
+                connection.execSQL("DROP TABLE IF EXISTS bin_tree")
+                connection.execSQL(
+                    "CREATE TEMP TABLE bin_tree AS WITH RECURSIVE tree(binId, id) AS " +
+                        "(SELECT b.id, t.id FROM bins b JOIN tags t ON t.code = b.code " +
+                        "UNION SELECT tree.binId, c.id FROM tags c JOIN tree ON c.parentId = tree.id) " +
+                        "SELECT binId, id FROM tree",
+                )
+                connection.execSQL(
+                    "UPDATE items SET binId = (SELECT MIN(bin_tree.binId) FROM item_tags " +
+                        "JOIN bin_tree ON bin_tree.id = item_tags.tagId WHERE item_tags.itemId = items.id)",
+                )
+                connection.execSQL("DROP TABLE bin_tree")
+                connection.execSQL("UPDATE tags SET code = NULL")
             }
         }
 

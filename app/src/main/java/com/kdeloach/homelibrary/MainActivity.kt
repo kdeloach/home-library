@@ -16,8 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import com.kdeloach.homelibrary.ui.BinsListContent
+import com.kdeloach.homelibrary.ui.BinPickerSheet
 import com.kdeloach.homelibrary.ui.BinDetailContent
-import com.kdeloach.homelibrary.data.Bin
 import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,7 +72,6 @@ import com.kdeloach.homelibrary.ui.ScanStatus
 import com.kdeloach.homelibrary.ui.ScanTarget
 import kotlinx.coroutines.flow.flowOf
 import com.kdeloach.homelibrary.ui.SettingsContent
-import com.kdeloach.homelibrary.ui.SubTagsContent
 import com.kdeloach.homelibrary.ui.BulkActions
 import com.kdeloach.homelibrary.ui.TagDetailContent
 import com.kdeloach.homelibrary.ui.NEW_TAG_ID
@@ -152,8 +151,21 @@ private fun App(viewModel: LibraryViewModel) {
     // The Tags tab's expanded tags, kept here so they stay open while tag pages are visited.
     var expandedTags by rememberSaveable { mutableStateOf(LongArray(0)) }
     // Bulk mode (long press on an item in any item list) does these.
+    val bins by viewModel.bins.collectAsStateWithLifecycle()
+    // Scans a bin's code (adding the bin if it's new) and passes its id on; an item's barcode is refused.
+    fun scanBin(onBin: (Long) -> Unit) {
+        startBarcodeScan(context) { result ->
+            viewModel.addBin(result) { binId, problem ->
+                problem?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+                binId?.let(onBin)
+            }
+        }
+    }
     val bulkActions = BulkActions(
         tags = tags,
+        bins = bins,
+        moveToBin = viewModel::moveItemsToBin,
+        scanBin = ::scanBin,
         setTag = viewModel::setTagOnItems,
         createTag = { name, parentId, onReady -> viewModel.createTag(name, parentId, onReady) },
         delete = { doomed -> doomed.forEach(viewModel::delete) },
@@ -467,9 +479,29 @@ private fun App(viewModel: LibraryViewModel) {
                     val item by remember(id) { viewModel.item(id) }.collectAsStateWithLifecycle(initialValue = null)
                     val itemTags by remember(id) { viewModel.tagsForItem(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
                     var picking by rememberSaveable { mutableStateOf(false) }
+                    var pickingBin by rememberSaveable { mutableStateOf(false) }
                     val shown = item ?: return@Scaffold
+                    val itemBin = shown.binId?.let { binId -> bins.firstOrNull { it.bin.id == binId }?.bin }
+                    if (pickingBin) {
+                        BinPickerSheet(
+                            bins = bins,
+                            current = shown.binId,
+                            onPick = { binId ->
+                                pickingBin = false
+                                viewModel.moveItemsToBin(setOf(id), binId)
+                            },
+                            onScanNew = {
+                                pickingBin = false
+                                scanBin { viewModel.moveItemsToBin(setOf(id), it) }
+                            },
+                            onDismiss = { pickingBin = false },
+                        )
+                    }
                     key(id) {
                         ItemContent(
+                            bin = itemBin,
+                            onOpenBin = { itemBin?.let { push("$BIN${it.id}") } },
+                            onChooseBin = { pickingBin = true },
                             item = shown,
                             tags = itemTags,
                             canChooseArtwork = settings.lookupEnabledFor(shown.kind),
@@ -520,7 +552,6 @@ private fun App(viewModel: LibraryViewModel) {
                     val id = top.removePrefix(TAG).toLong()
                     TagRoute(
                         viewModel, id, tags, bulkActions,
-                        onOpenBin = { bin -> push("$BIN${bin.id}") },
                         onBack = { tagUp(id) },
                         onItemClick = { push("$ITEM${it.id}") },
                         onOpenTag = { push("$TAG${it.id}") },
@@ -528,31 +559,42 @@ private fun App(viewModel: LibraryViewModel) {
                         modifier = modifier,
                     )
                 }
-                top.startsWith(SUBTAGS) -> {
-                    val id = top.removePrefix(SUBTAGS).toLong()
-                    val parent = tags.firstOrNull { it.tag.id == id }?.tag ?: return@Scaffold
-                    SubTagsContent(
-                        tag = parent,
-                        subTags = tags.filter { it.tag.parentId == id },
-                        onOpen = { push("$TAG${it.id}") },
-                        onBack = ::pop,
-                        modifier = modifier,
-                    )
+                top == TAGS || top.startsWith(SUBTAGS) -> {
+                    // The Tags tab, or (subtags:ID) the same list for one tag's sub-tags.
+                    val parent = if (top == TAGS) {
+                        null
+                    } else {
+                        tags.firstOrNull { it.tag.id == top.removePrefix(SUBTAGS).toLong() }?.tag ?: return@Scaffold
+                    }
+                    var namingTag by rememberSaveable(top) { mutableStateOf(false) }
+                    key(top) {
+                        TagsListContent(
+                            tags = tags,
+                            onOpen = { push("$TAG${it.id}") },
+                            onAddClick = if (parent == null) openCamera else null,
+                            onAdd = { namingTag = true },
+                            naming = namingTag,
+                            onCreate = { name ->
+                                namingTag = false
+                                viewModel.createTag(name, parent?.id) { push("$TAG$it") }
+                            },
+                            onCancelCreate = { namingTag = false },
+                            onOpenMenu = openDrawer,
+                            modifier = modifier,
+                            expanded = expandedTags.toSet(),
+                            onToggleExpanded = { tagId ->
+                                expandedTags = if (tagId in expandedTags) expandedTags.filter { it != tagId }.toLongArray() else expandedTags + tagId
+                            },
+                            parent = parent,
+                            onBack = ::pop,
+                        )
+                    }
                 }
                 top == BINS -> {
-                    val bins by viewModel.bins.collectAsStateWithLifecycle()
                     BinsListContent(
                         bins = bins,
-                        tags = tags,
                         onOpen = { push("$BIN${it.id}") },
-                        onScanBin = {
-                            startBarcodeScan(context) { result ->
-                                viewModel.addBin(result) { binId, problem ->
-                                    problem?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
-                                    binId?.let { push("$BIN$it") }
-                                }
-                            }
-                        },
+                        onScanBin = { scanBin { push("$BIN$it") } },
                         onOpenMenu = openDrawer,
                         modifier = modifier,
                     )
@@ -560,15 +602,11 @@ private fun App(viewModel: LibraryViewModel) {
                 top.startsWith(BIN) -> {
                     val id = top.removePrefix(BIN).toLong()
                     val bin by remember(id) { viewModel.observeBin(id) }.collectAsStateWithLifecycle(initialValue = null)
+                    val binItems by remember(id) { viewModel.itemsInBin(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
                     val shown = bin ?: return@Scaffold
-                    val binItems by remember(shown.code) { viewModel.itemsForCode(shown.code) }
-                        .collectAsStateWithLifecycle(initialValue = emptyList())
-                    val binTags = tags.map { it.tag }.filter { it.code == shown.code }
-                    var picking by rememberSaveable { mutableStateOf(false) }
                     key(id) {
                         BinDetailContent(
                             bin = shown,
-                            binTags = binTags,
                             items = binItems,
                             onBack = ::pop,
                             onRename = { viewModel.renameBin(id, it) },
@@ -576,81 +614,12 @@ private fun App(viewModel: LibraryViewModel) {
                                 pop()
                                 viewModel.deleteBin(id)
                             },
-                            onAddTags = { picking = true },
-                            onOpenTag = { push("$TAG${it.id}") },
-                            onRemoveTag = { viewModel.setTagInBin(shown.code, it.id, false) },
                             onItemClick = { push("$ITEM${it.id}") },
                             modifier = modifier,
                             onItemShown = viewModel::ensureArtwork,
+                            bulk = bulkActions,
                         )
                     }
-                    if (picking) {
-                        TagPickerSheet(
-                            tags = tags,
-                            selected = binTags.map { it.id }.toSet(),
-                            onToggle = { tagId, on -> viewModel.setTagInBin(shown.code, tagId, on) },
-                            onCreate = { name, parentId ->
-                                viewModel.createTag(name, parentId) { viewModel.setTagInBin(shown.code, it, true) }
-                            },
-                            onDismiss = { picking = false },
-                        )
-                    }
-                }
-                top == TAGS -> {
-                    // + scans a code for the new tag first; cancelling still lets you name one without a code.
-                    var namingTag by rememberSaveable { mutableStateOf(false) }
-                    var newTagCode by rememberSaveable { mutableStateOf<String?>(null) }
-                    TagsListContent(
-                        tags = tags,
-                        onOpen = { push("$TAG${it.id}") },
-                        onAddClick = openCamera,
-                        onAdd = {
-                            newTagCode = null
-                            namingTag = true
-                        },
-                        naming = namingTag,
-                        newTagCode = newTagCode,
-                        // Optional: link a code from the New tag dialog. One already in use opens its owner instead.
-                        onScanNewTagCode = {
-                            startBarcodeScan(context) { result ->
-                                when (result) {
-                                    is ScanResult.Success -> viewModel.findCodeOwner(result.rawValue) { owner ->
-                                        when (owner) {
-                                            is ScanTarget.OpenTag -> {
-                                                Toast.makeText(context, "That code is already linked to this tag.", Toast.LENGTH_SHORT).show()
-                                                namingTag = false
-                                                push("$TAG${owner.id}")
-                                            }
-                                            is ScanTarget.OpenItem -> {
-                                                Toast.makeText(context, "That code belongs to an item in your library.", Toast.LENGTH_SHORT).show()
-                                                namingTag = false
-                                                push("$ITEM${owner.id}")
-                                            }
-                                            else -> newTagCode = result.rawValue
-                                        }
-                                    }
-                                    is ScanResult.Failure -> Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
-                                    ScanResult.Cancelled -> Unit
-                                }
-                            }
-                        },
-                        onRemoveNewTagCode = { newTagCode = null },
-                        onCreate = { name ->
-                            namingTag = false
-                            viewModel.createTagWithCode(name, newTagCode) { push("$TAG$it") }
-                            newTagCode = null
-                        },
-                        onCancelCreate = {
-                            namingTag = false
-                            newTagCode = null
-                        },
-                        onOpenMenu = openDrawer,
-                        modifier = modifier,
-                        expanded = expandedTags.toSet(),
-                        onToggleExpanded = { tagId ->
-                            expandedTags = if (tagId in expandedTags) expandedTags.filter { it != tagId }.toLongArray() else expandedTags + tagId
-                        },
-                    )
                 }
                 else -> {
                     val tabItems = remember(allItems, tabCategory) { allItems.filter { it.kind == tabCategory } }
@@ -691,7 +660,6 @@ private fun TagRoute(
     id: Long,
     allTags: List<TagWithCount>,
     bulk: BulkActions,
-    onOpenBin: (Bin) -> Unit,
     onBack: () -> Unit,
     onItemClick: (Item) -> Unit,
     onOpenTag: (Tag) -> Unit,
@@ -715,8 +683,6 @@ private fun TagRoute(
         if (uri != null) viewModel.setTagPhoto(id, uri)
     }
     val shown = tag ?: return
-    val bins by viewModel.bins.collectAsStateWithLifecycle()
-    val bin = shown.code?.let { code -> bins.firstOrNull { it.bin.code == code }?.bin }
     // This tag and its sub-tags: the page lists their items too, so removing or moving takes them all off.
     fun subtreeIds(): Set<Long> {
         val tree = TagTree(allTags.map { it.tag })
@@ -745,17 +711,6 @@ private fun TagRoute(
                 choosePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             onRemovePhoto = { viewModel.removeTagPhoto(id) },
-            onScanCode = {
-                startBarcodeScan(context) { result ->
-                    // On success the tag page shows the linked code; only problems need a message.
-                    viewModel.linkTagCode(id, result) { problem ->
-                        problem?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
-                    }
-                }
-            },
-            onRemoveCode = { viewModel.unlinkTagCode(id) },
-            binLabel = bin?.label,
-            onOpenBin = { bin?.let(onOpenBin) },
             onColorChange = { viewModel.setTagColor(id, it) },
             onNotesChange = { viewModel.setTagNotes(id, it) },
             onItemClick = onItemClick,

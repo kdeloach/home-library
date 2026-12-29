@@ -95,12 +95,10 @@ interface TagDao {
     @Query("DELETE FROM item_tags WHERE itemId = :itemId")
     suspend fun deleteLinksForItem(itemId: Long)
 
-    /** Every bin, with the items its tags (and their sub-tags) hold. */
+    /** Every bin, newest first, with how many items are in it. */
     @Query(
-        "WITH RECURSIVE tree(binId, id) AS (SELECT b.id, t.id FROM bins b JOIN tags t ON t.code = b.code " +
-            "UNION ALL SELECT tree.binId, c.id FROM tags c JOIN tree ON c.parentId = tree.id) " +
-            "SELECT b.*, (SELECT COUNT(DISTINCT it.itemId) FROM item_tags it JOIN tree ON tree.id = it.tagId " +
-            "WHERE tree.binId = b.id) AS itemCount FROM bins b ORDER BY b.createdAt DESC, b.id DESC",
+        "SELECT b.*, (SELECT COUNT(*) FROM items WHERE items.binId = b.id) AS itemCount " +
+            "FROM bins b ORDER BY b.createdAt DESC, b.id DESC",
     )
     fun observeBins(): Flow<List<BinWithCount>>
 
@@ -122,16 +120,14 @@ interface TagDao {
     @Query("DELETE FROM bins WHERE id = :id")
     suspend fun deleteBin(id: Long)
 
-    /** Takes every tag out of the bin with [code]. */
-    @Query("UPDATE tags SET code = NULL WHERE code = :code")
-    suspend fun clearCode(code: String)
+    /** Takes every item out of bin [binId]. */
+    @Query("UPDATE items SET binId = NULL WHERE binId = :binId")
+    suspend fun clearBin(binId: Long)
 
-    /** Items on the tags with [code] (a bin's) or their sub-tags. */
-    @Query(
-        "WITH RECURSIVE tree(id) AS (SELECT id FROM tags WHERE code = :code " +
-            "UNION ALL SELECT c.id FROM tags c JOIN tree ON c.parentId = tree.id) " +
-            "SELECT DISTINCT items.* FROM items JOIN item_tags ON items.id = item_tags.itemId " +
-            "WHERE item_tags.tagId IN (SELECT id FROM tree) ORDER BY items.addedAt DESC, items.id DESC",
-    )
-    fun observeItemsForCode(code: String): Flow<List<Item>>
+    /** Puts items [itemIds] in bin [binId] (null: in no bin). */
+    @Query("UPDATE items SET binId = :binId WHERE id IN (:itemIds)")
+    suspend fun setItemsBin(itemIds: List<Long>, binId: Long?)
+
+    @Query("SELECT * FROM items WHERE binId = :binId ORDER BY addedAt DESC, id DESC")
+    fun observeItemsInBin(binId: Long): Flow<List<Item>>
 }

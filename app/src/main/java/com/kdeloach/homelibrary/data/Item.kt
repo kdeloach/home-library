@@ -8,7 +8,7 @@ import androidx.room3.PrimaryKey
  * Something in the collection. Kept generic (not movie-specific) so other
  * media and general inventory can be stored later.
  */
-@Entity(tableName = "items", indices = [Index("barcode")])
+@Entity(tableName = "items", indices = [Index("barcode"), Index("binId")])
 data class Item(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val barcode: String,
@@ -55,6 +55,8 @@ data class Item(
     val pageCount: Int? = null,
     /** Game platforms, comma-separated (e.g. "PlayStation 4, Nintendo Switch"). */
     val platforms: String? = null,
+    /** The [Bin] (box or shelf) the item is in, if any; an item is in at most one. */
+    val binId: Long? = null,
 )
 
 /** Catalog details beyond title and year, from TMDB, Open Library, Google Books, MusicBrainz or RAWG. */

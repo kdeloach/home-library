@@ -28,7 +28,7 @@ data class Tag(
     /** Absolute path of the tag's photo in app storage, if any. */
     val photoPath: String? = null,
     val createdAt: Long,
-    /** The code of the [Bin] the tag is in (a QR code or barcode stuck on a box or shelf); several tags can share one. */
+    /** Unused: tags once linked to a code; since bins (version 17) items are put in a [Bin] instead. */
     val code: String? = null,
     /** Index into the tag palette (0 until [TAG_COLOR_COUNT]); picked at random when the tag is created. */
     val color: Int? = null,

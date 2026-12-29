@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.kdeloach.homelibrary.data.BinWithCount
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.TagWithCount
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
@@ -103,6 +104,8 @@ fun BulkBar(
     onUntag: (() -> Unit)? = null,
     /** Shown on a tag page: moves the picked items from that tag to others. */
     onMoveToTag: (() -> Unit)? = null,
+    /** Puts the picked items in a bin. */
+    onMoveToBin: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -154,6 +157,16 @@ fun BulkBar(
                         },
                     )
                 }
+                if (onMoveToBin != null) {
+                    DropdownMenuItem(
+                        text = { Text("Move to bin…") },
+                        leadingIcon = { Icon(AppIcons.Bin, contentDescription = null) },
+                        onClick = {
+                            menu = false
+                            onMoveToBin()
+                        },
+                    )
+                }
                 if (onUntag != null) {
                     DropdownMenuItem(
                         text = { Text("Untag") },
@@ -186,6 +199,12 @@ class BulkActions(
     /** Creates a tag; [onReady] gets its id. */
     val createTag: (name: String, parentId: Long?, onReady: (Long) -> Unit) -> Unit,
     val delete: (List<Item>) -> Unit,
+    /** Every bin, for Move to bin. */
+    val bins: List<BinWithCount> = emptyList(),
+    /** Puts every item in [itemIds] in bin [binId] (null: no bin). */
+    val moveToBin: (itemIds: Set<Long>, binId: Long?) -> Unit = { _, _ -> },
+    /** Scans a code for a new (or existing) bin and passes its id to [onBin]. */
+    val scanBin: (onBin: (Long) -> Unit) -> Unit = {},
 )
 
 /**
@@ -210,6 +229,7 @@ fun BulkTopBar(
 ) {
     var pickingTags by rememberSaveable { mutableStateOf(false) }
     var moving by rememberSaveable { mutableStateOf(false) }
+    var movingToBin by rememberSaveable { mutableStateOf(false) }
     // Tags picked to move or copy to; nothing changes until Move or Copy is pressed.
     var targets by remember { mutableStateOf(emptySet<Long>()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -240,7 +260,32 @@ fun BulkTopBar(
                 moving = true
             }
         },
+        onMoveToBin = { movingToBin = true },
     )
+    if (movingToBin) {
+        // Highlight the bin only when every picked item is already in it.
+        val binIds = all.filter { it.id in selection.ids }.map { it.binId }.distinct()
+        fun moveTo(binId: Long?) {
+            movingToBin = false
+            actions.moveToBin(selection.ids, binId)
+            selection.clear()
+        }
+        BinPickerSheet(
+            bins = actions.bins,
+            current = binIds.singleOrNull(),
+            highlightCurrent = binIds.size == 1,
+            onPick = ::moveTo,
+            onScanNew = {
+                val ids = selection.ids
+                movingToBin = false
+                actions.scanBin { binId ->
+                    actions.moveToBin(ids, binId)
+                    selection.clear()
+                }
+            },
+            onDismiss = { movingToBin = false },
+        )
+    }
     if (moving && onMoveToTag != null) {
         TagPickerSheet(
             tags = actions.tags,
@@ -355,6 +400,6 @@ private fun SelectionCircle(selected: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun BulkBarPreview() {
     HomeLibraryTheme {
-        BulkBar(count = 3, onClose = {}, onAddTags = {}, onDelete = {}, onSelectAll = {}, onUntag = {}, onMoveToTag = {})
+        BulkBar(count = 3, onClose = {}, onAddTags = {}, onDelete = {}, onSelectAll = {}, onUntag = {}, onMoveToTag = {}, onMoveToBin = {})
     }
 }

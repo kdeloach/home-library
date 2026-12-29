@@ -22,6 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import com.kdeloach.homelibrary.data.Bin
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +73,10 @@ fun ItemContent(
     onChooseArtwork: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The bin the item is in, if any: tapping it opens the bin; [onChooseBin] moves it. */
+    bin: Bin? = null,
+    onOpenBin: () -> Unit = {},
+    onChooseBin: () -> Unit = {},
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
@@ -205,6 +211,25 @@ fun ItemContent(
 
             SectionLabel("Tags")
             TagChips(tags = tags, onAdd = onAddTag, onClick = onTagClick, onRemove = onRemoveTag)
+
+            SectionLabel("Bin")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (bin != null) {
+                    AssistChip(
+                        onClick = onOpenBin,
+                        label = { Text(bin.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Icon(AppIcons.Bin, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                AssistChip(
+                    onClick = onChooseBin,
+                    label = { Text(if (bin == null) "Put in a bin" else "Move") },
+                    leadingIcon = {
+                        Icon(if (bin == null) AppIcons.Add else AppIcons.MoveTag, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                )
+            }
 
             SectionLabel("Notes")
             OutlinedTextField(

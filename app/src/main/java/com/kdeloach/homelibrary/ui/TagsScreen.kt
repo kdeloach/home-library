@@ -69,7 +69,6 @@ import com.kdeloach.homelibrary.data.TAG_COLOR_COUNT
 import com.kdeloach.homelibrary.data.UNCATEGORIZED
 import com.kdeloach.homelibrary.data.RECENT_SUB_TAGS
 import com.kdeloach.homelibrary.data.Tag
-import com.kdeloach.homelibrary.data.recentFirst
 import com.kdeloach.homelibrary.data.TagTree
 import com.kdeloach.homelibrary.data.treeOrder
 import com.kdeloach.homelibrary.data.TagWithCount
@@ -83,14 +82,10 @@ fun TagsListContent(
     onOpen: (Tag) -> Unit,
     /** The header's "New tag" button: asks for the name (see [naming]). */
     onAdd: () -> Unit,
-    /** The + menu's scan and photo actions for adding items, the same as on the other tabs. */
-    onAddClick: () -> Unit,
-    /** Asking for the new tag's name; [newTagCode] is the code scanned for it, if any. */
+    /** The camera button for adding items, the same as on the other tabs; null hides it. */
+    onAddClick: (() -> Unit)?,
+    /** Asking for the new tag's name. */
     naming: Boolean,
-    newTagCode: String?,
-    /** Optionally scans a code for the new tag, from its dialog. */
-    onScanNewTagCode: () -> Unit,
-    onRemoveNewTagCode: () -> Unit,
     onCreate: (String) -> Unit,
     onCancelCreate: () -> Unit,
     /** ☰ in the search box: opens the sidebar. */
@@ -99,15 +94,27 @@ fun TagsListContent(
     /** Tags whose sub-tags are showing (collapsed by default); kept by the caller so it lasts while tag pages are open. */
     expanded: Set<Long> = emptySet(),
     onToggleExpanded: (Long) -> Unit = {},
+    /**
+     * If set, lists only this tag's sub-tags (the "All sub-tags" page): the search box gets a back
+     * arrow ([onBack]) in place of ☰, and + makes a sub-tag of it.
+     */
+    parent: Tag? = null,
+    onBack: () -> Unit = {},
 ) {
     val query = rememberTextFieldState()
     val queryText = query.text.toString().trim()
     // The tag tree, sub-tags hidden under collapsed parents; a search lists matches at any depth.
     val tree = remember(tags) { TagTree(tags.map { it.tag }) }
+    // Under [parent], only its sub-tags, indented from it.
+    fun inScope(tag: Tag) = parent == null || tree.isUnder(tag, parent.id)
+    val baseDepth = parent?.let { tree.depth(it) + 1 } ?: 0
+    val scoped = tags.filter { inScope(it.tag) }
     val shown = if (queryText.isEmpty()) {
-        treeOrder(tags) { it.tag }.filter { entry -> tree.ancestors(entry.tag).all { it.id in expanded } }
+        treeOrder(tags) { it.tag }.filter { entry ->
+            inScope(entry.tag) && tree.ancestors(entry.tag).all { it.id in expanded || !inScope(it) }
+        }
     } else {
-        tags.filter {
+        scoped.filter {
             it.tag.name.contains(queryText, ignoreCase = true) || it.tag.notes.orEmpty().contains(queryText, ignoreCase = true)
         }
     }
@@ -121,8 +128,14 @@ fun TagsListContent(
             ) {
                 TextField(
                     state = query,
-                    placeholder = { Text("Search tags") },
-                    leadingIcon = { MenuButton(onOpenMenu) },
+                    placeholder = { Text(if (parent == null) "Search tags" else "Search ${parent.name}") },
+                    leadingIcon = {
+                        if (parent == null) {
+                            MenuButton(onOpenMenu)
+                        } else {
+                            IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
+                        }
+                    },
                     trailingIcon = if (queryText.isNotEmpty()) {
                         { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
                     } else {
@@ -137,9 +150,12 @@ fun TagsListContent(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
-                FilledTonalIconButton(onClick = onAdd) { Icon(AppIcons.Add, contentDescription = "New tag") }
+                FilledTonalIconButton(onClick = onAdd) {
+                    Icon(AppIcons.Add, contentDescription = if (parent == null) "New tag" else "New sub-tag")
+                }
             }
             when {
+                parent != null && scoped.isEmpty() -> CenteredMessage("No sub-tags yet. Tap + to create one.")
                 tags.isEmpty() -> CenteredMessage(
                     "No tags yet. Tags group items, for example the box or shelf they're stored in. Tap the + beside the search box to create one.",
                 )
@@ -148,7 +164,7 @@ fun TagsListContent(
                     items(shown, key = { it.tag.id }) { entry ->
                         val subTags = subTagCounts[entry.tag.id] ?: 0
                         if (queryText.isEmpty()) {
-                            val indent = (tree.depth(entry.tag) * 24).dp
+                            val indent = ((tree.depth(entry.tag) - baseDepth) * 24).dp
                             TagRow(
                                 entry, title = entry.tag.name, subTags = subTags, onClick = { onOpen(entry.tag) }, indent = indent,
                                 expanded = if (subTags > 0) entry.tag.id in expanded else null,
@@ -163,23 +179,22 @@ fun TagsListContent(
                 }
             }
         }
-        AddButton(
-            onClick = onAddClick,
-            modifier = Modifier.align(Alignment.BottomEnd),
-        )
+        if (onAddClick != null) {
+            AddButton(
+                onClick = onAddClick,
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
+        }
     }
 
     if (naming) {
         TagNameDialog(
-            title = "New tag",
+            title = if (parent == null) "New tag" else "New sub-tag of ${parent.name}",
             confirmLabel = "Create",
             initial = "",
             error = null,
-            code = newTagCode,
             onConfirm = onCreate,
             onDismiss = onCancelCreate,
-            onScanCode = onScanNewTagCode,
-            onRemoveCode = onRemoveNewTagCode,
         )
     }
 }
@@ -205,7 +220,7 @@ private fun TagRow(
         TagThumbnail(entry.tag, size = 48.dp)
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
-            TagNameWithCode(title, hasCode = entry.tag.code != null, style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 listOfNotNull(
                     itemCountLabel(entry.itemCount),
@@ -273,11 +288,6 @@ fun TagDetailContent(
     onRemovePhoto: () -> Unit,
     onNotesChange: (String) -> Unit,
     /** Scans a QR code or barcode to link to this tag (replacing any linked one). */
-    onScanCode: () -> Unit = {},
-    onRemoveCode: () -> Unit = {},
-    /** The name (or code) of the bin the tag is in, and opening it. */
-    binLabel: String? = null,
-    onOpenBin: () -> Unit = {},
     /** Sets the tag's color (an index into the tag palette). */
     onColorChange: (Int) -> Unit = {},
     onItemClick: (Item) -> Unit,
@@ -312,7 +322,6 @@ fun TagDetailContent(
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var addingSubTag by rememberSaveable { mutableStateOf(false) }
     var photoMenu by rememberSaveable { mutableStateOf(false) }
-    var codeMenu by rememberSaveable { mutableStateOf(false) }
     var choosingColor by rememberSaveable { mutableStateOf(false) }
     val notes = rememberTextFieldState(initialText = tag.notes.orEmpty())
     SaveWhenEdited(notes, onNotesChange)
@@ -387,45 +396,6 @@ fun TagDetailContent(
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    // Put the tag in a bin by scanning the code stuck on the box or shelf; once in one,
-                    // tap it to open the bin, move to another or take it out.
-                    Box(Modifier.padding(top = 12.dp)) {
-                        if (tag.code == null) {
-                            OutlinedButton(onClick = onScanCode) {
-                                Icon(AppIcons.QrCode, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                                Text("Link a code")
-                            }
-                        } else {
-                            CodeBadge(binLabel ?: tag.code, onClick = { codeMenu = true })
-                        }
-                        DropdownMenu(expanded = codeMenu, onDismissRequest = { codeMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Open bin") },
-                                leadingIcon = { Icon(AppIcons.Bin, contentDescription = null) },
-                                onClick = {
-                                    codeMenu = false
-                                    onOpenBin()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Scan a new code") },
-                                leadingIcon = { Icon(AppIcons.QrCode, contentDescription = null) },
-                                onClick = {
-                                    codeMenu = false
-                                    onScanCode()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Take out of bin") },
-                                leadingIcon = { Icon(AppIcons.Delete, contentDescription = null) },
-                                onClick = {
-                                    codeMenu = false
-                                    onRemoveCode()
-                                },
-                            )
-                        }
-                    }
                     if (ancestors.isNotEmpty()) TagBreadcrumbs(ancestors, onOpenTag)
                     SectionLabel("Sub-tags")
                     SubTagChips(subTags, onOpenTag, onAdd = { addingSubTag = true }, onShowAll = onShowAllSubTags)
@@ -592,48 +562,6 @@ fun TagDetailContent(
     }
 }
 
-/** Shows that a code is linked: scanning it opens this tag. */
-@Composable
-private fun CodeBadge(code: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
-    val content: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-            Icon(AppIcons.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(code, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-    }
-    val color = MaterialTheme.colorScheme.secondaryContainer
-    val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-    val shape = RoundedCornerShape(8.dp)
-    if (onClick == null) {
-        Surface(color = color, contentColor = contentColor, shape = shape, modifier = modifier, content = content)
-    } else {
-        Surface(onClick = onClick, color = color, contentColor = contentColor, shape = shape, modifier = modifier, content = content)
-    }
-}
-
-/** A tag's name, followed by a small QR icon when a code is linked to it. */
-@Composable
-internal fun TagNameWithCode(
-    name: String,
-    hasCode: Boolean,
-    style: TextStyle,
-    modifier: Modifier = Modifier,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
-        Text(name, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        if (hasCode) {
-            Spacer(Modifier.width(6.dp))
-            Icon(
-                AppIcons.QrCode,
-                contentDescription = "Has a linked code",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-    }
-}
-
 @Composable
 private fun TagPhoto(tag: Tag, onClick: () -> Unit) {
     Box(
@@ -677,11 +605,6 @@ private fun TagNameDialog(
     onDismiss: () -> Unit,
     /** A line above the name field. */
     message: String? = null,
-    /** A scanned code to show under the name field. */
-    code: String? = null,
-    /** If set, a button under the name field scans a code to link (optional). */
-    onScanCode: (() -> Unit)? = null,
-    onRemoveCode: () -> Unit = {},
 ) {
     val name = rememberTextFieldState(initialText = initial)
     val valid = name.text.isNotBlank()
@@ -700,20 +623,6 @@ private fun TagNameDialog(
                     lineLimits = TextFieldLineLimits.SingleLine,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (onScanCode != null) {
-                    if (code == null) {
-                        OutlinedButton(onClick = onScanCode) {
-                            Icon(AppIcons.QrCode, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                            Text("Link a code (optional)")
-                        }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CodeBadge(code, Modifier.weight(1f, fill = false))
-                            IconButton(onClick = onRemoveCode) { Icon(AppIcons.Close, contentDescription = "Remove code") }
-                        }
-                    }
-                }
             }
         },
         confirmButton = {
@@ -760,8 +669,9 @@ private fun TagColorDialog(selected: Int?, onSelect: (Int) -> Unit, onDismiss: (
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SubTagChips(subTags: List<TagWithCount>, onOpen: (Tag) -> Unit, onAdd: () -> Unit, onShowAll: () -> Unit) {
-    // Only the most recently opened few; the rest are in the "All" table.
-    val shown = recentFirst(subTags) { it.tag }.take(RECENT_SUB_TAGS)
+    // Only the few with the most items; the rest are on the "All sub-tags" page.
+    val shown = subTags.sortedWith(compareByDescending<TagWithCount> { it.itemCount }.thenBy { it.tag.name })
+        .take(RECENT_SUB_TAGS)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
         shown.forEach { entry ->
             val color = tagColor(entry.tag)
@@ -856,11 +766,8 @@ private fun TagsListPreview() {
         tags,
         onOpen = {},
         onAdd = {},
-        onScanNewTagCode = {},
-        onRemoveNewTagCode = {},
         onAddClick = {},
         naming = false,
-        newTagCode = null,
         onCreate = {},
         onCancelCreate = {},
         onOpenMenu = {},

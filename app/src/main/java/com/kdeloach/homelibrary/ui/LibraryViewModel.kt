@@ -208,8 +208,7 @@ class LibraryViewModel(
 
     fun observeBin(id: Long): Flow<Bin?> = tagDao.observeBin(id)
 
-    /** Items on the bin's tags (and their sub-tags). */
-    fun itemsForCode(code: String): Flow<List<Item>> = tagDao.observeItemsForCode(code)
+    fun itemsInBin(binId: Long): Flow<List<Item>> = tagDao.observeItemsInBin(binId)
 
     /** Tags the next new scan starts with: the last item's, carried over by "Scan another". */
     private val _carriedTagIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -1144,12 +1143,11 @@ class LibraryViewModel(
         }
     }
 
-    /** Deletes bin [id]; its tags (and their items) stay, just no longer in a bin. */
+    /** Deletes bin [id]; its items stay in the library, just in no bin. */
     fun deleteBin(id: Long) {
         viewModelScope.launch {
             try {
-                val bin = tagDao.getBin(id) ?: return@launch
-                tagDao.clearCode(bin.code)
+                tagDao.clearBin(id)
                 tagDao.deleteBin(id)
             } catch (e: Exception) {
                 DebugLog.e("Couldn't delete bin $id", e)
@@ -1157,100 +1155,14 @@ class LibraryViewModel(
         }
     }
 
-    /** Puts tag [tagId] in the bin with [code] ([on]; out of any other bin) or takes it out. */
-    fun setTagInBin(code: String, tagId: Long, on: Boolean) {
+    /** Puts items [itemIds] in bin [binId] (out of any other), or in no bin if null. */
+    fun moveItemsToBin(itemIds: Set<Long>, binId: Long?) {
+        if (itemIds.isEmpty()) return
         viewModelScope.launch {
             try {
-                val tag = tagDao.getTag(tagId) ?: return@launch
-                if (on) {
-                    ensureBin(code)
-                    tagDao.update(tag.copy(code = code))
-                } else if (tag.code == code) {
-                    tagDao.update(tag.copy(code = null))
-                }
+                tagDao.setItemsBin(itemIds.toList(), binId)
             } catch (e: Exception) {
-                DebugLog.e("Couldn't change tag $tagId's bin", e)
-            }
-        }
-    }
-
-    /**
-     * Puts tag [tagId] in the bin with the scanned code (creating the bin if it's new),
-     * so scanning the code opens the bin. Reports a problem to [onResult] (null when
-     * linked), e.g. if the code is an item's barcode.
-     */
-    fun linkTagCode(tagId: Long, result: ScanResult, onResult: (problem: String?) -> Unit) {
-        val code = when (result) {
-            is ScanResult.Success -> result.rawValue
-            is ScanResult.Failure -> return onResult(result.message)
-            ScanResult.Cancelled -> return
-        }
-        viewModelScope.launch {
-            val problem = try {
-                val tag = tagDao.getTag(tagId)
-                val item = dao.findByBarcode(code)
-                when {
-                    tag == null -> "That tag no longer exists."
-                    item != null -> "That code belongs to “${item.title ?: item.barcode}” in your library."
-                    else -> {
-                        ensureBin(code)
-                        tagDao.update(tag.copy(code = code))
-                        null
-                    }
-                }
-            } catch (e: Exception) {
-                DebugLog.e("Couldn't link a code to tag $tagId", e)
-                "Couldn't link the code: ${e.localizedMessage}"
-            }
-            onResult(problem)
-        }
-    }
-
-    /**
-     * The item whose barcode is [code] ([ScanTarget.OpenItem]), or null if a new tag can
-     * use it (a bin's code is fine: the tag joins that bin).
-     */
-    fun findCodeOwner(code: String, onResult: (ScanTarget?) -> Unit) {
-        viewModelScope.launch {
-            val owner = try {
-                dao.findByBarcode(code)?.let { ScanTarget.OpenItem(it.id) }
-            } catch (e: Exception) {
-                DebugLog.e("Couldn't look up a code", e)
-                null
-            }
-            onResult(owner)
-        }
-    }
-
-    /**
-     * Creates a top-level tag (or reuses the one with that name) with [code]
-     * linked, if given, and passes its id to [onReady].
-     */
-    fun createTagWithCode(name: String, code: String?, onReady: (Long) -> Unit = {}) {
-        if (name.isBlank()) return
-        viewModelScope.launch {
-            val id = try {
-                val id = ensureTag(name)
-                if (code != null) {
-                    ensureBin(code)
-                    tagDao.getTag(id)?.let { tagDao.update(it.copy(code = code)) }
-                }
-                id
-            } catch (e: Exception) {
-                DebugLog.e("Couldn't create tag $name", e)
-                return@launch
-            }
-            onReady(id)
-        }
-    }
-
-    /** Unlinks tag [tagId]'s code. */
-    fun unlinkTagCode(tagId: Long) {
-        viewModelScope.launch {
-            try {
-                tagDao.getTag(tagId)?.let { tagDao.update(it.copy(code = null)) }
-            } catch (e: Exception) {
-                DebugLog.e("Couldn't unlink tag $tagId's code", e)
+                DebugLog.e("Couldn't move ${itemIds.size} items to bin $binId", e)
             }
         }
     }
