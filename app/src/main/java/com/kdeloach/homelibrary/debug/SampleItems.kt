@@ -2,18 +2,20 @@ package com.kdeloach.homelibrary.debug
 
 import com.kdeloach.homelibrary.data.Category
 
-/** One sample item: a title, plus the author and year for books or the sub-tag for other items. */
+/** One sample item: a title, plus the author (or artist) and year for books and music, or the sub-tag for other items. */
 data class SampleItem(val title: String, val year: Int? = null, val author: String? = null, val subTag: String? = null)
 
 /**
  * The developer options' test fixtures. Each set's barcodes start with
  * [SAMPLE_BARCODE_PREFIX] and its own [code], so "Remove samples" clears them all.
- * Movie and book artwork isn't included; it's looked up as covers come into view.
+ * Movie, book, music and game artwork isn't included; it's looked up as covers come into view.
  * Other items are tagged [tag] › their [SampleItem.subTag], to exercise nested tags.
  */
 enum class SampleSet(val label: String, val category: Category, val code: String, val tag: String?) {
     Movies("movies", Category.Movie, "", null),
     Books("books", Category.Book, "B", null),
+    Music("music", Category.Music, "M", null),
+    Games("games", Category.Game, "G", null),
     Household("household objects", Category.Misc, "H", "Household"),
     ComputerParts("computer parts", Category.Misc, "C", "Computer parts"),
     ;
@@ -22,6 +24,8 @@ enum class SampleSet(val label: String, val category: Category, val code: String
         get() = when (this) {
             Movies -> SampleMovies.all.map { (title, year) -> SampleItem(title, year) }
             Books -> SampleBooks.all
+            Music -> SampleMusic.all
+            Games -> SampleGames.all
             Household -> SampleHousehold.all
             ComputerParts -> SampleComputerParts.all
         }
@@ -31,6 +35,72 @@ enum class SampleSet(val label: String, val category: Category, val code: String
 
 fun sampleBarcode(index: Int, code: String): String =
     SAMPLE_BARCODE_PREFIX + code + (index + 1).toString().padStart(3, '0')
+
+/** 50 well-known albums (title, artist, release year). */
+object SampleMusic {
+    private fun a(title: String, artist: String, year: Int) = SampleItem(title, year, artist)
+
+    val all: List<SampleItem> = listOf(
+        a("Abbey Road", "The Beatles", 1969), a("Sgt. Pepper's Lonely Hearts Club Band", "The Beatles", 1967),
+        a("The Dark Side of the Moon", "Pink Floyd", 1973), a("Wish You Were Here", "Pink Floyd", 1975),
+        a("Thriller", "Michael Jackson", 1982), a("Rumours", "Fleetwood Mac", 1977),
+        a("Back in Black", "AC/DC", 1980), a("Led Zeppelin IV", "Led Zeppelin", 1971),
+        a("Nevermind", "Nirvana", 1991), a("OK Computer", "Radiohead", 1997),
+        a("Kid A", "Radiohead", 2000), a("Pet Sounds", "The Beach Boys", 1966),
+        a("Highway 61 Revisited", "Bob Dylan", 1965), a("Blood on the Tracks", "Bob Dylan", 1975),
+        a("What's Going On", "Marvin Gaye", 1971), a("Songs in the Key of Life", "Stevie Wonder", 1976),
+        a("Kind of Blue", "Miles Davis", 1959), a("A Love Supreme", "John Coltrane", 1965),
+        a("Purple Rain", "Prince", 1984), a("Born to Run", "Bruce Springsteen", 1975),
+        a("The Joshua Tree", "U2", 1987), a("London Calling", "The Clash", 1979),
+        a("Hotel California", "Eagles", 1976), a("Appetite for Destruction", "Guns N' Roses", 1987),
+        a("Master of Puppets", "Metallica", 1986), a("Metallica", "Metallica", 1991),
+        a("Ten", "Pearl Jam", 1991), a("Blue", "Joni Mitchell", 1971),
+        a("Tapestry", "Carole King", 1971), a("The Miseducation of Lauryn Hill", "Lauryn Hill", 1998),
+        a("Illmatic", "Nas", 1994), a("To Pimp a Butterfly", "Kendrick Lamar", 2015),
+        a("good kid, m.A.A.d city", "Kendrick Lamar", 2012), a("My Beautiful Dark Twisted Fantasy", "Kanye West", 2010),
+        a("Lemonade", "Beyoncé", 2016), a("21", "Adele", 2011),
+        a("1989", "Taylor Swift", 2014), a("Folklore", "Taylor Swift", 2020),
+        a("Random Access Memories", "Daft Punk", 2013), a("Discovery", "Daft Punk", 2001),
+        a("The Velvet Underground & Nico", "The Velvet Underground", 1967), a("Are You Experienced", "The Jimi Hendrix Experience", 1967),
+        a("Exile on Main St.", "The Rolling Stones", 1972), a("The Rise and Fall of Ziggy Stardust", "David Bowie", 1972),
+        a("Graceland", "Paul Simon", 1986), a("Doolittle", "Pixies", 1989),
+        a("In Rainbows", "Radiohead", 2007), a("Funeral", "Arcade Fire", 2004),
+        a("Is This It", "The Strokes", 2001), a("Back to Black", "Amy Winehouse", 2006),
+    )
+}
+
+/** 50 well-known video games (title, release year). */
+object SampleGames {
+    private fun g(title: String, year: Int) = SampleItem(title, year)
+
+    val all: List<SampleItem> = listOf(
+        g("The Legend of Zelda: Breath of the Wild", 2017), g("The Legend of Zelda: Tears of the Kingdom", 2023),
+        g("The Legend of Zelda: Ocarina of Time", 1998), g("Super Mario Odyssey", 2017),
+        g("Super Mario 64", 1996), g("Super Mario Bros. Wonder", 2023),
+        g("Mario Kart 8 Deluxe", 2017), g("Super Smash Bros. Ultimate", 2018),
+        g("Animal Crossing: New Horizons", 2020), g("Metroid Prime", 2002),
+        g("The Witcher 3: Wild Hunt", 2015), g("Elden Ring", 2022),
+        g("Dark Souls", 2011), g("Bloodborne", 2015),
+        g("Sekiro: Shadows Die Twice", 2019), g("Red Dead Redemption 2", 2018),
+        g("Grand Theft Auto V", 2013), g("The Last of Us", 2013),
+        g("The Last of Us Part II", 2020), g("God of War", 2018),
+        g("Uncharted 2: Among Thieves", 2009), g("Horizon Zero Dawn", 2017),
+        g("Ghost of Tsushima", 2020), g("Marvel's Spider-Man", 2018),
+        g("Halo: Combat Evolved", 2001), g("Halo 3", 2007),
+        g("Gears of War", 2006), g("Forza Horizon 5", 2021),
+        g("Minecraft", 2011), g("Portal 2", 2011),
+        g("Half-Life 2", 2004), g("BioShock", 2007),
+        g("Mass Effect 2", 2010), g("The Elder Scrolls V: Skyrim", 2011),
+        g("Fallout: New Vegas", 2010), g("Baldur's Gate 3", 2023),
+        g("Hades", 2020), g("Hollow Knight", 2017),
+        g("Celeste", 2018), g("Stardew Valley", 2016),
+        g("Undertale", 2015), g("Cyberpunk 2077", 2020),
+        g("Final Fantasy VII", 1997), g("Final Fantasy VII Remake", 2020),
+        g("Persona 5", 2016), g("Chrono Trigger", 1995),
+        g("Metal Gear Solid", 1998), g("Resident Evil 4", 2005),
+        g("Street Fighter II", 1991), g("Tetris Effect", 2018),
+    )
+}
 
 /** 100 widely read books (title, author, first published). */
 object SampleBooks {

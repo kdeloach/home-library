@@ -21,11 +21,14 @@ class SampleMoviesTest {
 
     @Test
     fun otherSets_haveUniqueTitlesAndKinds() {
-        for (set in listOf(SampleSet.Books, SampleSet.Household, SampleSet.ComputerParts)) {
+        for (set in listOf(SampleSet.Books, SampleSet.Music, SampleSet.Games, SampleSet.Household, SampleSet.ComputerParts)) {
             assertTrue(set.items.size >= 40)
             assertEquals(set.items.size, set.items.map { it.title }.toSet().size)
         }
         assertTrue(SampleSet.Books.items.all { it.author != null && it.year != null })
+        assertTrue(SampleSet.Music.items.all { it.author != null && it.year != null })
+        assertTrue(SampleSet.Games.items.all { it.year != null })
+        assertEquals(SampleSet.entries.size, SampleSet.entries.map { it.code }.toSet().size)
         assertTrue(SampleSet.Household.items.all { it.subTag != null })
         assertTrue(SampleSet.ComputerParts.items.all { it.subTag != null })
     }
