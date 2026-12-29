@@ -60,6 +60,7 @@ import com.kdeloach.homelibrary.ui.ScanTarget
 import kotlinx.coroutines.flow.flowOf
 import com.kdeloach.homelibrary.ui.SettingsContent
 import com.kdeloach.homelibrary.ui.SubTagsContent
+import com.kdeloach.homelibrary.ui.BulkActions
 import com.kdeloach.homelibrary.ui.TagDetailContent
 import com.kdeloach.homelibrary.ui.NEW_TAG_ID
 import com.kdeloach.homelibrary.ui.TagEditSheet
@@ -127,6 +128,13 @@ private fun App(viewModel: LibraryViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val tags by viewModel.tags.collectAsStateWithLifecycle()
+    // Bulk mode (long press on an item in any item list) does these.
+    val bulkActions = BulkActions(
+        tags = tags,
+        setTag = viewModel::setTagOnItems,
+        createTag = { name, parentId, onReady -> viewModel.createTag(name, parentId, onReady) },
+        delete = { doomed -> doomed.forEach(viewModel::delete) },
+    )
     // A tag page's up arrow: to its parent tag (reusing that page if it's already in the trail),
     // or to the Tags tab from a top-level tag.
     fun tagUp(id: Long) {
@@ -447,7 +455,7 @@ private fun App(viewModel: LibraryViewModel) {
             top.startsWith(TAG) -> {
                 val id = top.removePrefix(TAG).toLong()
                 TagRoute(
-                    viewModel, id, tags,
+                    viewModel, id, tags, bulkActions,
                     onBack = { tagUp(id) },
                     onItemClick = { push("$ITEM${it.id}") },
                     onOpenTag = { push("$TAG${it.id}") },
@@ -533,7 +541,7 @@ private fun App(viewModel: LibraryViewModel) {
                         onItemClick = { push("$ITEM${it.id}") },
                         modifier = modifier,
                         onItemShown = viewModel::ensureArtwork,
-                        onDeleteItem = viewModel::delete,
+                        bulk = bulkActions,
                     )
                 }
             }
@@ -546,6 +554,7 @@ private fun TagRoute(
     viewModel: LibraryViewModel,
     id: Long,
     allTags: List<TagWithCount>,
+    bulk: BulkActions,
     onBack: () -> Unit,
     onItemClick: (Item) -> Unit,
     onOpenTag: (Tag) -> Unit,
@@ -609,6 +618,13 @@ private fun TagRoute(
             ancestors = TagTree(allTags.map { it.tag }).ancestors(shown),
             listView = settings.tagListView,
             onListViewChange = viewModel::setTagListView,
+            bulk = bulk,
+            // The page lists the sub-tags' items too, so take those tags off as well.
+            onRemoveFromTag = { itemIds ->
+                val tree = TagTree(allTags.map { it.tag })
+                val tagIds = allTags.map { it.tag }.filter { it.id == id || tree.isUnder(it, id) }.map { it.id }.toSet()
+                viewModel.removeTagsFromItems(itemIds, tagIds)
+            },
         )
     }
 }

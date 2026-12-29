@@ -9,9 +9,6 @@ import androidx.compose.foundation.background
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.remember
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +33,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,22 +78,11 @@ fun LibraryContent(
     onItemClick: (Item) -> Unit,
     modifier: Modifier = Modifier,
     onItemShown: (Item) -> Unit = {},
-    onDeleteItem: (Item) -> Unit = {},
+    /** What bulk mode (a long press on an item) can do; null turns it off (previews). */
+    bulk: BulkActions? = null,
 ) {
     val query = rememberTextFieldState()
-    // Long-pressing an item opens its menu; Delete asks first.
-    var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val onDeleteRequest: (Item) -> Unit = { deletingId = it.id }
-    items.firstOrNull { it.id == deletingId }?.let { doomed ->
-        RemoveItemDialog(
-            doomed,
-            onConfirm = {
-                deletingId = null
-                onDeleteItem(doomed)
-            },
-            onDismiss = { deletingId = null },
-        )
-    }
+    val selection = rememberItemSelection()
     var sortKey by rememberSaveable { mutableStateOf(SortKey.Added) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     val queryText = query.text.toString()
@@ -103,12 +90,16 @@ fun LibraryContent(
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp),
-            ) {
-                Text(category.label, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, contentDescription = "Settings") }
+            if (selection.active && bulk != null) {
+                BulkTopBar(selection, all = items, shown = shown, actions = bulk)
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp),
+                ) {
+                    Text(category.label, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                    IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, contentDescription = "Settings") }
+                }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -158,22 +149,24 @@ fun LibraryContent(
                     },
                     onClick = onItemClick,
                     onShown = onItemShown,
-                    onDelete = onDeleteRequest,
+                    selection = selection.takeIf { bulk != null },
                 )
                 else -> LibraryShelf(
                     aspect = tileAspect(category),
                     items = shown,
                     onClick = onItemClick,
                     onShown = onItemShown,
-                    onDelete = onDeleteRequest,
+                    selection = selection.takeIf { bulk != null },
                 )
             }
         }
 
-        AddButton(
-            onClick = onAddClick,
-            modifier = Modifier.align(Alignment.BottomEnd),
-        )
+        if (!selection.active) {
+            AddButton(
+                onClick = onAddClick,
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
+        }
     }
 }
 
@@ -201,40 +194,13 @@ private fun EmptyMessage(text: String) {
 /** Room at the bottom so the + button doesn't cover the last row. */
 private val FabClearance = 88.dp
 
-/**
- * Wraps an item's tile or row: a tap opens it, a long press opens its menu
- * (Delete). [content] gets the modifier that handles the presses.
- */
-@Composable
-private fun ItemMenuBox(
-    item: Item,
-    onClick: (Item) -> Unit,
-    onDelete: (Item) -> Unit,
-    content: @Composable (press: Modifier) -> Unit,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    Box {
-        content(Modifier.combinedClickable(onClick = { onClick(item) }, onLongClick = { menuOpen = true }))
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            DropdownMenuItem(
-                text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                leadingIcon = { Icon(AppIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                onClick = {
-                    menuOpen = false
-                    onDelete(item)
-                },
-            )
-        }
-    }
-}
-
 @Composable
 private fun LibraryShelf(
     aspect: Float,
     items: List<Item>,
     onClick: (Item) -> Unit,
     onShown: (Item) -> Unit,
-    onDelete: (Item) -> Unit,
+    selection: ItemSelection?,
 ) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 104.dp),
@@ -245,14 +211,15 @@ private fun LibraryShelf(
     ) {
         items(items, key = { it.id }) { item ->
             FetchArtworkWhenShown(item, onShown)
-            ItemMenuBox(item, onClick, onDelete) { press ->
+            SelectableCover(if (selection?.active == true) item.id in selection.ids else null) { picked ->
                 Cover(
                     item = item,
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(aspect)
                         .shadow(4.dp, RoundedCornerShape(4.dp))
-                        .then(press),
+                        .then(picked)
+                        .then(selection?.pressModifier(item, onClick) ?: Modifier.clickable { onClick(item) }),
                 )
             }
         }
@@ -267,7 +234,7 @@ private fun LibraryTable(
     onSort: (SortKey) -> Unit,
     onClick: (Item) -> Unit,
     onShown: (Item) -> Unit,
-    onDelete: (Item) -> Unit,
+    selection: ItemSelection?,
 ) {
     LazyColumn(
         contentPadding = PaddingValues(bottom = FabClearance),
@@ -278,7 +245,7 @@ private fun LibraryTable(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
-                Spacer(Modifier.width(48.dp))
+                Spacer(Modifier.width(if (selection?.active == true) 92.dp else 48.dp))
                 HeaderCell("Title", SortKey.Title, sortKey, ascending, onSort, Modifier.weight(1f))
                 HeaderCell("Year", SortKey.Year, sortKey, ascending, onSort, Modifier.width(56.dp))
                 HeaderCell("Added", SortKey.Added, sortKey, ascending, onSort, Modifier.width(72.dp), TextAlign.End)
@@ -287,7 +254,11 @@ private fun LibraryTable(
         }
         items(items, key = { it.id }) { item ->
             FetchArtworkWhenShown(item, onShown)
-            ItemMenuBox(item, onClick, onDelete) { press -> TableRow(item, press) }
+            TableRow(
+                item,
+                selection?.pressModifier(item, onClick) ?: Modifier.clickable { onClick(item) },
+                selected = if (selection?.active == true) item.id in selection.ids else null,
+            )
         }
     }
 }
@@ -312,17 +283,22 @@ internal fun ViewToggle(listView: Boolean, onListViewChange: (Boolean) -> Unit, 
     }
 }
 
-/** One item as a table row: cover, title and author, year, day added. [inset] is the side padding. */
+/** One item as a table row: cover, title and author, year, day added. [inset] is the side padding; [selected] non-null adds a checkbox (bulk mode). */
 @Composable
-internal fun TableRow(item: Item, press: Modifier, inset: Dp = 16.dp) {
+internal fun TableRow(item: Item, press: Modifier, inset: Dp = 16.dp, selected: Boolean? = null) {
     Column {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
+                .background(if (selected == true) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f) else Color.Transparent)
                 .then(press)
                 .padding(horizontal = inset, vertical = 8.dp),
         ) {
+            // In bulk mode: whether this row is picked (the row's press picks it).
+            if (selected != null) {
+                Checkbox(checked = selected, onCheckedChange = null, modifier = Modifier.padding(end = 20.dp))
+            }
             Cover(item, Modifier.size(width = 36.dp, height = 50.dp), placeholder = "")
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {

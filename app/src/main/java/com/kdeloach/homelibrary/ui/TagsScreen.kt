@@ -261,7 +261,12 @@ fun TagDetailContent(
     /** Items as a list (table rows) instead of a grid of covers; its own setting, apart from the library tabs'. */
     listView: Boolean = false,
     onListViewChange: (Boolean) -> Unit = {},
+    /** What bulk mode (a long press on an item) can do; null turns it off (previews). */
+    bulk: BulkActions? = null,
+    /** Bulk mode: takes this tag (and its sub-tags) off the picked items. */
+    onRemoveFromTag: (itemIds: Set<Long>) -> Unit = {},
 ) {
+    val selection = rememberItemSelection()
     var renaming by rememberSaveable { mutableStateOf(false) }
     var renameError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -273,7 +278,13 @@ fun TagDetailContent(
     SaveWhenEdited(notes, onNotesChange)
 
     Column(modifier = modifier.fillMaxSize()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
+        if (selection.active && bulk != null) {
+            BulkTopBar(
+                selection, all = items, shown = items, actions = bulk,
+                removeFromLabel = tag.name,
+                onRemoveFromTag = onRemoveFromTag,
+            )
+        } else Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
             IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
             Text(
                 tag.name,
@@ -394,18 +405,29 @@ fun TagDetailContent(
             if (listView) {
                 items(items, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { item ->
                     FetchArtworkWhenShown(item, onItemShown)
-                    TableRow(item, Modifier.clickable { onItemClick(item) }, inset = 0.dp)
+                    TableRow(
+                        item,
+                        selection.takeIf { bulk != null }?.pressModifier(item, onItemClick) ?: Modifier.clickable { onItemClick(item) },
+                        inset = 0.dp,
+                        selected = if (selection.active) item.id in selection.ids else null,
+                    )
                 }
             } else {
                 items(items, key = { it.id }) { item ->
                     FetchArtworkWhenShown(item, onItemShown)
-                    Cover(
-                        item = item,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(COVER_ASPECT)
-                            .clickable { onItemClick(item) },
-                    )
+                    SelectableCover(if (selection.active) item.id in selection.ids else null) { picked ->
+                        Cover(
+                            item = item,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(COVER_ASPECT)
+                                .then(picked)
+                                .then(
+                                    selection.takeIf { bulk != null }?.pressModifier(item, onItemClick)
+                                        ?: Modifier.clickable { onItemClick(item) },
+                                ),
+                        )
+                    }
                 }
             }
         }

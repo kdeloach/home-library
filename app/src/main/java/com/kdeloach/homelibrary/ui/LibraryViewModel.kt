@@ -299,6 +299,34 @@ class LibraryViewModel(
         }
     }
 
+    /** Bulk mode: adds tag [tagId] to (or removes it from) every item in [itemIds]. */
+    fun setTagOnItems(itemIds: Set<Long>, tagId: Long, on: Boolean) {
+        viewModelScope.launch {
+            itemIds.forEach { itemId ->
+                try {
+                    if (on) tagDao.addLink(itemId, tagId) else tagDao.removeLink(itemId, tagId)
+                } catch (e: Exception) {
+                    DebugLog.e("Couldn't change tag $tagId on item $itemId", e)
+                }
+                syncKind(itemId)
+            }
+        }
+    }
+
+    /** Bulk mode on a tag page: takes [tagIds] (the tag and its sub-tags) off every item in [itemIds]. */
+    fun removeTagsFromItems(itemIds: Set<Long>, tagIds: Set<Long>) {
+        viewModelScope.launch {
+            itemIds.forEach { itemId ->
+                try {
+                    tagIds.forEach { tagDao.removeLink(itemId, it) }
+                } catch (e: Exception) {
+                    DebugLog.e("Couldn't untag item $itemId", e)
+                }
+                syncKind(itemId)
+            }
+        }
+    }
+
     /**
      * Saves the Edit item screen: item [itemId]'s [title] (ignored if blank) and its tags,
      * which become exactly [tagIds]. [onDone] runs once it's saved.
