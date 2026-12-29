@@ -618,6 +618,8 @@ private fun App(viewModel: LibraryViewModel) {
                             modifier = modifier,
                             onItemShown = viewModel::ensureArtwork,
                             bulk = bulkActions,
+                            listView = settings.tagListView,
+                            onListViewChange = viewModel::setTagListView,
                         )
                     }
                 }

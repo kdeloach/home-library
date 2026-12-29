@@ -201,15 +201,26 @@ fun BinDetailContent(
     onItemShown: (Item) -> Unit = {},
     /** What bulk mode can do; null turns it off (previews). */
     bulk: BulkActions? = null,
+    /** Items as table rows instead of covers (the same setting as tag pages). */
+    listView: Boolean = false,
+    onListViewChange: (Boolean) -> Unit = {},
 ) {
     var renaming by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     val selection = rememberItemSelection()
+    val query = rememberTextFieldState()
+    var sortKey by rememberSaveable { mutableStateOf(SortKey.Added) }
+    var ascending by rememberSaveable { mutableStateOf(false) }
+    val queryText = query.text.toString()
+    val shown = filterAndSort(items, queryText, sortKey, ascending)
+    // The Year column only when something in the bin has a year.
+    val showYear = items.any { it.year != null }
+    val picking = selection.takeIf { bulk != null }
 
     Column(modifier = modifier.fillMaxSize()) {
         if (selection.active && bulk != null) {
-            BulkTopBar(selection, all = items, shown = items, actions = bulk)
+            BulkTopBar(selection, all = items, shown = shown, actions = bulk)
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
                 IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
@@ -240,7 +251,7 @@ fun BinDetailContent(
             columns = GridCells.Adaptive(minSize = 104.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (listView) 0.dp else 12.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -249,34 +260,80 @@ fun BinDetailContent(
                         BinIcon(56.dp)
                         Spacer(Modifier.width(16.dp))
                         Text(
-                            listOfNotNull(bin.code.takeIf { bin.name != null }, itemCountLabel(items.size)).joinToString(" · "),
+                            bin.code.takeIf { bin.name != null } ?: "Scanned code",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    SectionLabel(itemCountLabel(items.size).replaceFirstChar { it.uppercase() })
                     if (items.isEmpty()) {
                         Text(
                             "Nothing in this bin yet. In any list, long-press items, then choose ⋮ › Move to bin.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 16.dp),
+                            modifier = Modifier.padding(top = 8.dp),
                         )
+                    } else {
+                        ItemSearchBar(
+                            query = query,
+                            placeholder = "Search ${bin.label}",
+                            listView = listView,
+                            onListViewChange = onListViewChange,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        if (shown.isEmpty()) {
+                            Text(
+                                "Nothing matches “${queryText.trim()}”.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        } else if (listView) {
+                            Box(Modifier.padding(top = 8.dp)) {
+                                ItemTableHeader(
+                                    sortKey, ascending,
+                                    onSort = { key ->
+                                        if (key == sortKey) {
+                                            ascending = !ascending
+                                        } else {
+                                            sortKey = key
+                                            ascending = key == SortKey.Title
+                                        }
+                                    },
+                                    showYear = showYear,
+                                    selecting = selection.active,
+                                    inset = 0.dp,
+                                )
+                            }
+                        }
                     }
                 }
             }
-            items(items, key = { it.id }) { item ->
-                FetchArtworkWhenShown(item, onItemShown)
-                val picking = selection.takeIf { bulk != null }
-                SelectableCover(if (picking?.active == true) item.id in picking.ids else null) { picked ->
-                    Cover(
-                        item = item,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(COVER_ASPECT)
-                            .shadow(4.dp, RoundedCornerShape(4.dp))
-                            .then(picked)
-                            .then(picking?.pressModifier(item, onItemClick) ?: Modifier.clickable { onItemClick(item) }),
+            if (listView) {
+                items(shown, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { item ->
+                    FetchArtworkWhenShown(item, onItemShown)
+                    TableRow(
+                        item,
+                        picking?.pressModifier(item, onItemClick) ?: Modifier.clickable { onItemClick(item) },
+                        inset = 0.dp,
+                        selected = if (selection.active) item.id in selection.ids else null,
+                        showYear = showYear,
                     )
+                }
+            } else {
+                items(shown, key = { it.id }) { item ->
+                    FetchArtworkWhenShown(item, onItemShown)
+                    SelectableCover(if (picking?.active == true) item.id in picking.ids else null) { picked ->
+                        Cover(
+                            item = item,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(COVER_ASPECT)
+                                .shadow(4.dp, RoundedCornerShape(4.dp))
+                                .then(picked)
+                                .then(picking?.pressModifier(item, onItemClick) ?: Modifier.clickable { onItemClick(item) }),
+                        )
+                    }
                 }
             }
         }

@@ -407,10 +407,7 @@ fun TagDetailContent(
                             .fillMaxWidth()
                             .padding(top = 8.dp),
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { SectionLabel(itemCountLabel(items.size).replaceFirstChar { it.uppercase() }) }
-                        if (items.isNotEmpty()) ViewToggle(listView, onListViewChange, Modifier.padding(top = 12.dp))
-                    }
+                    SectionLabel(itemCountLabel(items.size).replaceFirstChar { it.uppercase() })
                     if (items.isEmpty()) {
                         Text(
                             "Nothing tagged yet. Add this tag from an item, or while scanning.",
@@ -419,24 +416,12 @@ fun TagDetailContent(
                             modifier = Modifier.padding(top = 8.dp),
                         )
                     } else {
-                        TextField(
-                            state = query,
-                            placeholder = { Text("Search ${tag.name}") },
-                            leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
-                            trailingIcon = if (queryText.isNotEmpty()) {
-                                { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
-                            } else {
-                                null
-                            },
-                            lineLimits = TextFieldLineLimits.SingleLine,
-                            shape = RoundedCornerShape(28.dp),
-                            colors = TextFieldDefaults.colors(
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp),
+                        ItemSearchBar(
+                            query = query,
+                            placeholder = "Search ${tag.name}",
+                            listView = listView,
+                            onListViewChange = onListViewChange,
+                            modifier = Modifier.padding(top = 8.dp),
                         )
                         if (shown.isEmpty()) {
                             Text(

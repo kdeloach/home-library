@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -99,30 +100,14 @@ fun LibraryContent(
             if (selection.active && bulk != null) {
                 BulkTopBar(selection, all = items, shown = shown, actions = bulk)
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            ItemSearchBar(
+                query = query,
+                placeholder = if (category == Category.Misc) "Search other items" else "Search ${category.label.lowercase()}",
+                listView = listView,
+                onListViewChange = onListViewChange,
+                leadingIcon = { MenuButton(onOpenMenu) },
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-            ) {
-                TextField(
-                    state = query,
-                    placeholder = { Text(if (category == Category.Misc) "Search other items" else "Search ${category.label.lowercase()}") },
-                    leadingIcon = { MenuButton(onOpenMenu) },
-                    trailingIcon = if (queryText.isNotEmpty()) {
-                        { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
-                    } else {
-                        null
-                    },
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    shape = RoundedCornerShape(28.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                ViewToggle(listView, onListViewChange)
-            }
+            )
             // Which kind of item the Library shows.
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -180,6 +165,43 @@ fun LibraryContent(
                 modifier = Modifier.align(Alignment.BottomEnd),
             )
         }
+    }
+}
+
+/**
+ * The search box with the Shelf/List switch beside it, over every list of items
+ * (library tabs, tag pages, bin pages).
+ */
+@Composable
+internal fun ItemSearchBar(
+    query: TextFieldState,
+    placeholder: String,
+    listView: Boolean,
+    onListViewChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: @Composable () -> Unit = { Icon(AppIcons.Search, contentDescription = null) },
+) {
+    val queryText = query.text.toString()
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        TextField(
+            state = query,
+            placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = leadingIcon,
+            trailingIcon = if (queryText.isNotEmpty()) {
+                { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
+            } else {
+                null
+            },
+            lineLimits = TextFieldLineLimits.SingleLine,
+            shape = RoundedCornerShape(28.dp),
+            colors = TextFieldDefaults.colors(
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        ViewToggle(listView, onListViewChange)
     }
 }
 
