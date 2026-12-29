@@ -210,7 +210,7 @@ fun BinDetailContent(
     var menuOpen by remember { mutableStateOf(false) }
     val selection = rememberItemSelection()
     val query = rememberTextFieldState()
-    var sortKey by rememberSaveable { mutableStateOf(SortKey.Added) }
+    var sortKey by rememberSaveable { mutableStateOf(SortKey.Binned) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     val queryText = query.text.toString()
     val shown = filterAndSort(items, queryText, sortKey, ascending)
@@ -300,6 +300,7 @@ fun BinDetailContent(
                                             ascending = key == SortKey.Title
                                         }
                                     },
+                                    dateKey = SortKey.Binned,
                                     showYear = showYear,
                                     selecting = selection.active,
                                     inset = 0.dp,
@@ -317,6 +318,7 @@ fun BinDetailContent(
                         picking?.pressModifier(item, onItemClick) ?: Modifier.clickable { onItemClick(item) },
                         inset = 0.dp,
                         selected = if (selection.active) item.id in selection.ids else null,
+                        date = item.binnedAt ?: item.addedAt,
                         showYear = showYear,
                     )
                 }

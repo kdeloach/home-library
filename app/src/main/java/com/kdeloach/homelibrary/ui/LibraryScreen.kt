@@ -299,7 +299,7 @@ private fun LibraryTable(
 
 /**
  * The sortable column headings over item table rows: Title, Year (if [showYear]) and the
- * date column, Added or (on a tag page, [dateKey] = Tagged) Tagged.
+ * date column: Scanned, or Tagged on a tag page and Binned on a bin page ([dateKey]).
  */
 @Composable
 internal fun ItemTableHeader(
@@ -320,7 +320,11 @@ internal fun ItemTableHeader(
             HeaderCell("Title", SortKey.Title, sortKey, ascending, onSort, Modifier.weight(1f))
             if (showYear) HeaderCell("Year", SortKey.Year, sortKey, ascending, onSort, Modifier.width(56.dp))
             HeaderCell(
-                if (dateKey == SortKey.Tagged) "Tagged" else "Added",
+                when (dateKey) {
+                    SortKey.Tagged -> "Tagged"
+                    SortKey.Binned -> "Binned"
+                    else -> "Scanned"
+                },
                 dateKey, sortKey, ascending, onSort, Modifier.width(72.dp), TextAlign.End,
             )
         }

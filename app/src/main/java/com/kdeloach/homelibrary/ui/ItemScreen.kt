@@ -191,7 +191,7 @@ fun ItemContent(
                         }
                     }
                     Text(
-                        "Added ${formatAddedDay(item.addedAt)}",
+                        "Scanned ${formatAddedDay(item.addedAt)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

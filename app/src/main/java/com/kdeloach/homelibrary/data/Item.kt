@@ -57,6 +57,8 @@ data class Item(
     val platforms: String? = null,
     /** The [Bin] (box or shelf) the item is in, if any; an item is in at most one. */
     val binId: Long? = null,
+    /** When the item was put in its bin (ms); null when it's in none. */
+    val binnedAt: Long? = null,
 )
 
 /** Catalog details beyond title and year, from TMDB, Open Library, Google Books, MusicBrainz or RAWG. */

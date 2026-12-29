@@ -2,7 +2,8 @@ package com.kdeloach.homelibrary.ui
 
 import com.kdeloach.homelibrary.data.Item
 
-enum class SortKey { Title, Year, Added, Tagged }
+/** Table columns; Added is shown as "Scanned" (when the item was added to the library). */
+enum class SortKey { Title, Year, Added, Tagged, Binned }
 
 /**
  * Items matching [query] (title, author, director, cast, genres, publisher,
@@ -35,6 +36,7 @@ fun filterAndSort(
         SortKey.Year -> compareBy<Item>({ it.year == null }, { it.year })
         SortKey.Added -> compareBy<Item>({ it.addedAt }, { it.id })
         SortKey.Tagged -> compareBy<Item>({ taggedAt[it.id] ?: it.addedAt }, { it.id })
+        SortKey.Binned -> compareBy<Item>({ it.binnedAt ?: it.addedAt }, { it.id })
     }
     return matching.sortedWith(if (ascending) comparator else comparator.reversed())
 }

@@ -158,10 +158,17 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
         bins.value = bins.value.filterNot { it.id == id }
     }
     override suspend fun clearBin(binId: Long) {
-        itemDao.items.value = itemDao.items.value.map { if (it.binId == binId) it.copy(binId = null) else it }
+        itemDao.items.value = itemDao.items.value.map { if (it.binId == binId) it.copy(binId = null, binnedAt = null) else it }
     }
     override suspend fun setItemsBin(itemIds: List<Long>, binId: Long?) {
-        itemDao.items.value = itemDao.items.value.map { if (it.id in itemIds) it.copy(binId = binId) else it }
+        itemDao.items.value = itemDao.items.value.map {
+            when {
+                it.id !in itemIds -> it
+                binId == null -> it.copy(binId = null, binnedAt = null)
+                it.binId == binId -> it
+                else -> it.copy(binId = binId, binnedAt = 2_000L)
+            }
+        }
     }
     override fun observeItemsInBin(binId: Long): Flow<List<Item>> = itemDao.items.map { items -> items.filter { it.binId == binId } }
 }
@@ -971,6 +978,7 @@ class LibraryViewModelTest {
         val itemId = dao.items.value.single().id
         viewModel.moveItemsToBin(setOf(itemId), bin.id)
         assertEquals(bin.id, dao.items.value.single().binId)
+        assertEquals(2_000L, dao.items.value.single().binnedAt)
         assertEquals(1, tagDao.bins.value.size)
         viewModel.addBin(ScanResult.Success("BIN-2", "QR code", "Text")) { id, _ -> results += id to null }
         val other = tagDao.bins.value.single { it.code == "BIN-2" }

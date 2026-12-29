@@ -176,7 +176,7 @@ private fun ScannedItem(
                 listOfNotNull(
                     item.barcode,
                     item.barcodeFormat,
-                    if (status.isNew) null else "Added ${formatAddedDay(item.addedAt)}",
+                    if (status.isNew) null else "Scanned ${formatAddedDay(item.addedAt)}",
                 ).filter { it.isNotBlank() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -11,7 +11,7 @@ import androidx.sqlite.execSQL
 
 // A schema change with no migration wipes the database. From version 10 on,
 // changes come with a migration so the library is kept.
-@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 17, exportSchema = false)
+@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 18, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
     abstract fun tagDao(): TagDao
@@ -21,7 +21,7 @@ abstract class AppDatabase : RoomDatabase() {
             Room.databaseBuilder<AppDatabase>(context.applicationContext, "home-library.db")
                 // Use the platform's SQLite rather than bundling a copy.
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
+                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
 
@@ -44,6 +44,14 @@ abstract class AppDatabase : RoomDatabase() {
         private val MIGRATION_12_13 = object : Migration(12, 13) {
             override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL("ALTER TABLE tags ADD COLUMN lastViewedAt INTEGER")
+            }
+        }
+
+        /** Items remember when they were put in their bin ([Item.binnedAt]); those already in one take their addedAt. */
+        private val MIGRATION_17_18 = object : Migration(17, 18) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE items ADD COLUMN binnedAt INTEGER")
+                connection.execSQL("UPDATE items SET binnedAt = addedAt WHERE binId IS NOT NULL")
             }
         }
 

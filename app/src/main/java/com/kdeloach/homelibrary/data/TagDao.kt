@@ -121,11 +121,15 @@ interface TagDao {
     suspend fun deleteBin(id: Long)
 
     /** Takes every item out of bin [binId]. */
-    @Query("UPDATE items SET binId = NULL WHERE binId = :binId")
+    @Query("UPDATE items SET binId = NULL, binnedAt = NULL WHERE binId = :binId")
     suspend fun clearBin(binId: Long)
 
-    /** Puts items [itemIds] in bin [binId] (null: in no bin). */
-    @Query("UPDATE items SET binId = :binId WHERE id IN (:itemIds)")
+    /** Puts items [itemIds] in bin [binId] (null: in no bin), noting when; items already in it keep their time. */
+    @Query(
+        "UPDATE items SET binnedAt = CASE WHEN :binId IS NULL THEN NULL WHEN binId IS :binId THEN binnedAt " +
+            "ELSE CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) END, binId = :binId " +
+            "WHERE id IN (:itemIds)",
+    )
     suspend fun setItemsBin(itemIds: List<Long>, binId: Long?)
 
     @Query("SELECT * FROM items WHERE binId = :binId ORDER BY addedAt DESC, id DESC")
