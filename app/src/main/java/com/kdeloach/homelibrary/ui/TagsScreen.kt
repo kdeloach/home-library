@@ -71,6 +71,7 @@ import com.kdeloach.homelibrary.data.RECENT_SUB_TAGS
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.recentFirst
 import com.kdeloach.homelibrary.data.TagTree
+import com.kdeloach.homelibrary.data.treeOrder
 import com.kdeloach.homelibrary.data.TagWithCount
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 import java.io.File
@@ -94,13 +95,16 @@ fun TagsListContent(
     onCancelCreate: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Tags whose sub-tags are showing (collapsed by default); kept by the caller so it lasts while tag pages are open. */
+    expanded: Set<Long> = emptySet(),
+    onToggleExpanded: (Long) -> Unit = {},
 ) {
     val query = rememberTextFieldState()
     val queryText = query.text.toString().trim()
-    // Top-level tags only; a search finds sub-tags too.
+    // The tag tree, sub-tags hidden under collapsed parents; a search lists matches at any depth.
     val tree = remember(tags) { TagTree(tags.map { it.tag }) }
     val shown = if (queryText.isEmpty()) {
-        tags.filter { tree.isTopLevel(it.tag) }
+        treeOrder(tags) { it.tag }.filter { entry -> tree.ancestors(entry.tag).all { it.id in expanded } }
     } else {
         tags.filter {
             it.tag.name.contains(queryText, ignoreCase = true) || it.tag.notes.orEmpty().contains(queryText, ignoreCase = true)
@@ -148,8 +152,19 @@ fun TagsListContent(
                 shown.isEmpty() -> CenteredMessage("No tags match “$queryText”.")
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
                     items(shown, key = { it.tag.id }) { entry ->
-                        TagRow(entry, title = tree.label(entry.tag), subTags = subTagCounts[entry.tag.id] ?: 0, onClick = { onOpen(entry.tag) })
-                        HorizontalDivider(modifier = Modifier.padding(start = 80.dp))
+                        val subTags = subTagCounts[entry.tag.id] ?: 0
+                        if (queryText.isEmpty()) {
+                            val indent = (tree.depth(entry.tag) * 24).dp
+                            TagRow(
+                                entry, title = entry.tag.name, subTags = subTags, onClick = { onOpen(entry.tag) }, indent = indent,
+                                expanded = if (subTags > 0) entry.tag.id in expanded else null,
+                                onToggleExpanded = { onToggleExpanded(entry.tag.id) },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(start = 80.dp + indent))
+                        } else {
+                            TagRow(entry, title = tree.label(entry.tag), subTags = subTags, onClick = { onOpen(entry.tag) })
+                            HorizontalDivider(modifier = Modifier.padding(start = 80.dp))
+                        }
                     }
                 }
             }
@@ -176,13 +191,22 @@ fun TagsListContent(
 }
 
 @Composable
-private fun TagRow(entry: TagWithCount, title: String, subTags: Int, onClick: () -> Unit) {
+private fun TagRow(
+    entry: TagWithCount,
+    title: String,
+    subTags: Int,
+    onClick: () -> Unit,
+    indent: Dp = 0.dp,
+    /** Non-null for a tag with sub-tags in the tree: whether they're showing (an arrow toggles them). */
+    expanded: Boolean? = null,
+    onToggleExpanded: () -> Unit = {},
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp + indent, end = if (expanded != null) 4.dp else 16.dp, top = 12.dp, bottom = 12.dp),
     ) {
         TagThumbnail(entry.tag, size = 48.dp)
         Spacer(Modifier.width(16.dp))
@@ -200,6 +224,14 @@ private fun TagRow(entry: TagWithCount, title: String, subTags: Int, onClick: ()
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (expanded != null) {
+            IconButton(onClick = onToggleExpanded) {
+                Icon(
+                    if (expanded) AppIcons.ExpandMore else AppIcons.ChevronRight,
+                    contentDescription = if (expanded) "Hide sub-tags" else "Show sub-tags",
+                )
+            }
         }
     }
 }

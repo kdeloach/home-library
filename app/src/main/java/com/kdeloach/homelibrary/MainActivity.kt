@@ -128,6 +128,8 @@ private fun App(viewModel: LibraryViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val tags by viewModel.tags.collectAsStateWithLifecycle()
+    // The Tags tab's expanded tags, kept here so they stay open while tag pages are visited.
+    var expandedTags by rememberSaveable { mutableStateOf(LongArray(0)) }
     // Bulk mode (long press on an item in any item list) does these.
     val bulkActions = BulkActions(
         tags = tags,
@@ -524,6 +526,10 @@ private fun App(viewModel: LibraryViewModel) {
                     },
                     onOpenSettings = { push(SETTINGS) },
                     modifier = modifier,
+                    expanded = expandedTags.toSet(),
+                    onToggleExpanded = { tagId ->
+                        expandedTags = if (tagId in expandedTags) expandedTags.filter { it != tagId }.toLongArray() else expandedTags + tagId
+                    },
                 )
             }
             else -> {
