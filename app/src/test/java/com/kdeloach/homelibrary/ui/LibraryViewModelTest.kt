@@ -144,9 +144,10 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
     }
     override fun observeBin(id: Long): Flow<Bin?> = bins.map { list -> list.firstOrNull { it.id == id } }
     override suspend fun getBin(id: Long): Bin? = bins.value.firstOrNull { it.id == id }
+    fun getBinNow(id: Long): Bin = bins.value.single { it.id == id }
     override suspend fun findBinByCode(code: String): Bin? = bins.value.firstOrNull { it.code == code }
     override suspend fun insertBin(bin: Bin): Long {
-        require(findBinByCode(bin.code) == null) { "duplicate bin" }
+        require(bin.code == null || findBinByCode(bin.code) == null) { "duplicate bin" }
         val id = nextBinId++
         bins.value += bin.copy(id = id)
         return id
@@ -987,6 +988,37 @@ class LibraryViewModelTest {
         viewModel.deleteBin(other.id)
         assertNull(dao.items.value.single().binId)
         assertEquals(listOf("BIN-1"), tagDao.bins.value.map { it.code })
+    }
+
+    @Test
+    fun bins_canBeAddedWithoutACode_linkedToOneLater_andRenamedTogether() {
+        scanAndSave(scan)
+        var newId: Long? = null
+        viewModel.createBin(" Attic ") { newId = it }
+        viewModel.createBin("") {}
+        val attic = tagDao.bins.value.single { it.id == newId }
+        assertNull(attic.code)
+        assertEquals("Attic", attic.label)
+        assertEquals("Unnamed bin", tagDao.bins.value.single { it.id != newId }.label)
+
+        val problems = mutableListOf<String>()
+        viewModel.setBinCode(attic.id, ScanResult.Success("BIN-9", "QR code", "Text")) { problems += it }
+        assertEquals("BIN-9", tagDao.getBinNow(attic.id).code)
+        // A scan of that code now opens it; another bin can't take it, nor can an item's barcode be used.
+        val other = tagDao.bins.value.single { it.id != attic.id }
+        viewModel.setBinCode(other.id, ScanResult.Success("BIN-9", "QR code", "Text")) { problems += it }
+        viewModel.setBinCode(other.id, scan) { problems += it }
+        assertEquals(2, problems.size)
+        assertNull(tagDao.getBinNow(other.id).code)
+        // Replacing, then removing.
+        viewModel.setBinCode(attic.id, ScanResult.Success("BIN-10", "QR code", "Text")) { problems += it }
+        assertEquals("BIN-10", tagDao.getBinNow(attic.id).code)
+        viewModel.setBinCode(attic.id, null) { problems += it }
+        assertNull(tagDao.getBinNow(attic.id).code)
+        assertEquals(2, problems.size)
+
+        viewModel.renameBins(mapOf(attic.id to "Attic 1", other.id to " Attic 2 "))
+        assertEquals(setOf("Attic 1", "Attic 2"), tagDao.bins.value.map { it.label }.toSet())
     }
 
     @Test

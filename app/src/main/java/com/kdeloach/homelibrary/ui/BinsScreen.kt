@@ -1,5 +1,11 @@
 package com.kdeloach.homelibrary.ui
 
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.combinedClickable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -61,7 +67,10 @@ import com.kdeloach.homelibrary.data.BinWithCount
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 
-/** The Bins tab: every scanned box or shelf code, with how many items are in it. The button scans a new one. */
+/**
+ * The Bins tab: every bin, with how many items are in it. + adds one by name or by scanning
+ * its code; a long press picks bins to rename together.
+ */
 @Composable
 fun BinsListContent(
     bins: List<BinWithCount>,
@@ -69,6 +78,10 @@ fun BinsListContent(
     onScanBin: () -> Unit,
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Adds a bin with no code, by name. */
+    onCreateBin: (String) -> Unit = {},
+    /** Names the picked bins (bin id to name). */
+    onRenameBins: (Map<Long, String>) -> Unit = {},
 ) {
     val query = rememberTextFieldState()
     val queryText = query.text.toString().trim()
@@ -76,66 +89,192 @@ fun BinsListContent(
         bins
     } else {
         bins.filter { entry ->
-            entry.bin.code.contains(queryText, ignoreCase = true) ||
+            entry.bin.code?.contains(queryText, ignoreCase = true) == true ||
                 entry.bin.name.orEmpty().contains(queryText, ignoreCase = true)
         }
     }
+    var picked by rememberSaveable { mutableStateOf(LongArray(0)) }
+    // Bins deleted elsewhere drop out of the selection.
+    val pickedIds = picked.toSet().intersect(bins.map { it.bin.id }.toSet())
+    val selecting = pickedIds.isNotEmpty()
+    fun toggle(id: Long) {
+        picked = (if (id in pickedIds) pickedIds - id else pickedIds + id).toLongArray()
+    }
+    var addMenu by remember { mutableStateOf(false) }
+    var naming by rememberSaveable { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = selecting) { picked = LongArray(0) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            TextField(
-                state = query,
-                placeholder = { Text("Search") },
-                leadingIcon = { MenuButton(onOpenMenu) },
-                trailingIcon = if (queryText.isNotEmpty()) {
-                    { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
-                } else {
-                    null
-                },
-                lineLimits = TextFieldLineLimits.SingleLine,
-                shape = RoundedCornerShape(28.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-            )
+            if (selecting) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .padding(4.dp),
+                ) {
+                    IconButton(onClick = { picked = LongArray(0) }) { Icon(AppIcons.Close, contentDescription = "Done") }
+                    Text(
+                        "${pickedIds.size} selected",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { renaming = true }) { Icon(AppIcons.Edit, contentDescription = "Rename") }
+                }
+            } else {
+                TextField(
+                    state = query,
+                    placeholder = { Text("Search") },
+                    leadingIcon = { MenuButton(onOpenMenu) },
+                    trailingIcon = if (queryText.isNotEmpty()) {
+                        { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
+                    } else {
+                        null
+                    },
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    shape = RoundedCornerShape(28.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                )
+            }
             when {
                 bins.isEmpty() -> BinMessage(
-                    "No bins yet. A bin is a QR code or barcode stuck on a box or shelf. " +
-                        "Tap the scan button to add one, then put items in it.",
+                    "No bins yet. A bin is a box or shelf, usually with a QR code or barcode stuck on it. " +
+                        "Tap + to add one, then put items in it.",
                 )
                 shown.isEmpty() -> BinMessage("No bins match “$queryText”.")
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
                     items(shown, key = { it.bin.id }) { entry ->
-                        BinRow(entry, onClick = { onOpen(entry.bin) })
+                        val id = entry.bin.id
+                        BinRow(
+                            entry,
+                            selected = if (selecting) id in pickedIds else null,
+                            onClick = { if (selecting) toggle(id) else onOpen(entry.bin) },
+                            onLongClick = { toggle(id) },
+                        )
                         HorizontalDivider(modifier = Modifier.padding(start = 80.dp))
                     }
                 }
             }
         }
-        FloatingActionButton(
-            onClick = onScanBin,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp),
-        ) {
-            Icon(AppIcons.QrCode, contentDescription = "Add a bin by scanning its code")
+        if (!selecting) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            ) {
+                FloatingActionButton(onClick = { addMenu = true }) {
+                    Icon(AppIcons.Add, contentDescription = "Add a bin")
+                }
+                DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("New bin") },
+                        leadingIcon = { Icon(AppIcons.Add, contentDescription = null) },
+                        onClick = {
+                            addMenu = false
+                            naming = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Scan a code") },
+                        leadingIcon = { Icon(AppIcons.QrCode, contentDescription = null) },
+                        onClick = {
+                            addMenu = false
+                            onScanBin()
+                        },
+                    )
+                }
+            }
         }
+    }
+
+    if (naming) {
+        val name = rememberTextFieldState()
+        AlertDialog(
+            onDismissRequest = { naming = false },
+            title = { Text("New bin") },
+            text = {
+                OutlinedTextField(
+                    state = name,
+                    label = { Text("Name") },
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = name.text.isNotBlank(),
+                    onClick = {
+                        naming = false
+                        onCreateBin(name.text.toString())
+                    },
+                ) { Text("Add") }
+            },
+            dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } },
+        )
+    }
+    if (renaming && selecting) {
+        val toRename = bins.map { it.bin }.filter { it.id in pickedIds }
+        RenameBinsDialog(
+            bins = toRename,
+            onSave = { names ->
+                renaming = false
+                picked = LongArray(0)
+                onRenameBins(names)
+            },
+            onDismiss = { renaming = false },
+        )
     }
 }
 
+/** A text box per bin, all saved together. */
 @Composable
-private fun BinRow(entry: BinWithCount, onClick: () -> Unit) {
+private fun RenameBinsDialog(bins: List<Bin>, onSave: (Map<Long, String>) -> Unit, onDismiss: () -> Unit) {
+    val fields = remember(bins.map { it.id }) { bins.map { it to TextFieldState(it.name.orEmpty()) } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (bins.size == 1) "Rename bin" else "Rename ${bins.size} bins") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                for ((bin, state) in fields) {
+                    OutlinedTextField(
+                        state = state,
+                        label = { Text(bin.code ?: "No code", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        placeholder = { Text("Name") },
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(fields.associate { (bin, state) -> bin.id to state.text.toString() }) }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun BinRow(entry: BinWithCount, selected: Boolean?, onClick: () -> Unit, onLongClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
+        if (selected != null) {
+            Checkbox(checked = selected, onCheckedChange = null)
+            Spacer(Modifier.width(12.dp))
+        }
         BinIcon(48.dp)
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -146,10 +285,7 @@ private fun BinRow(entry: BinWithCount, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                listOfNotNull(
-                    entry.bin.code.takeIf { entry.bin.name != null },
-                    itemCountLabel(entry.itemCount),
-                ).joinToString(" · "),
+                listOfNotNull(binCodeLine(entry.bin), itemCountLabel(entry.itemCount)).joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -157,6 +293,13 @@ private fun BinRow(entry: BinWithCount, onClick: () -> Unit) {
             )
         }
     }
+}
+
+/** The code under a bin's name: "No code", the code, or nothing when the code is already its label. */
+private fun binCodeLine(bin: Bin): String? = when {
+    bin.code == null -> "No code"
+    bin.name.isNullOrBlank() -> null
+    else -> bin.code
 }
 
 @Composable
@@ -204,6 +347,9 @@ fun BinDetailContent(
     /** Items as table rows instead of covers (the same setting as tag pages). */
     listView: Boolean = false,
     onListViewChange: (Boolean) -> Unit = {},
+    /** Scans a code to link to this bin, replacing its old one. */
+    onLinkCode: () -> Unit = {},
+    onRemoveCode: () -> Unit = {},
 ) {
     var renaming by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -236,6 +382,24 @@ fun BinDetailContent(
                     IconButton(onClick = { menuOpen = true }) { Icon(AppIcons.MoreVert, contentDescription = "More") }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
+                            text = { Text(if (bin.code == null) "Link a code" else "Change code") },
+                            leadingIcon = { Icon(AppIcons.QrCode, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onLinkCode()
+                            },
+                        )
+                        if (bin.code != null) {
+                            DropdownMenuItem(
+                                text = { Text("Remove code") },
+                                leadingIcon = { Icon(AppIcons.Close, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onRemoveCode()
+                                },
+                            )
+                        }
+                        DropdownMenuItem(
                             text = { Text("Delete bin", color = MaterialTheme.colorScheme.error) },
                             leadingIcon = { Icon(AppIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                             onClick = {
@@ -260,7 +424,7 @@ fun BinDetailContent(
                         BinIcon(56.dp)
                         Spacer(Modifier.width(16.dp))
                         Text(
-                            bin.code.takeIf { bin.name != null } ?: "Scanned code",
+                            binCodeLine(bin) ?: "Scanned code",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -349,7 +513,7 @@ fun BinDetailContent(
                 OutlinedTextField(
                     state = name,
                     label = { Text("Name") },
-                    placeholder = { Text(bin.code) },
+                    placeholder = { Text(bin.code ?: "Name") },
                     lineLimits = TextFieldLineLimits.SingleLine,
                 )
             },

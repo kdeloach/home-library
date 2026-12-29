@@ -1,5 +1,9 @@
 package com.kdeloach.homelibrary.ui
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +69,7 @@ fun ItemContent(
     onAddTag: () -> Unit,
     /** Tapping a tag (opens its page). */
     onTagClick: (Tag) -> Unit,
-    /** "Remove from this item", from a long press on a tag. */
+    /** "Untag", from a long press on a tag. */
     onRemoveTag: (Tag) -> Unit,
     /** The pencil: opens the Edit item screen (title and tags). */
     onEdit: () -> Unit,
@@ -73,10 +77,11 @@ fun ItemContent(
     onChooseArtwork: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
-    /** The bin the item is in, if any: tapping it opens the bin; [onChooseBin] moves it. */
+    /** The bin the item is in, if any: tapping it opens the bin; a long press offers Move ([onChooseBin]) and Take out. */
     bin: Bin? = null,
     onOpenBin: () -> Unit = {},
     onChooseBin: () -> Unit = {},
+    onTakeOutOfBin: () -> Unit = {},
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
@@ -213,21 +218,13 @@ fun ItemContent(
             TagChips(tags = tags, onAdd = onAddTag, onClick = onTagClick, onRemove = onRemoveTag)
 
             SectionLabel("Bin")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (bin != null) {
-                    AssistChip(
-                        onClick = onOpenBin,
-                        label = { Text(bin.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingIcon = { Icon(AppIcons.Bin, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
+            if (bin != null) {
+                BinChip(bin, onOpen = onOpenBin, onMove = onChooseBin, onTakeOut = onTakeOutOfBin)
+            } else {
                 AssistChip(
                     onClick = onChooseBin,
-                    label = { Text(if (bin == null) "Put in a bin" else "Move") },
-                    leadingIcon = {
-                        Icon(if (bin == null) AppIcons.Add else AppIcons.MoveTag, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
+                    label = { Text("Put in a bin") },
+                    leadingIcon = { Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 )
             }
 
@@ -333,5 +330,58 @@ fun SaveWhenEdited(state: TextFieldState, onChange: (String) -> Unit) {
     val current by rememberUpdatedState(onChange)
     LaunchedEffect(state) {
         snapshotFlow { state.text.toString() }.drop(1).collect { current(it) }
+    }
+}
+
+/** The item's bin: a tap opens it; a long press offers Open bin, Move to another bin… and Take out of bin. */
+@Composable
+private fun BinChip(bin: Bin, onOpen: () -> Unit, onMove: () -> Unit, onTakeOut: () -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    // Same size as the other chips, including their 48dp touch height.
+    Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.height(48.dp)) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true }),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .height(32.dp)
+                    .padding(start = 8.dp, end = 12.dp),
+            ) {
+                Icon(AppIcons.Bin, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(bin.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text("Open bin") },
+                leadingIcon = { Icon(AppIcons.Bin, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onOpen()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Move to another bin…") },
+                leadingIcon = { Icon(AppIcons.MoveTag, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onMove()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Take out of bin") },
+                leadingIcon = { Icon(AppIcons.Close, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onTakeOut()
+                },
+            )
+        }
     }
 }

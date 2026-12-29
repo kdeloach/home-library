@@ -1132,6 +1132,62 @@ class LibraryViewModel(
         }
     }
 
+    /** Adds a bin with no code, named [name]; [onCreated] gets its id. */
+    fun createBin(name: String, onCreated: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                onCreated(tagDao.insertBin(Bin(name = name.trim().ifBlank { null }, createdAt = clock())))
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't add a bin", e)
+            }
+        }
+    }
+
+    /** Names several bins at once ([names]: bin id to name; blank clears the name). */
+    fun renameBins(names: Map<Long, String>) {
+        viewModelScope.launch {
+            try {
+                for ((id, name) in names) {
+                    val bin = tagDao.getBin(id) ?: continue
+                    val newName = name.trim().ifBlank { null }
+                    if (newName != bin.name) tagDao.updateBin(bin.copy(name = newName))
+                }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't rename ${names.size} bins", e)
+            }
+        }
+    }
+
+    /**
+     * Links the scanned code to bin [id], replacing its old one (null [result] removes it).
+     * [onProblem] says why not when the code is another bin's or an item's barcode.
+     */
+    fun setBinCode(id: Long, result: ScanResult?, onProblem: (String) -> Unit) {
+        val code = when (result) {
+            null -> null
+            is ScanResult.Success -> result.rawValue
+            is ScanResult.Failure -> return onProblem(result.message)
+            ScanResult.Cancelled -> return
+        }
+        viewModelScope.launch {
+            try {
+                binLock.withLock {
+                    val bin = tagDao.getBin(id) ?: return@withLock
+                    if (code != null) {
+                        val other = tagDao.findBinByCode(code)
+                        if (other != null && other.id != id) return@withLock onProblem("That code is already on “${other.label}”.")
+                        val item = dao.findByBarcode(code)
+                        if (item != null) return@withLock onProblem("That code belongs to “${item.title ?: item.barcode}” in your library.")
+                    }
+                    tagDao.updateBin(bin.copy(code = code))
+                }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't change bin $id's code", e)
+                onProblem("Couldn't link the code: ${e.localizedMessage}")
+            }
+        }
+    }
+
     /** Names bin [id] (blank clears the name, so its code shows). */
     fun renameBin(id: Long, name: String) {
         viewModelScope.launch {

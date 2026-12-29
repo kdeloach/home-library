@@ -48,7 +48,7 @@ fun TagChips(
     addLabel: String = "Add tag",
     /** If set, a long press on a chip offers [removeLabel]. */
     onRemove: ((Tag) -> Unit)? = null,
-    removeLabel: String = "Remove from this item",
+    removeLabel: String = "Untag",
 ) {
     FlowRow(
         modifier = modifier,

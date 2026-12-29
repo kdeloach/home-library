@@ -519,6 +519,7 @@ private fun App(viewModel: LibraryViewModel) {
                             bin = itemBin,
                             onOpenBin = { itemBin?.let { push("$BIN${it.id}") } },
                             onChooseBin = { pickingBin = true },
+                            onTakeOutOfBin = { viewModel.moveItemsToBin(setOf(id), null) },
                             item = shown,
                             tags = itemTags,
                             canChooseArtwork = settings.lookupEnabledFor(shown.kind),
@@ -613,6 +614,8 @@ private fun App(viewModel: LibraryViewModel) {
                         onOpen = { push("$BIN${it.id}") },
                         onScanBin = { scanBin { push("$BIN$it") } },
                         onOpenMenu = openDrawer,
+                        onCreateBin = { name -> viewModel.createBin(name) { push("$BIN$it") } },
+                        onRenameBins = viewModel::renameBins,
                         modifier = modifier,
                     )
                 }
@@ -637,6 +640,12 @@ private fun App(viewModel: LibraryViewModel) {
                             bulk = bulkActions,
                             listView = settings.tagListView,
                             onListViewChange = viewModel::setTagListView,
+                            onLinkCode = {
+                                startBarcodeScan(context) { result ->
+                                    viewModel.setBinCode(id, result) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+                                }
+                            },
+                            onRemoveCode = { viewModel.setBinCode(id, null) {} },
                         )
                     }
                 }

@@ -114,7 +114,7 @@ private fun TagEditContent(
         }
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
         if (onOpenTag != null) ActionRow(AppIcons.Tag, "Open tag page", MaterialTheme.colorScheme.primary, onOpenTag)
-        ActionRow(AppIcons.Delete, "Remove from this item", MaterialTheme.colorScheme.error, onRemove)
+        ActionRow(AppIcons.Delete, "Untag", MaterialTheme.colorScheme.error, onRemove)
     }
 }
 

@@ -4,12 +4,15 @@ import android.content.Context
 import androidx.room3.Database
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
+import androidx.room3.migration.Migration
+import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.AndroidSQLiteDriver
+import androidx.sqlite.execSQL
 
 // Version 18 is the baseline: the migrations up to it were squashed away, so an older
 // database is wiped. Every schema change from here on needs a migration from 18 so the
 // library is kept.
-@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 18, exportSchema = false)
+@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 19, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
     abstract fun tagDao(): TagDao
@@ -19,8 +22,22 @@ abstract class AppDatabase : RoomDatabase() {
             Room.databaseBuilder<AppDatabase>(context.applicationContext, "home-library.db")
                 // Use the platform's SQLite rather than bundling a copy.
                 .setDriver(AndroidSQLiteDriver())
-                // Add migrations here (addMigrations) for any change after version 18.
+                .addMigrations(MIGRATION_18_19)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
+
+        /** Bins can be added without a code ([Bin.code] nullable): the table is rebuilt. */
+        private val MIGRATION_18_19 = object : Migration(18, 19) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE bins_new (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "code TEXT, name TEXT, createdAt INTEGER NOT NULL)",
+                )
+                connection.execSQL("INSERT INTO bins_new (id, code, name, createdAt) SELECT id, code, name, createdAt FROM bins")
+                connection.execSQL("DROP TABLE bins")
+                connection.execSQL("ALTER TABLE bins_new RENAME TO bins")
+                connection.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_bins_code ON bins (code)")
+            }
+        }
     }
 }
