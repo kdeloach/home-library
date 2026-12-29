@@ -567,6 +567,7 @@ private fun TagRoute(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val tag by remember(id) { viewModel.tag(id) }.collectAsStateWithLifecycle(initialValue = null)
     val items by remember(id) { viewModel.itemsForTag(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val taggedAt by remember(id) { viewModel.taggedAt(id) }.collectAsStateWithLifecycle(initialValue = emptyMap())
     var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val uri = cameraUri
@@ -624,6 +625,7 @@ private fun TagRoute(
             listView = settings.tagListView,
             onListViewChange = viewModel::setTagListView,
             bulk = bulk,
+            taggedAt = taggedAt,
             // The page lists the sub-tags' items too, so take those tags off as well.
             onRemoveFromTag = { itemIds -> viewModel.removeTagsFromItems(itemIds, subtreeIds()) },
             onMoveToTag = { itemIds, toTagId -> viewModel.moveItemsToTag(itemIds, subtreeIds(), toTagId) },

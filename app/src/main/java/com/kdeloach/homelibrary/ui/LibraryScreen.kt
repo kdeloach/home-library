@@ -150,6 +150,8 @@ fun LibraryContent(
                     onClick = onItemClick,
                     onShown = onItemShown,
                     selection = selection.takeIf { bulk != null },
+                    // Other things mostly have no year.
+                    showYear = category != Category.Misc,
                 )
                 else -> LibraryShelf(
                     aspect = tileAspect(category),
@@ -235,22 +237,14 @@ private fun LibraryTable(
     onClick: (Item) -> Unit,
     onShown: (Item) -> Unit,
     selection: ItemSelection?,
+    showYear: Boolean,
 ) {
     LazyColumn(
         contentPadding = PaddingValues(bottom = FabClearance),
         modifier = Modifier.fillMaxSize(),
     ) {
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                Spacer(Modifier.width(if (selection?.active == true) 92.dp else 48.dp))
-                HeaderCell("Title", SortKey.Title, sortKey, ascending, onSort, Modifier.weight(1f))
-                HeaderCell("Year", SortKey.Year, sortKey, ascending, onSort, Modifier.width(56.dp))
-                HeaderCell("Added", SortKey.Added, sortKey, ascending, onSort, Modifier.width(72.dp), TextAlign.End)
-            }
-            HorizontalDivider()
+            ItemTableHeader(sortKey, ascending, onSort, showYear = showYear, selecting = selection?.active == true)
         }
         items(items, key = { it.id }) { item ->
             FetchArtworkWhenShown(item, onShown)
@@ -258,8 +252,40 @@ private fun LibraryTable(
                 item,
                 selection?.pressModifier(item, onClick) ?: Modifier.clickable { onClick(item) },
                 selected = if (selection?.active == true) item.id in selection.ids else null,
+                showYear = showYear,
             )
         }
+    }
+}
+
+/**
+ * The sortable column headings over item table rows: Title, Year (if [showYear]) and the
+ * date column, Added or (on a tag page, [dateKey] = Tagged) Tagged.
+ */
+@Composable
+internal fun ItemTableHeader(
+    sortKey: SortKey,
+    ascending: Boolean,
+    onSort: (SortKey) -> Unit,
+    showYear: Boolean = true,
+    dateKey: SortKey = SortKey.Added,
+    selecting: Boolean = false,
+    inset: Dp = 16.dp,
+) {
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = inset, vertical = 4.dp),
+        ) {
+            Spacer(Modifier.width(if (selecting) 92.dp else 48.dp))
+            HeaderCell("Title", SortKey.Title, sortKey, ascending, onSort, Modifier.weight(1f))
+            if (showYear) HeaderCell("Year", SortKey.Year, sortKey, ascending, onSort, Modifier.width(56.dp))
+            HeaderCell(
+                if (dateKey == SortKey.Tagged) "Tagged" else "Added",
+                dateKey, sortKey, ascending, onSort, Modifier.width(72.dp), TextAlign.End,
+            )
+        }
+        HorizontalDivider()
     }
 }
 
@@ -285,7 +311,15 @@ internal fun ViewToggle(listView: Boolean, onListViewChange: (Boolean) -> Unit, 
 
 /** One item as a table row: cover, title and author, year, day added. [inset] is the side padding; [selected] non-null adds a checkbox (bulk mode). */
 @Composable
-internal fun TableRow(item: Item, press: Modifier, inset: Dp = 16.dp, selected: Boolean? = null) {
+internal fun TableRow(
+    item: Item,
+    press: Modifier,
+    inset: Dp = 16.dp,
+    selected: Boolean? = null,
+    showYear: Boolean = true,
+    /** The date column: when it was added, or on a tag page when it was tagged. */
+    date: Long = item.addedAt,
+) {
     Column {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -318,9 +352,11 @@ internal fun TableRow(item: Item, press: Modifier, inset: Dp = 16.dp, selected: 
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(item.year?.toString().orEmpty(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(56.dp))
+            if (showYear) {
+                Text(item.year?.toString().orEmpty(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(56.dp))
+            }
             Text(
-                formatAddedDay(item.addedAt),
+                formatAddedDay(date),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,

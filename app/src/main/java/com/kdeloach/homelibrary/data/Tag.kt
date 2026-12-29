@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary.data
 
+import androidx.room3.ColumnInfo
 import androidx.room3.Embedded
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
@@ -54,7 +55,15 @@ const val TAG_COLOR_COUNT = 12
     ],
     indices = [Index("tagId")],
 )
-data class ItemTag(val itemId: Long, val tagId: Long)
+data class ItemTag(
+    val itemId: Long,
+    val tagId: Long,
+    /** When the tag was put on the item (epoch ms); links from before version 14 use the item's addedAt. */
+    @ColumnInfo(defaultValue = "0") val taggedAt: Long = 0,
+)
+
+/** When item [itemId] was tagged with a tag (the latest of the tag and its sub-tags). */
+data class TaggedAt(val itemId: Long, val taggedAt: Long)
 
 data class TagWithCount(
     @Embedded val tag: Tag,

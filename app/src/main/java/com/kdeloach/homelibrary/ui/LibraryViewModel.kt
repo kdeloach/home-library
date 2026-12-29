@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -287,6 +288,10 @@ class LibraryViewModel(
     fun tag(id: Long): Flow<Tag?> = tagDao.observeTag(id)
     fun tagsForItem(itemId: Long): Flow<List<Tag>> = tagDao.observeTagsForItem(itemId)
     fun itemsForTag(tagId: Long): Flow<List<Item>> = tagDao.observeItemsForTag(tagId)
+
+    /** When each of a tag page's items was tagged, by item id. */
+    fun taggedAt(tagId: Long): Flow<Map<Long, Long>> =
+        tagDao.observeTaggedAt(tagId).map { rows -> rows.associate { it.itemId to it.taggedAt } }
 
     fun setItemNotes(itemId: Long, notes: String) = debouncedSave("item-notes-$itemId") {
         updateFresh(itemId) { it.copy(notes = notes.ifBlank { null }) }

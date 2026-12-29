@@ -60,6 +60,13 @@ interface TagDao {
     )
     fun observeItemsForTag(tagId: Long): Flow<List<Item>>
 
+    /** When each item on the tag (or its sub-tags) was tagged: the latest such link. */
+    @Query(
+        "WITH RECURSIVE tree(id) AS (SELECT :tagId UNION ALL SELECT c.id FROM tags c JOIN tree ON c.parentId = tree.id) " +
+            "SELECT itemId, MAX(taggedAt) AS taggedAt FROM item_tags WHERE tagId IN (SELECT id FROM tree) GROUP BY itemId",
+    )
+    fun observeTaggedAt(tagId: Long): Flow<List<TaggedAt>>
+
     @Insert
     suspend fun insert(tag: Tag): Long
 
@@ -76,7 +83,10 @@ interface TagDao {
     @Query("DELETE FROM tags WHERE id = :id")
     suspend fun deleteById(id: Long)
 
-    @Query("INSERT OR IGNORE INTO item_tags (itemId, tagId) VALUES (:itemId, :tagId)")
+    @Query(
+        "INSERT OR IGNORE INTO item_tags (itemId, tagId, taggedAt) " +
+            "VALUES (:itemId, :tagId, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))",
+    )
     suspend fun addLink(itemId: Long, tagId: Long)
 
     @Query("DELETE FROM item_tags WHERE itemId = :itemId AND tagId = :tagId")

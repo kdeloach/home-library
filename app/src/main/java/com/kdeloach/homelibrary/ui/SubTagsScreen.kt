@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -37,7 +40,7 @@ import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagWithCount
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 
-/** How the sub-tag table is sorted: by name (A–Z) or by item count (most first). */
+/** How the sub-tag table is sorted: by name or by item count; tapping the active heading again reverses it. */
 private enum class SubTagSort { Name, Items }
 
 /** Every direct sub-tag of [tag] as a table (name, items), with a filter. Tapping a row opens it. */
@@ -51,15 +54,29 @@ fun SubTagsContent(
 ) {
     val filter = rememberTextFieldState()
     var sort by rememberSaveable { mutableStateOf(SubTagSort.Name) }
+    var ascending by rememberSaveable { mutableStateOf(true) }
     val query = filter.text.toString().trim()
     val rows = subTags
         .filter { query.isEmpty() || it.tag.name.contains(query, ignoreCase = true) }
         .let { list ->
-            when (sort) {
-                SubTagSort.Name -> list.sortedBy { it.tag.name }
-                SubTagSort.Items -> list.sortedWith(compareByDescending<TagWithCount> { it.itemCount }.thenBy { it.tag.name })
+            val order = when (sort) {
+                SubTagSort.Name -> compareBy<TagWithCount> { it.tag.name }
+                SubTagSort.Items -> compareBy<TagWithCount> { it.itemCount }.thenBy { it.tag.name }
             }
+            list.sortedWith(if (ascending) order else order.reversed())
         }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val onSort: (SubTagSort) -> Unit = { key ->
+        if (key == sort) {
+            ascending = !ascending
+        } else {
+            sort = key
+            ascending = key == SubTagSort.Name
+        }
+        // A keyed list keeps its first row in view when rows reorder, which hid the new order: go back to the top.
+        scope.launch { listState.scrollToItem(0) }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
@@ -82,11 +99,11 @@ fun SubTagsContent(
                 .padding(horizontal = 16.dp, vertical = 4.dp),
         )
         Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            HeaderCell("Name", sort == SubTagSort.Name, Modifier.weight(1f)) { sort = SubTagSort.Name }
-            HeaderCell("Items", sort == SubTagSort.Items, Modifier.width(80.dp), TextAlign.End) { sort = SubTagSort.Items }
+            HeaderCell("Name", sort == SubTagSort.Name, ascending, Modifier.weight(1f)) { onSort(SubTagSort.Name) }
+            HeaderCell("Items", sort == SubTagSort.Items, ascending, Modifier.width(80.dp), TextAlign.End) { onSort(SubTagSort.Items) }
         }
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
             items(rows, key = { it.tag.id }) { entry ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -141,11 +158,12 @@ fun SubTagsContent(
 private fun HeaderCell(
     label: String,
     active: Boolean,
+    ascending: Boolean,
     modifier: Modifier,
     textAlign: TextAlign = TextAlign.Start,
     onClick: () -> Unit,
 ) {
-    val arrow = if (label == "Name") " ▲" else " ▼"
+    val arrow = if (ascending) " ▲" else " ▼"
     Text(
         if (active) label + arrow else label,
         style = MaterialTheme.typography.labelLarge,

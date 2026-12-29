@@ -267,8 +267,15 @@ fun TagDetailContent(
     onRemoveFromTag: (itemIds: Set<Long>) -> Unit = {},
     /** Bulk mode: moves the picked items from this tag (and its sub-tags) to another tag. */
     onMoveToTag: (itemIds: Set<Long>, toTagId: Long) -> Unit = { _, _ -> },
+    /** When each item (by id) was put on this tag or a sub-tag: the Tagged column and default order. */
+    taggedAt: Map<Long, Long> = emptyMap(),
 ) {
     val selection = rememberItemSelection()
+    val query = rememberTextFieldState()
+    var sortKey by rememberSaveable { mutableStateOf(SortKey.Tagged) }
+    var ascending by rememberSaveable { mutableStateOf(false) }
+    val queryText = query.text.toString()
+    val shown = filterAndSort(items, queryText, sortKey, ascending, taggedAt)
     var renaming by rememberSaveable { mutableStateOf(false) }
     var renameError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -282,7 +289,7 @@ fun TagDetailContent(
     Column(modifier = modifier.fillMaxSize()) {
         if (selection.active && bulk != null) {
             BulkTopBar(
-                selection, all = items, shown = items, actions = bulk,
+                selection, all = items, shown = shown, actions = bulk,
                 removeFromLabel = tag.name,
                 onRemoveFromTag = onRemoveFromTag,
                 onMoveToTag = onMoveToTag,
@@ -403,21 +410,67 @@ fun TagDetailContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp),
                         )
+                    } else {
+                        TextField(
+                            state = query,
+                            placeholder = { Text("Search ${tag.name}") },
+                            leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
+                            trailingIcon = if (queryText.isNotEmpty()) {
+                                { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
+                            } else {
+                                null
+                            },
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            shape = RoundedCornerShape(28.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                        )
+                        if (shown.isEmpty()) {
+                            Text(
+                                "Nothing matches “${queryText.trim()}”.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        } else if (listView) {
+                            Box(Modifier.padding(top = 8.dp)) {
+                                ItemTableHeader(
+                                    sortKey, ascending,
+                                    onSort = { key ->
+                                        if (key == sortKey) {
+                                            ascending = !ascending
+                                        } else {
+                                            sortKey = key
+                                            ascending = key == SortKey.Title
+                                        }
+                                    },
+                                    dateKey = SortKey.Tagged,
+                                    selecting = selection.active,
+                                    inset = 0.dp,
+                                )
+                            }
+                        }
                     }
                 }
             }
             if (listView) {
-                items(items, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { item ->
+                items(shown, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { item ->
                     FetchArtworkWhenShown(item, onItemShown)
                     TableRow(
                         item,
                         selection.takeIf { bulk != null }?.pressModifier(item, onItemClick) ?: Modifier.clickable { onItemClick(item) },
                         inset = 0.dp,
                         selected = if (selection.active) item.id in selection.ids else null,
+                        date = taggedAt[item.id] ?: item.addedAt,
                     )
                 }
             } else {
-                items(items, key = { it.id }) { item ->
+                items(shown, key = { it.id }) { item ->
                     FetchArtworkWhenShown(item, onItemShown)
                     SelectableCover(if (selection.active) item.id in selection.ids else null) { picked ->
                         Cover(

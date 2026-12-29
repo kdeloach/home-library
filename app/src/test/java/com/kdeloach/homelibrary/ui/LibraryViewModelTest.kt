@@ -11,6 +11,7 @@ import com.kdeloach.homelibrary.data.TAG_COLOR_COUNT
 import com.kdeloach.homelibrary.data.Tag
 import com.kdeloach.homelibrary.data.TagDao
 import com.kdeloach.homelibrary.data.TagWithCount
+import com.kdeloach.homelibrary.data.TaggedAt
 import com.kdeloach.homelibrary.data.UNCATEGORIZED
 import com.kdeloach.homelibrary.debug.SampleSet
 import com.kdeloach.homelibrary.metadata.ArtworkResult
@@ -101,6 +102,10 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
     override fun observeItemsForTag(tagId: Long): Flow<List<Item>> = combine(itemDao.items, tags, links) { items, tags, links ->
         val ids = subtreeIds(tagId, tags)
         items.filter { item -> links.any { it.itemId == item.id && it.tagId in ids } }
+    }
+    override fun observeTaggedAt(tagId: Long): Flow<List<TaggedAt>> = combine(tags, links) { tags, links ->
+        val ids = subtreeIds(tagId, tags)
+        links.filter { it.tagId in ids }.groupBy { it.itemId }.map { (itemId, l) -> TaggedAt(itemId, l.maxOf { it.taggedAt }) }
     }
     override suspend fun insert(tag: Tag): Long {
         require(findChild(tag.name, tag.parentId) == null) { "duplicate tag" }

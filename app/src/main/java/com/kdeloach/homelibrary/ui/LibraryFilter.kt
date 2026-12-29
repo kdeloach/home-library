@@ -2,13 +2,20 @@ package com.kdeloach.homelibrary.ui
 
 import com.kdeloach.homelibrary.data.Item
 
-enum class SortKey { Title, Year, Added }
+enum class SortKey { Title, Year, Added, Tagged }
 
 /**
  * Items matching [query] (title, author, director, cast, genres, publisher,
  * summary, notes, year or barcode), sorted by [key].
  */
-fun filterAndSort(items: List<Item>, query: String, key: SortKey, ascending: Boolean): List<Item> {
+fun filterAndSort(
+    items: List<Item>,
+    query: String,
+    key: SortKey,
+    ascending: Boolean,
+    /** For [SortKey.Tagged]: when each item (by id) was put on the tag. */
+    taggedAt: Map<Long, Long> = emptyMap(),
+): List<Item> {
     val q = query.trim().lowercase()
     val matching = if (q.isEmpty()) {
         items
@@ -27,6 +34,7 @@ fun filterAndSort(items: List<Item>, query: String, key: SortKey, ascending: Boo
         SortKey.Title -> compareBy<Item>({ it.title == null }, { it.title?.lowercase() ?: it.barcode })
         SortKey.Year -> compareBy<Item>({ it.year == null }, { it.year })
         SortKey.Added -> compareBy<Item>({ it.addedAt }, { it.id })
+        SortKey.Tagged -> compareBy<Item>({ taggedAt[it.id] ?: it.addedAt }, { it.id })
     }
     return matching.sortedWith(if (ascending) comparator else comparator.reversed())
 }
