@@ -628,7 +628,7 @@ private fun TagRoute(
             taggedAt = taggedAt,
             // The page lists the sub-tags' items too, so take those tags off as well.
             onRemoveFromTag = { itemIds -> viewModel.removeTagsFromItems(itemIds, subtreeIds()) },
-            onMoveToTag = { itemIds, toTagId -> viewModel.moveItemsToTag(itemIds, subtreeIds(), toTagId) },
+            onMoveToTag = { itemIds, toTagIds -> viewModel.moveItemsToTag(itemIds, subtreeIds(), toTagIds) },
         )
     }
 }

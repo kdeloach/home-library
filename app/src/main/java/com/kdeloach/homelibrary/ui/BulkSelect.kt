@@ -89,7 +89,7 @@ fun rememberItemSelection(): ItemSelection = rememberSaveable(saver = ItemSelect
 
 /**
  * The top bar while items are picked: ✕, "N selected", Add tags, Delete and a ⋮ menu with
- * Select all and, on a tag page, Remove from that tag ([removeFromLabel]).
+ * Select all and, on a tag page, Move to tag and Untag.
  */
 @Composable
 fun BulkBar(
@@ -99,9 +99,9 @@ fun BulkBar(
     onDelete: () -> Unit,
     onSelectAll: () -> Unit,
     modifier: Modifier = Modifier,
-    removeFromLabel: String? = null,
-    onRemoveFromTag: () -> Unit = {},
-    /** Shown on a tag page: moves the picked items from that tag to another. */
+    /** Shown on a tag page: takes that tag off the picked items. */
+    onUntag: (() -> Unit)? = null,
+    /** Shown on a tag page: moves the picked items from that tag to others. */
     onMoveToTag: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -154,13 +154,13 @@ fun BulkBar(
                         },
                     )
                 }
-                if (removeFromLabel != null) {
+                if (onUntag != null) {
                     DropdownMenuItem(
-                        text = { Text("Remove from $removeFromLabel") },
+                        text = { Text("Untag") },
                         leadingIcon = { Icon(AppIcons.LabelOff, contentDescription = null) },
                         onClick = {
                             menu = false
-                            onRemoveFromTag()
+                            onUntag()
                         },
                     )
                 }
@@ -200,17 +200,18 @@ fun BulkTopBar(
     shown: List<Item>,
     actions: BulkActions,
     modifier: Modifier = Modifier,
-    removeFromLabel: String? = null,
-    onRemoveFromTag: (Set<Long>) -> Unit = {},
+    /** On a tag page: takes that tag (and its sub-tags) off the picked items. Null hides Untag. */
+    onUntag: ((Set<Long>) -> Unit)? = null,
     /**
-     * On a tag page: takes that tag ([fromTagId]) off the picked items and puts the chosen
-     * tag on instead. Null hides Move to tag.
+     * On a tag page: takes that tag off the picked items and puts the chosen tags on instead.
+     * Null hides Move to tag.
      */
-    onMoveToTag: ((itemIds: Set<Long>, toTagId: Long) -> Unit)? = null,
-    fromTagId: Long? = null,
+    onMoveToTag: ((itemIds: Set<Long>, toTagIds: Set<Long>) -> Unit)? = null,
 ) {
     var pickingTags by rememberSaveable { mutableStateOf(false) }
     var moving by rememberSaveable { mutableStateOf(false) }
+    // Tags picked to move or copy to; nothing changes until Move or Copy is pressed.
+    var targets by remember { mutableStateOf(emptySet<Long>()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     // Tags ticked in this picker session: ticked ones were added to every picked item.
     var ticked by remember { mutableStateOf(emptySet<Long>()) }
@@ -227,26 +228,45 @@ fun BulkTopBar(
         onDelete = { confirmDelete = true },
         onSelectAll = { selection.select(shown.map { it.id }) },
         modifier = modifier,
-        removeFromLabel = removeFromLabel,
-        onRemoveFromTag = {
-            onRemoveFromTag(selection.ids)
-            selection.clear()
+        onUntag = onUntag?.let { untag ->
+            {
+                untag(selection.ids)
+                selection.clear()
+            }
         },
-        onMoveToTag = onMoveToTag?.let { { moving = true } },
+        onMoveToTag = onMoveToTag?.let {
+            {
+                targets = emptySet()
+                moving = true
+            }
+        },
     )
     if (moving && onMoveToTag != null) {
-        // Picking a tag (or creating one) moves the items there at once.
-        val moveTo: (Long) -> Unit = { toTagId ->
-            moving = false
-            onMoveToTag(selection.ids, toTagId)
-            selection.clear()
-        }
         TagPickerSheet(
-            tags = actions.tags.filter { it.tag.id != fromTagId },
-            selected = emptySet(),
-            onToggle = { tagId, on -> if (on) moveTo(tagId) },
-            onCreate = { name, parentId -> actions.createTag(name, parentId, moveTo) },
+            tags = actions.tags,
+            selected = targets,
+            onToggle = { tagId, on -> targets = if (on) targets + tagId else targets - tagId },
+            onCreate = { name, parentId -> actions.createTag(name, parentId) { targets = targets + it } },
             onDismiss = { moving = false },
+            title = "Move to",
+            doneLabel = "Move",
+            onDone = {
+                moving = false
+                if (targets.isNotEmpty()) {
+                    onMoveToTag(selection.ids, targets)
+                    selection.clear()
+                }
+            },
+            // Copy: add the tags and keep this one.
+            secondaryLabel = "Copy",
+            onSecondary = {
+                moving = false
+                if (targets.isNotEmpty()) {
+                    val ids = selection.ids
+                    targets.forEach { actions.setTag(ids, it, true) }
+                    selection.clear()
+                }
+            },
         )
     }
     if (pickingTags) {
@@ -335,6 +355,6 @@ private fun SelectionCircle(selected: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun BulkBarPreview() {
     HomeLibraryTheme {
-        BulkBar(count = 3, onClose = {}, onAddTags = {}, onDelete = {}, onSelectAll = {}, removeFromLabel = "box 3", onMoveToTag = {})
+        BulkBar(count = 3, onClose = {}, onAddTags = {}, onDelete = {}, onSelectAll = {}, onUntag = {}, onMoveToTag = {})
     }
 }

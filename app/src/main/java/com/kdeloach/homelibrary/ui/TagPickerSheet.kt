@@ -17,6 +17,8 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -45,7 +47,11 @@ import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 /**
  * Bottom sheet for choosing tags: search, tick existing tags, or create one
  * from what's typed, at the top level or under a parent ("Create under…").
- * Changes apply immediately; Done closes the sheet.
+ * Changes apply immediately; Done closes the sheet. Sub-tags are collapsed under their
+ * parent (except parents of [selected] tags) until its arrow is tapped.
+ *
+ * For a choice applied all at once (bulk Move to tag), give [onDone] ([doneLabel]) and
+ * optionally a second button ([secondaryLabel]); dismissing the sheet then cancels.
  */
 @Composable
 fun TagPickerSheet(
@@ -54,9 +60,15 @@ fun TagPickerSheet(
     onToggle: (tagId: Long, on: Boolean) -> Unit,
     onCreate: (name: String, parentId: Long?) -> Unit,
     onDismiss: () -> Unit,
+    title: String = "Tags",
+    doneLabel: String = "Done",
+    onDone: () -> Unit = onDismiss,
+    secondaryLabel: String? = null,
+    onSecondary: () -> Unit = {},
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        TagPickerContent(tags, selected, onToggle, onCreate, onDismiss)
+        TagPickerContent(tags, selected, onToggle, onCreate, onDone, title = title, doneLabel = doneLabel,
+            secondaryLabel = secondaryLabel, onSecondary = onSecondary)
     }
 }
 
@@ -69,22 +81,36 @@ private fun TagPickerContent(
     onDone: () -> Unit,
     /** A new tag's name while its parent is being picked; for previews. */
     initialPlacing: String? = null,
+    title: String = "Tags",
+    doneLabel: String = "Done",
+    secondaryLabel: String? = null,
+    onSecondary: () -> Unit = {},
 ) {
     val query = rememberTextFieldState()
     // Tags are saved lowercase, so offer what will be created.
     val text = normalTagName(query.text.toString())
     val tree = remember(tags) { TagTree(tags.map { it.tag }) }
     var placing by rememberSaveable { mutableStateOf(initialPlacing) }
-    // No search: the whole tree. Searching: matching tags at any depth, with their parents.
+    // Tags whose sub-tags are showing: none at first, except the parents of ticked tags.
+    var expanded by rememberSaveable {
+        mutableStateOf(selected.flatMap { id -> tags.firstOrNull { it.tag.id == id }?.let { tree.ancestors(it.tag) }.orEmpty() }.map { it.id }.toLongArray())
+    }
+    val parentIds = remember(tags) { tags.mapNotNull { it.tag.parentId }.toSet() }
+    val toggleExpanded: (Long) -> Unit = { id ->
+        expanded = if (id in expanded) expanded.filter { it != id }.toLongArray() else expanded + id
+    }
+    // A tag shows when all its parents are expanded.
+    val visible: (TagWithCount) -> Boolean = { entry -> tree.ancestors(entry.tag).all { it.id in expanded } }
+    // No search: the tree, collapsed below unexpanded tags. Searching: matching tags at any depth.
     val shown = if (text.isEmpty()) {
-        treeOrder(tags) { it.tag }
+        treeOrder(tags) { it.tag }.filter(visible)
     } else {
         tags.filter { it.tag.name.contains(text, ignoreCase = true) }
     }
     val exactExists = tags.any { tree.isTopLevel(it.tag) && it.tag.name.equals(text, ignoreCase = true) }
 
     Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Tags", style = MaterialTheme.typography.headlineSmall)
+        Text(title, style = MaterialTheme.typography.headlineSmall)
         val name = placing
         if (name != null) {
             // Second step of "Create under…": pick where the new tag goes.
@@ -106,15 +132,21 @@ private fun TagPickerContent(
                         modifier = Modifier.fillMaxWidth().clickable { place(null) }.padding(vertical = 14.dp),
                     )
                 }
-                items(treeOrder(tags) { it.tag }, key = { it.tag.id }) { entry ->
-                    Text(
-                        entry.tag.name,
-                        style = MaterialTheme.typography.bodyLarge,
+                items(treeOrder(tags) { it.tag }.filter(visible), key = { it.tag.id }) { entry ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { place(entry.tag.id) }
-                            .padding(start = (tree.depth(entry.tag) * 24).dp, top = 14.dp, bottom = 14.dp),
-                    )
+                            .padding(start = (tree.depth(entry.tag) * 24).dp),
+                    ) {
+                        ExpandArrow(entry.tag.id in parentIds, entry.tag.id in expanded) { toggleExpanded(entry.tag.id) }
+                        Text(
+                            entry.tag.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(vertical = 14.dp),
+                        )
+                    }
                 }
             }
         } else {
@@ -152,7 +184,10 @@ private fun TagPickerContent(
                             .fillMaxWidth()
                             .clickable { onToggle(entry.tag.id, !isOn) },
                     ) {
-                        Spacer(Modifier.width(if (text.isEmpty()) (tree.depth(entry.tag) * 24).dp else 0.dp))
+                        if (text.isEmpty()) {
+                            Spacer(Modifier.width((tree.depth(entry.tag) * 24).dp))
+                            ExpandArrow(entry.tag.id in parentIds, entry.tag.id in expanded) { toggleExpanded(entry.tag.id) }
+                        }
                         Checkbox(checked = isOn, onCheckedChange = { onToggle(entry.tag.id, it) })
                         Column(modifier = Modifier.weight(1f)) {
                             Text(entry.tag.name, style = MaterialTheme.typography.bodyLarge)
@@ -173,9 +208,28 @@ private fun TagPickerContent(
                 }
             }
         }
-        Row(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.End) {
-            Button(onClick = onDone) { Text("Done") }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
+            if (secondaryLabel != null) OutlinedButton(onClick = onSecondary) { Text(secondaryLabel) }
+            Button(onClick = onDone) { Text(doneLabel) }
         }
+    }
+}
+
+/** The arrow that shows or hides a tag's sub-tags; blank space for tags without any, to keep rows aligned. */
+@Composable
+private fun ExpandArrow(hasChildren: Boolean, expanded: Boolean, onClick: () -> Unit) {
+    if (hasChildren) {
+        IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+            Icon(
+                if (expanded) AppIcons.ExpandMore else AppIcons.ChevronRight,
+                contentDescription = if (expanded) "Hide sub-tags" else "Show sub-tags",
+            )
+        }
+    } else {
+        Spacer(Modifier.width(40.dp))
     }
 }
 

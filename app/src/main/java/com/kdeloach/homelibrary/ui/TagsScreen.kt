@@ -266,7 +266,7 @@ fun TagDetailContent(
     /** Bulk mode: takes this tag (and its sub-tags) off the picked items. */
     onRemoveFromTag: (itemIds: Set<Long>) -> Unit = {},
     /** Bulk mode: moves the picked items from this tag (and its sub-tags) to another tag. */
-    onMoveToTag: (itemIds: Set<Long>, toTagId: Long) -> Unit = { _, _ -> },
+    onMoveToTag: (itemIds: Set<Long>, toTagIds: Set<Long>) -> Unit = { _, _ -> },
     /** When each item (by id) was put on this tag or a sub-tag: the Tagged column and default order. */
     taggedAt: Map<Long, Long> = emptyMap(),
 ) {
@@ -290,10 +290,8 @@ fun TagDetailContent(
         if (selection.active && bulk != null) {
             BulkTopBar(
                 selection, all = items, shown = shown, actions = bulk,
-                removeFromLabel = tag.name,
-                onRemoveFromTag = onRemoveFromTag,
+                onUntag = onRemoveFromTag,
                 onMoveToTag = onMoveToTag,
-                fromTagId = tag.id,
             )
         } else Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
             IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
