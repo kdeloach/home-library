@@ -577,6 +577,11 @@ private fun TagRoute(
         if (uri != null) viewModel.setTagPhoto(id, uri)
     }
     val shown = tag ?: return
+    // This tag and its sub-tags: the page lists their items too, so removing or moving takes them all off.
+    fun subtreeIds(): Set<Long> {
+        val tree = TagTree(allTags.map { it.tag })
+        return allTags.map { it.tag }.filter { it.id == id || tree.isUnder(it, id) }.map { it.id }.toSet()
+    }
     key(id) {
         TagDetailContent(
             tag = shown,
@@ -620,11 +625,8 @@ private fun TagRoute(
             onListViewChange = viewModel::setTagListView,
             bulk = bulk,
             // The page lists the sub-tags' items too, so take those tags off as well.
-            onRemoveFromTag = { itemIds ->
-                val tree = TagTree(allTags.map { it.tag })
-                val tagIds = allTags.map { it.tag }.filter { it.id == id || tree.isUnder(it, id) }.map { it.id }.toSet()
-                viewModel.removeTagsFromItems(itemIds, tagIds)
-            },
+            onRemoveFromTag = { itemIds -> viewModel.removeTagsFromItems(itemIds, subtreeIds()) },
+            onMoveToTag = { itemIds, toTagId -> viewModel.moveItemsToTag(itemIds, subtreeIds(), toTagId) },
         )
     }
 }

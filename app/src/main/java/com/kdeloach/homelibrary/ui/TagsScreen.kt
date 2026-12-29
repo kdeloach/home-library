@@ -265,6 +265,8 @@ fun TagDetailContent(
     bulk: BulkActions? = null,
     /** Bulk mode: takes this tag (and its sub-tags) off the picked items. */
     onRemoveFromTag: (itemIds: Set<Long>) -> Unit = {},
+    /** Bulk mode: moves the picked items from this tag (and its sub-tags) to another tag. */
+    onMoveToTag: (itemIds: Set<Long>, toTagId: Long) -> Unit = { _, _ -> },
 ) {
     val selection = rememberItemSelection()
     var renaming by rememberSaveable { mutableStateOf(false) }
@@ -283,6 +285,8 @@ fun TagDetailContent(
                 selection, all = items, shown = items, actions = bulk,
                 removeFromLabel = tag.name,
                 onRemoveFromTag = onRemoveFromTag,
+                onMoveToTag = onMoveToTag,
+                fromTagId = tag.id,
             )
         } else Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
             IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }

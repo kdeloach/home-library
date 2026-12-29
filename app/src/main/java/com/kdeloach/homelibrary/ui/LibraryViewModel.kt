@@ -313,6 +313,24 @@ class LibraryViewModel(
         }
     }
 
+    /**
+     * Bulk mode on a tag page: moves every item in [itemIds] off [fromTagIds] (the tag and
+     * its sub-tags) and onto [toTagId].
+     */
+    fun moveItemsToTag(itemIds: Set<Long>, fromTagIds: Set<Long>, toTagId: Long) {
+        viewModelScope.launch {
+            itemIds.forEach { itemId ->
+                try {
+                    fromTagIds.forEach { tagDao.removeLink(itemId, it) }
+                    tagDao.addLink(itemId, toTagId)
+                } catch (e: Exception) {
+                    DebugLog.e("Couldn't move item $itemId to tag $toTagId", e)
+                }
+                syncKind(itemId)
+            }
+        }
+    }
+
     /** Bulk mode on a tag page: takes [tagIds] (the tag and its sub-tags) off every item in [itemIds]. */
     fun removeTagsFromItems(itemIds: Set<Long>, tagIds: Set<Long>) {
         viewModelScope.launch {
