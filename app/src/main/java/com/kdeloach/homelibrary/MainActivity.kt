@@ -230,13 +230,13 @@ private fun App(viewModel: LibraryViewModel) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     val openDrawer: () -> Unit = { drawerScope.launch { drawerState.open() } }
+    val closeDrawer: () -> Unit = { drawerScope.launch { drawerState.close() } }
     fun fromDrawer(route: String) {
         closeDrawer()
         stackText = if (route == SETTINGS) "$stackText|$SETTINGS" else route
     }
     val allItems by viewModel.items.collectAsStateWithLifecycle()
     val kindCounts = remember(allItems) { allItems.groupingBy { it.kind }.eachCount() }
-    val closeDrawer: () -> Unit = { drawerScope.launch { drawerState.close() } }
     ModalNavigationDrawer(
         drawerState = drawerState,
         // Only drag it closed: an edge swipe to open would fight the tabs' own gestures.
