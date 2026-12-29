@@ -32,7 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -93,7 +93,8 @@ fun TagsListContent(
     onRemoveNewTagCode: () -> Unit,
     onCreate: (String) -> Unit,
     onCancelCreate: () -> Unit,
-    onOpenSettings: () -> Unit,
+    /** ☰ in the search box: opens the sidebar. */
+    onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
     /** Tags whose sub-tags are showing (collapsed by default); kept by the caller so it lasts while tag pages are open. */
     expanded: Set<Long> = emptySet(),
@@ -116,38 +117,31 @@ fun TagsListContent(
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             ) {
-                Text("Tags", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                FilledTonalButton(onClick = onAdd, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
-                    Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    Text("New tag")
-                }
-                IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, contentDescription = "Settings") }
+                TextField(
+                    state = query,
+                    placeholder = { Text("Search tags") },
+                    leadingIcon = { MenuButton(onOpenMenu) },
+                    trailingIcon = if (queryText.isNotEmpty()) {
+                        { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
+                    } else {
+                        null
+                    },
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    shape = RoundedCornerShape(28.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                FilledTonalIconButton(onClick = onAdd) { Icon(AppIcons.Add, contentDescription = "New tag") }
             }
-            TextField(
-                state = query,
-                placeholder = { Text("Search tags") },
-                leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
-                trailingIcon = if (queryText.isNotEmpty()) {
-                    { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
-                } else {
-                    null
-                },
-                lineLimits = TextFieldLineLimits.SingleLine,
-                shape = RoundedCornerShape(28.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
-            )
             when {
                 tags.isEmpty() -> CenteredMessage(
-                    "No tags yet. Tags group items, for example the box or shelf they're stored in. Tap New tag to create one.",
+                    "No tags yet. Tags group items, for example the box or shelf they're stored in. Tap the + beside the search box to create one.",
                 )
                 shown.isEmpty() -> CenteredMessage("No tags match “$queryText”.")
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
@@ -281,6 +275,9 @@ fun TagDetailContent(
     /** Scans a QR code or barcode to link to this tag (replacing any linked one). */
     onScanCode: () -> Unit = {},
     onRemoveCode: () -> Unit = {},
+    /** The name (or code) of the bin the tag is in, and opening it. */
+    binLabel: String? = null,
+    onOpenBin: () -> Unit = {},
     /** Sets the tag's color (an index into the tag palette). */
     onColorChange: (Int) -> Unit = {},
     onItemClick: (Item) -> Unit,
@@ -390,7 +387,8 @@ fun TagDetailContent(
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    // Link a code stuck on the box or shelf; once linked, tap it to replace or remove it.
+                    // Put the tag in a bin by scanning the code stuck on the box or shelf; once in one,
+                    // tap it to open the bin, move to another or take it out.
                     Box(Modifier.padding(top = 12.dp)) {
                         if (tag.code == null) {
                             OutlinedButton(onClick = onScanCode) {
@@ -399,9 +397,17 @@ fun TagDetailContent(
                                 Text("Link a code")
                             }
                         } else {
-                            CodeBadge(tag.code, onClick = { codeMenu = true })
+                            CodeBadge(binLabel ?: tag.code, onClick = { codeMenu = true })
                         }
                         DropdownMenu(expanded = codeMenu, onDismissRequest = { codeMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Open bin") },
+                                leadingIcon = { Icon(AppIcons.Bin, contentDescription = null) },
+                                onClick = {
+                                    codeMenu = false
+                                    onOpenBin()
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Scan a new code") },
                                 leadingIcon = { Icon(AppIcons.QrCode, contentDescription = null) },
@@ -411,7 +417,7 @@ fun TagDetailContent(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Remove code") },
+                                text = { Text("Take out of bin") },
                                 leadingIcon = { Icon(AppIcons.Delete, contentDescription = null) },
                                 onClick = {
                                     codeMenu = false
@@ -857,7 +863,7 @@ private fun TagsListPreview() {
         newTagCode = null,
         onCreate = {},
         onCancelCreate = {},
-        onOpenSettings = {},
+        onOpenMenu = {},
     ) }
 }
 

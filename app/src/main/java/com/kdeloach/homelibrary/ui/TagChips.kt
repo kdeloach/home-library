@@ -46,8 +46,9 @@ fun TagChips(
     onClick: (Tag) -> Unit,
     modifier: Modifier = Modifier,
     addLabel: String = "Add tag",
-    /** If set, a long press on a chip offers "Remove from this item". */
+    /** If set, a long press on a chip offers [removeLabel]. */
     onRemove: ((Tag) -> Unit)? = null,
+    removeLabel: String = "Remove from this item",
 ) {
     FlowRow(
         modifier = modifier,
@@ -56,7 +57,7 @@ fun TagChips(
         tags.forEach { tag ->
             val color = tagColor(tag)
             if (onRemove != null) {
-                LongPressTagChip(tag, color, onClick = { onClick(tag) }, onRemove = { onRemove(tag) })
+                LongPressTagChip(tag, color, removeLabel, onClick = { onClick(tag) }, onRemove = { onRemove(tag) })
                 return@forEach
             }
             InputChip(
@@ -79,9 +80,9 @@ fun TagChips(
     }
 }
 
-/** A tag chip that opens with a tap and offers "Remove from this item" on a long press. */
+/** A tag chip that opens with a tap and offers [removeLabel] on a long press. */
 @Composable
-private fun LongPressTagChip(tag: Tag, color: TagColor, onClick: () -> Unit, onRemove: () -> Unit) {
+private fun LongPressTagChip(tag: Tag, color: TagColor, removeLabel: String, onClick: () -> Unit, onRemove: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     // Same size as the other chips, including their 48dp touch height.
     Box(contentAlignment = Alignment.Center, modifier = Modifier.height(48.dp)) {
@@ -106,7 +107,7 @@ private fun LongPressTagChip(tag: Tag, color: TagColor, onClick: () -> Unit, onR
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
             DropdownMenuItem(
-                text = { Text("Remove from this item", color = MaterialTheme.colorScheme.error) },
+                text = { Text(removeLabel, color = MaterialTheme.colorScheme.error) },
                 leadingIcon = { Icon(AppIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                 onClick = {
                     menuOpen = false

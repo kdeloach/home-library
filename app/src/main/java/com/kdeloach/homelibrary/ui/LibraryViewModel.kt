@@ -2,6 +2,8 @@ package com.kdeloach.homelibrary.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kdeloach.homelibrary.data.Bin
+import com.kdeloach.homelibrary.data.BinWithCount
 import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Details
 import com.kdeloach.homelibrary.data.Item
@@ -103,6 +105,7 @@ sealed interface ScanTarget {
     data object Screen : ScanTarget
     data class OpenItem(val id: Long) : ScanTarget
     data class OpenTag(val id: Long) : ScanTarget
+    data class OpenBin(val id: Long) : ScanTarget
 }
 
 /** State of the "choose the right match" screen. */
@@ -198,6 +201,15 @@ class LibraryViewModel(
 
     val tags: StateFlow<List<TagWithCount>> = tagDao.observeTagsWithCounts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Every bin (scanned box or shelf code), newest first. */
+    val bins: StateFlow<List<BinWithCount>> = tagDao.observeBins()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun observeBin(id: Long): Flow<Bin?> = tagDao.observeBin(id)
+
+    /** Items on the bin's tags (and their sub-tags). */
+    fun itemsForCode(code: String): Flow<List<Item>> = tagDao.observeItemsForCode(code)
 
     /** Tags the next new scan starts with: the last item's, carried over by "Scan another". */
     private val _carriedTagIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -1089,10 +1101,83 @@ class LibraryViewModel(
         }
     }
 
+    /** The id of the bin with [code], created if there's none. */
+    private val binLock = Mutex()
+
+    private suspend fun ensureBin(code: String): Long = binLock.withLock {
+        tagDao.findBinByCode(code)?.id ?: tagDao.insertBin(Bin(code = code, createdAt = clock()))
+    }
+
     /**
-     * Links the scanned code to tag [tagId], so scanning it later opens the tag.
-     * Reports a problem to [onResult] (null when linked), e.g. if the code
-     * already belongs to an item or another tag.
+     * Opens the bin for a code scanned on the Bins tab, creating it if it's new.
+     * Reports a problem instead if the code is an item's barcode.
+     */
+    fun addBin(result: ScanResult, onResult: (binId: Long?, problem: String?) -> Unit) {
+        val code = when (result) {
+            is ScanResult.Success -> result.rawValue
+            is ScanResult.Failure -> return onResult(null, result.message)
+            ScanResult.Cancelled -> return
+        }
+        viewModelScope.launch {
+            try {
+                val item = dao.findByBarcode(code)
+                if (item != null) {
+                    onResult(null, "That code belongs to “${item.title ?: item.barcode}” in your library.")
+                } else {
+                    onResult(ensureBin(code), null)
+                }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't add a bin", e)
+                onResult(null, "Couldn't add the bin: ${e.localizedMessage}")
+            }
+        }
+    }
+
+    /** Names bin [id] (blank clears the name, so its code shows). */
+    fun renameBin(id: Long, name: String) {
+        viewModelScope.launch {
+            try {
+                tagDao.getBin(id)?.let { tagDao.updateBin(it.copy(name = name.trim().ifBlank { null })) }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't rename bin $id", e)
+            }
+        }
+    }
+
+    /** Deletes bin [id]; its tags (and their items) stay, just no longer in a bin. */
+    fun deleteBin(id: Long) {
+        viewModelScope.launch {
+            try {
+                val bin = tagDao.getBin(id) ?: return@launch
+                tagDao.clearCode(bin.code)
+                tagDao.deleteBin(id)
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't delete bin $id", e)
+            }
+        }
+    }
+
+    /** Puts tag [tagId] in the bin with [code] ([on]; out of any other bin) or takes it out. */
+    fun setTagInBin(code: String, tagId: Long, on: Boolean) {
+        viewModelScope.launch {
+            try {
+                val tag = tagDao.getTag(tagId) ?: return@launch
+                if (on) {
+                    ensureBin(code)
+                    tagDao.update(tag.copy(code = code))
+                } else if (tag.code == code) {
+                    tagDao.update(tag.copy(code = null))
+                }
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't change tag $tagId's bin", e)
+            }
+        }
+    }
+
+    /**
+     * Puts tag [tagId] in the bin with the scanned code (creating the bin if it's new),
+     * so scanning the code opens the bin. Reports a problem to [onResult] (null when
+     * linked), e.g. if the code is an item's barcode.
      */
     fun linkTagCode(tagId: Long, result: ScanResult, onResult: (problem: String?) -> Unit) {
         val code = when (result) {
@@ -1103,13 +1188,12 @@ class LibraryViewModel(
         viewModelScope.launch {
             val problem = try {
                 val tag = tagDao.getTag(tagId)
-                val otherTag = tagDao.findByCode(code)?.takeIf { it.id != tagId }
                 val item = dao.findByBarcode(code)
                 when {
                     tag == null -> "That tag no longer exists."
-                    otherTag != null -> "That code is already linked to the tag “${otherTag.name}”."
                     item != null -> "That code belongs to “${item.title ?: item.barcode}” in your library."
                     else -> {
+                        ensureBin(code)
                         tagDao.update(tag.copy(code = code))
                         null
                     }
@@ -1123,14 +1207,13 @@ class LibraryViewModel(
     }
 
     /**
-     * What already has [code]: its tag ([ScanTarget.OpenTag]) or item
-     * ([ScanTarget.OpenItem]), or null if it's free to link to a new tag.
+     * The item whose barcode is [code] ([ScanTarget.OpenItem]), or null if a new tag can
+     * use it (a bin's code is fine: the tag joins that bin).
      */
     fun findCodeOwner(code: String, onResult: (ScanTarget?) -> Unit) {
         viewModelScope.launch {
             val owner = try {
-                tagDao.findByCode(code)?.let { ScanTarget.OpenTag(it.id) }
-                    ?: dao.findByBarcode(code)?.let { ScanTarget.OpenItem(it.id) }
+                dao.findByBarcode(code)?.let { ScanTarget.OpenItem(it.id) }
             } catch (e: Exception) {
                 DebugLog.e("Couldn't look up a code", e)
                 null
@@ -1148,7 +1231,10 @@ class LibraryViewModel(
         viewModelScope.launch {
             val id = try {
                 val id = ensureTag(name)
-                if (code != null) tagDao.getTag(id)?.let { tagDao.update(it.copy(code = code)) }
+                if (code != null) {
+                    ensureBin(code)
+                    tagDao.getTag(id)?.let { tagDao.update(it.copy(code = code)) }
+                }
                 id
             } catch (e: Exception) {
                 DebugLog.e("Couldn't create tag $name", e)
@@ -1542,14 +1628,14 @@ class LibraryViewModel(
 
     /** Shows what was scanned. A new item is only a preview until it's saved. */
     private suspend fun previewAndLookUp(result: ScanResult.Success): ScanTarget {
-        val (tag, existing) = try {
-            tagDao.findByCode(result.rawValue) to dao.findByBarcode(result.rawValue)
+        val (bin, existing) = try {
+            tagDao.findBinByCode(result.rawValue) to dao.findByBarcode(result.rawValue)
         } catch (e: Exception) {
             _status.value = ScanStatus.Failed("Couldn't check your library: ${e.localizedMessage ?: e::class.simpleName}")
             return ScanTarget.Screen
         }
-        // A code stuck on a box or shelf: open its tag.
-        if (tag != null) return ScanTarget.OpenTag(tag.id)
+        // A code stuck on a box or shelf: open its bin.
+        if (bin != null) return ScanTarget.OpenBin(bin.id)
         val current = settings.value
         if (existing != null) {
             when {

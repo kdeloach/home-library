@@ -11,7 +11,7 @@ import androidx.sqlite.execSQL
 
 // A schema change with no migration wipes the database. From version 10 on,
 // changes come with a migration so the library is kept.
-@Database(entities = [Item::class, Tag::class, ItemTag::class], version = 15, exportSchema = false)
+@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 16, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
     abstract fun tagDao(): TagDao
@@ -21,7 +21,7 @@ abstract class AppDatabase : RoomDatabase() {
             Room.databaseBuilder<AppDatabase>(context.applicationContext, "home-library.db")
                 // Use the platform's SQLite rather than bundling a copy.
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
 
@@ -44,6 +44,21 @@ abstract class AppDatabase : RoomDatabase() {
         private val MIGRATION_12_13 = object : Migration(12, 13) {
             override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL("ALTER TABLE tags ADD COLUMN lastViewedAt INTEGER")
+            }
+        }
+
+        /** Bins: each code already linked to a tag becomes one. */
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS bins (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "code TEXT NOT NULL, name TEXT, createdAt INTEGER NOT NULL)",
+                )
+                connection.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_bins_code ON bins (code)")
+                connection.execSQL(
+                    "INSERT INTO bins (code, createdAt) SELECT code, MIN(createdAt) FROM tags " +
+                        "WHERE code IS NOT NULL GROUP BY code",
+                )
             }
         }
 

@@ -77,7 +77,8 @@ fun LibraryContent(
     onListViewChange: (Boolean) -> Unit,
     /** The + button: opens the camera (scan a barcode or take a photo). */
     onAddClick: () -> Unit,
-    onOpenSettings: () -> Unit,
+    /** ☰ in the search box: opens the sidebar. */
+    onOpenMenu: () -> Unit,
     onItemClick: (Item) -> Unit,
     modifier: Modifier = Modifier,
     onItemShown: (Item) -> Unit = {},
@@ -97,23 +98,15 @@ fun LibraryContent(
         Column(modifier = Modifier.fillMaxSize()) {
             if (selection.active && bulk != null) {
                 BulkTopBar(selection, all = items, shown = shown, actions = bulk)
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp),
-                ) {
-                    Text("Library", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                    IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, contentDescription = "Settings") }
-                }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 TextField(
                     state = query,
                     placeholder = { Text(if (category == Category.Misc) "Search other items" else "Search ${category.label.lowercase()}") },
-                    leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
+                    leadingIcon = { MenuButton(onOpenMenu) },
                     trailingIcon = if (queryText.isNotEmpty()) {
                         { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
                     } else {
@@ -188,6 +181,12 @@ fun LibraryContent(
             )
         }
     }
+}
+
+/** ☰ at the start of each tab's search box: opens the sidebar. */
+@Composable
+internal fun MenuButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick) { Icon(AppIcons.Menu, contentDescription = "Open menu") }
 }
 
 /** The + button on every tab, for adding items: opens the in-app camera. */

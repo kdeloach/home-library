@@ -94,4 +94,44 @@ interface TagDao {
 
     @Query("DELETE FROM item_tags WHERE itemId = :itemId")
     suspend fun deleteLinksForItem(itemId: Long)
+
+    /** Every bin, with the items its tags (and their sub-tags) hold. */
+    @Query(
+        "WITH RECURSIVE tree(binId, id) AS (SELECT b.id, t.id FROM bins b JOIN tags t ON t.code = b.code " +
+            "UNION ALL SELECT tree.binId, c.id FROM tags c JOIN tree ON c.parentId = tree.id) " +
+            "SELECT b.*, (SELECT COUNT(DISTINCT it.itemId) FROM item_tags it JOIN tree ON tree.id = it.tagId " +
+            "WHERE tree.binId = b.id) AS itemCount FROM bins b ORDER BY b.createdAt DESC, b.id DESC",
+    )
+    fun observeBins(): Flow<List<BinWithCount>>
+
+    @Query("SELECT * FROM bins WHERE id = :id")
+    fun observeBin(id: Long): Flow<Bin?>
+
+    @Query("SELECT * FROM bins WHERE id = :id")
+    suspend fun getBin(id: Long): Bin?
+
+    @Query("SELECT * FROM bins WHERE code = :code LIMIT 1")
+    suspend fun findBinByCode(code: String): Bin?
+
+    @Insert
+    suspend fun insertBin(bin: Bin): Long
+
+    @Update
+    suspend fun updateBin(bin: Bin)
+
+    @Query("DELETE FROM bins WHERE id = :id")
+    suspend fun deleteBin(id: Long)
+
+    /** Takes every tag out of the bin with [code]. */
+    @Query("UPDATE tags SET code = NULL WHERE code = :code")
+    suspend fun clearCode(code: String)
+
+    /** Items on the tags with [code] (a bin's) or their sub-tags. */
+    @Query(
+        "WITH RECURSIVE tree(id) AS (SELECT id FROM tags WHERE code = :code " +
+            "UNION ALL SELECT c.id FROM tags c JOIN tree ON c.parentId = tree.id) " +
+            "SELECT DISTINCT items.* FROM items JOIN item_tags ON items.id = item_tags.itemId " +
+            "WHERE item_tags.tagId IN (SELECT id FROM tree) ORDER BY items.addedAt DESC, items.id DESC",
+    )
+    fun observeItemsForCode(code: String): Flow<List<Item>>
 }

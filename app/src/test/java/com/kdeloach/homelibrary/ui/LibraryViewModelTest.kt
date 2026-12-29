@@ -1,6 +1,8 @@
 package com.kdeloach.homelibrary.ui
 
 import android.net.Uri
+import com.kdeloach.homelibrary.data.Bin
+import com.kdeloach.homelibrary.data.BinWithCount
 import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Details
 import com.kdeloach.homelibrary.data.Item
@@ -134,6 +136,36 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
     }
     override suspend fun deleteLinksForItem(itemId: Long) {
         links.value = links.value.filterNot { it.itemId == itemId }.toSet()
+    }
+    val bins = MutableStateFlow<List<Bin>>(emptyList())
+    private var nextBinId = 1L
+    override fun observeBins(): Flow<List<BinWithCount>> = combine(bins, tags, links) { bins, tags, links ->
+        bins.map { bin ->
+            val ids = tags.filter { it.code == bin.code }.flatMap { subtreeIds(it.id, tags) }.toSet()
+            BinWithCount(bin, links.filter { it.tagId in ids }.map { it.itemId }.distinct().size)
+        }
+    }
+    override fun observeBin(id: Long): Flow<Bin?> = bins.map { list -> list.firstOrNull { it.id == id } }
+    override suspend fun getBin(id: Long): Bin? = bins.value.firstOrNull { it.id == id }
+    override suspend fun findBinByCode(code: String): Bin? = bins.value.firstOrNull { it.code == code }
+    override suspend fun insertBin(bin: Bin): Long {
+        require(findBinByCode(bin.code) == null) { "duplicate bin" }
+        val id = nextBinId++
+        bins.value += bin.copy(id = id)
+        return id
+    }
+    override suspend fun updateBin(bin: Bin) {
+        bins.value = bins.value.map { if (it.id == bin.id) bin else it }
+    }
+    override suspend fun deleteBin(id: Long) {
+        bins.value = bins.value.filterNot { it.id == id }
+    }
+    override suspend fun clearCode(code: String) {
+        tags.value = tags.value.map { if (it.code == code) it.copy(code = null) else it }
+    }
+    override fun observeItemsForCode(code: String): Flow<List<Item>> = combine(itemDao.items, tags, links) { items, tags, links ->
+        val ids = tags.filter { it.code == code }.flatMap { subtreeIds(it.id, tags) }.toSet()
+        items.filter { item -> links.any { it.itemId == item.id && it.tagId in ids } }
     }
 }
 
@@ -903,7 +935,7 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun scan_opensATagByItsCode_andAnItemAlreadyInTheLibrary() {
+    fun scan_opensABinByItsCode_andAnItemAlreadyInTheLibrary() {
         val qr = ScanResult.Success("https://example.com/box/3", "QR code", "URL")
         viewModel.createTag("Box 3")
         val box = tagNamed("box 3")
@@ -912,9 +944,11 @@ class LibraryViewModelTest {
         assertNull(problem)
         assertEquals(qr.rawValue, tagNamed("box 3").code)
 
+        val bin = tagDao.bins.value.single()
+        assertEquals(qr.rawValue, bin.code)
         val targets = mutableListOf<ScanTarget>()
         viewModel.onScanResult(qr) { targets += it }
-        assertEquals(listOf<ScanTarget>(ScanTarget.OpenTag(box.id)), targets)
+        assertEquals(listOf<ScanTarget>(ScanTarget.OpenBin(bin.id)), targets)
 
         // A new code goes to the scan screen; once saved with a title, scanning it opens the item.
         viewModel.setLookupOn(true)
@@ -924,11 +958,11 @@ class LibraryViewModelTest {
         viewModel.saveScan()
         viewModel.onScanResult(scan) { targets += it }
         val id = dao.items.value.single().id
-        assertEquals(listOf(ScanTarget.OpenTag(box.id), ScanTarget.Screen, ScanTarget.OpenItem(id)), targets)
+        assertEquals(listOf(ScanTarget.OpenBin(bin.id), ScanTarget.Screen, ScanTarget.OpenItem(id)), targets)
     }
 
     @Test
-    fun linkTagCode_refusesACodeInUse() {
+    fun linkTagCode_refusesAnItemsBarcode_andPutsSeveralTagsInOneBin() {
         scanAndSave(scan)
         viewModel.createTag("Box 1")
         viewModel.createTag("Box 2")
@@ -937,15 +971,44 @@ class LibraryViewModelTest {
         viewModel.linkTagCode(tagNamed("box 1").id, scan) { problems += it }
         val qr = ScanResult.Success("BOX", "QR code", "Text")
         viewModel.linkTagCode(tagNamed("box 1").id, qr) { problems += it }
-        // Another tag's code.
+        // Another tag's code: both are in that bin.
         viewModel.linkTagCode(tagNamed("box 2").id, qr) { problems += it }
         assertTrue(problems[0]!!.contains("in your library"))
         assertNull(problems[1])
-        assertTrue(problems[2]!!.contains("box 1"))
-        assertNull(tagNamed("box 2").code)
+        assertNull(problems[2])
+        assertEquals("BOX", tagNamed("box 2").code)
+        assertEquals(1, tagDao.bins.value.size)
 
         viewModel.unlinkTagCode(tagNamed("box 1").id)
         assertNull(tagNamed("box 1").code)
+        // Deleting the bin takes the rest out of it.
+        viewModel.deleteBin(tagDao.bins.value.single().id)
+        assertNull(tagNamed("box 2").code)
+        assertTrue(tagDao.bins.value.isEmpty())
+    }
+
+    @Test
+    fun bins_areAddedByScanning_namedAndGivenTags() {
+        scanAndSave(scan)
+        val results = mutableListOf<Pair<Long?, String?>>()
+        viewModel.addBin(scan) { id, problem -> results += id to problem }
+        val qr = ScanResult.Success("BIN-1", "QR code", "Text")
+        viewModel.addBin(qr) { id, problem -> results += id to problem }
+        viewModel.addBin(qr) { id, problem -> results += id to problem }
+        val bin = tagDao.bins.value.single()
+        assertTrue(results[0].second!!.contains("in your library"))
+        assertEquals(listOf<Pair<Long?, String?>>(bin.id to null, bin.id to null), results.drop(1))
+
+        viewModel.renameBin(bin.id, " Garage shelf ")
+        assertEquals("Garage shelf", tagDao.bins.value.single().label)
+        viewModel.renameBin(bin.id, "")
+        assertEquals("BIN-1", tagDao.bins.value.single().label)
+
+        viewModel.createTag("Tools")
+        viewModel.setTagInBin("BIN-1", tagNamed("tools").id, true)
+        assertEquals("BIN-1", tagNamed("tools").code)
+        viewModel.setTagInBin("BIN-1", tagNamed("tools").id, false)
+        assertNull(tagNamed("tools").code)
     }
 
     @Test
@@ -1012,11 +1075,12 @@ class LibraryViewModelTest {
         viewModel.createTagWithCode("Box 7", "BOX-7") { created = it }
         assertEquals(created, tagNamed("box 7").id)
         assertEquals("BOX-7", tagNamed("box 7").code)
-        // Taken codes point at their tag or item.
+        assertEquals("BOX-7", tagDao.bins.value.single().code)
+        // A bin's code can be shared; an item's barcode can't.
         viewModel.findCodeOwner("BOX-7") { owners += it }
         viewModel.findCodeOwner(scan.rawValue) { owners += it }
         val itemId = dao.items.value.single().id
-        assertEquals(listOf(null, ScanTarget.OpenTag(created!!), ScanTarget.OpenItem(itemId)), owners)
+        assertEquals(listOf(null, null, ScanTarget.OpenItem(itemId)), owners)
         // No code (scan cancelled): a plain tag.
         viewModel.createTagWithCode("Shelf", null)
         assertNull(tagNamed("shelf").code)
