@@ -22,6 +22,18 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,6 +88,10 @@ import com.kdeloach.homelibrary.debug.DebugLog
 import com.kdeloach.homelibrary.ui.AppIcons
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 import java.io.File
+import kotlin.math.abs
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.rememberCoroutineScope
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -316,21 +332,49 @@ private fun CameraControls(
     val currentMode by rememberUpdatedState(mode)
     val currentOnModeChange by rememberUpdatedState(onModeChange)
     val swipeDistance = with(LocalDensity.current) { SWIPE_DISTANCE.toPx() }
+    // How far the mode's overlays (scan frame, hint, shutter) follow the finger; the camera image stays put.
+    val dragOffset = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
     // Swipe anywhere: left for Photo, right for Barcode (the toggle's order).
     val swipeModes = Modifier.pointerInput(Unit) {
         var dragged = 0f
+        val settle = {
+            val target = when {
+                dragged <= -swipeDistance -> CameraMode.Photo
+                dragged >= swipeDistance -> CameraMode.Barcode
+                else -> null
+            }
+            if (target != null && target != currentMode) {
+                // The new mode's overlays slide in (AnimatedContent) from where the old ones were.
+                scope.launch { dragOffset.snapTo(0f) }
+                currentOnModeChange(target)
+            } else {
+                scope.launch { dragOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow)) }
+            }
+        }
         detectHorizontalDragGestures(
             onDragStart = { dragged = 0f },
-            onHorizontalDrag = { _, amount -> dragged += amount },
-            onDragEnd = {
-                val target = when {
-                    dragged <= -swipeDistance -> CameraMode.Photo
-                    dragged >= swipeDistance -> CameraMode.Barcode
-                    else -> null
-                }
-                if (target != null && target != currentMode) currentOnModeChange(target)
+            onHorizontalDrag = { _, amount ->
+                dragged += amount
+                // Follows freely toward the other mode, and only a little the wrong way.
+                val towardOther = (currentMode == CameraMode.Barcode && dragged < 0) ||
+                    (currentMode == CameraMode.Photo && dragged > 0)
+                scope.launch { dragOffset.snapTo(if (towardOther) dragged else dragged * 0.2f) }
             },
+            onDragEnd = { settle() },
+            onDragCancel = { settle() },
         )
+    }
+    // The overlays fade as they're dragged away.
+    val followFinger = Modifier.graphicsLayer {
+        translationX = dragOffset.value
+        alpha = (1f - abs(dragOffset.value) / (size.width.coerceAtLeast(1f))).coerceIn(0.3f, 1f)
+    }
+    // Barcode → Photo slides left (Photo comes in from the right); back the other way.
+    val modeTransition: AnimatedContentTransitionScope<CameraMode>.() -> ContentTransform = {
+        val forward = targetState == CameraMode.Photo
+        (slideInHorizontally { if (forward) it else -it } + fadeIn()) togetherWith
+            (slideOutHorizontally { if (forward) -it else it } + fadeOut())
     }
     Column(Modifier.fillMaxSize().then(swipeModes)) {
         Box(
@@ -340,13 +384,37 @@ private fun CameraControls(
                 .fillMaxWidth(),
         ) {
             viewfinder()
-            if (mode == CameraMode.Barcode && onShutter != null) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(0.72f)
-                        .height(150.dp)
-                        .border(3.dp, Color.White, RoundedCornerShape(16.dp)),
-                )
+            AnimatedContent(
+                targetState = mode,
+                transitionSpec = modeTransition,
+                contentAlignment = Alignment.Center,
+                label = "scan frame",
+                modifier = Modifier.fillMaxSize().then(followFinger),
+            ) { shown ->
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    if (shown == CameraMode.Barcode && onShutter != null) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(0.72f)
+                                .height(150.dp)
+                                .border(3.dp, Color.White, RoundedCornerShape(16.dp)),
+                        )
+                    }
+                    val hint = message ?: if (shown == CameraMode.Barcode) "Point at a barcode or QR code" else null
+                    if (hint != null) {
+                        Text(
+                            hint,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(24.dp)
+                                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -360,20 +428,6 @@ private fun CameraControls(
                 if (torchOn != null) RoundIcon(AppIcons.Flash, if (torchOn) "Turn off light" else "Turn on light", onTorch, active = torchOn)
             }
             ModeToggle(mode, onModeChange, Modifier.align(Alignment.TopCenter).padding(top = 72.dp))
-            val hint = message ?: if (mode == CameraMode.Barcode) "Point at a barcode or QR code" else null
-            if (hint != null) {
-                Text(
-                    hint,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(24.dp)
-                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                )
-            }
         }
         Box(
             contentAlignment = Alignment.Center,
@@ -389,19 +443,27 @@ private fun CameraControls(
                     .padding(start = 40.dp)
                     .size(52.dp),
             ) { Icon(AppIcons.Image, contentDescription = "Choose from gallery") }
-            when {
-                onShutter == null -> Unit
-                mode == CameraMode.Barcode -> Text("Scanning…", color = Color(0xFFAAAAAA), style = MaterialTheme.typography.bodyMedium)
-                busy -> CircularProgressIndicator(color = Color.White, modifier = Modifier.size(56.dp))
-                else -> Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(76.dp)
-                        .border(4.dp, Color.White, CircleShape)
-                        .clip(CircleShape)
-                        .clickable(onClickLabel = "Take photo", onClick = onShutter),
-                ) {
-                    Box(Modifier.size(60.dp).background(Color.White, CircleShape))
+            AnimatedContent(
+                targetState = mode,
+                transitionSpec = modeTransition,
+                contentAlignment = Alignment.Center,
+                label = "shutter",
+                modifier = followFinger,
+            ) { shown ->
+                when {
+                    onShutter == null -> Box(Modifier.size(76.dp))
+                    shown == CameraMode.Barcode -> Text("Scanning…", color = Color(0xFFAAAAAA), style = MaterialTheme.typography.bodyMedium)
+                    busy -> CircularProgressIndicator(color = Color.White, modifier = Modifier.size(56.dp))
+                    else -> Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(76.dp)
+                            .border(4.dp, Color.White, CircleShape)
+                            .clip(CircleShape)
+                            .clickable(onClickLabel = "Take photo", onClick = onShutter),
+                    ) {
+                        Box(Modifier.size(60.dp).background(Color.White, CircleShape))
+                    }
                 }
             }
         }
@@ -417,15 +479,23 @@ private fun ModeToggle(mode: CameraMode, onModeChange: (CameraMode) -> Unit, mod
     ) {
         for (option in CameraMode.entries) {
             val on = option == mode
+            // The highlight fades across to the new mode.
+            val container by animateColorAsState(
+                if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                label = "mode background",
+            )
+            val color by animateColorAsState(
+                if (on) MaterialTheme.colorScheme.onPrimaryContainer else Color(0xFFDDDDDD),
+                label = "mode content",
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
-                    .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                    .background(container)
                     .clickable { onModeChange(option) }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                val color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else Color(0xFFDDDDDD)
                 Icon(
                     if (option == CameraMode.Barcode) AppIcons.Barcode else AppIcons.Camera,
                     contentDescription = null,
