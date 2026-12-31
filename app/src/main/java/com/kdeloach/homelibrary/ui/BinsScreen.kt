@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary.ui
 
+import androidx.compose.foundation.border
 import com.kdeloach.homelibrary.data.nextBinCode
 import com.kdeloach.homelibrary.bins.qrBitmap
 import java.io.File
@@ -94,6 +95,9 @@ fun BinsListContent(
     onRenameBins: (Map<Long, String>) -> Unit = {},
     /** Prints the picked bins' QR codes, each with its name under it. */
     onPrint: (List<Bin>) -> Unit = {},
+    /** How many items are in no bin; the "Not in a bin" row below the bins opens them. */
+    unbinnedCount: Int = 0,
+    onOpenUnbinned: () -> Unit = {},
 ) {
     val query = rememberTextFieldState()
     val queryText = query.text.toString().trim()
@@ -175,6 +179,9 @@ fun BinsListContent(
                             onLongClick = { toggle(id) },
                         )
                         HorizontalDivider(modifier = Modifier.padding(start = 80.dp))
+                    }
+                    if (queryText.isEmpty() && !selecting) {
+                        item(key = "unbinned") { UnbinnedRow(unbinnedCount, onOpenUnbinned) }
                     }
                 }
             }
@@ -312,6 +319,40 @@ private fun BinRow(entry: BinWithCount, selected: Boolean?, onClick: () -> Unit,
     }
 }
 
+/** The last row of the Bins tab: items that aren't in any bin. */
+@Composable
+private fun UnbinnedRow(count: Int, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)),
+        ) {
+            Icon(AppIcons.Bin, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(NOT_IN_A_BIN, style = MaterialTheme.typography.titleMedium)
+            Text(
+                itemCountLabel(count),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** The title of the page listing items that aren't in any bin. */
+const val NOT_IN_A_BIN = "Not in a bin"
+
 /** The code under a bin's name: "No code", the code, or nothing when the code is already its label. */
 private fun binCodeLine(bin: Bin): String? = when {
     bin.code == null -> "No code"
@@ -351,7 +392,8 @@ private fun BinMessage(text: String, modifier: Modifier = Modifier) {
  */
 @Composable
 fun BinDetailContent(
-    bin: Bin,
+    /** Null: the "Not in a bin" page, listing items in no bin (no photo, code, notes or menu). */
+    bin: Bin?,
     items: List<Item>,
     onBack: () -> Unit,
     onRename: (String) -> Unit,
@@ -376,14 +418,16 @@ fun BinDetailContent(
 ) {
     var photoMenu by rememberSaveable { mutableStateOf(false) }
     var showingCode by rememberSaveable { mutableStateOf(false) }
-    val notes = rememberTextFieldState(initialText = bin.notes.orEmpty())
+    val notes = rememberTextFieldState(initialText = bin?.notes.orEmpty())
     SaveWhenEdited(notes, onNotesChange)
     var renaming by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     val selection = rememberItemSelection()
     val query = rememberTextFieldState()
-    var sortKey by rememberSaveable { mutableStateOf(SortKey.Binned) }
+    // Items in no bin have no Binned date, so that page sorts and shows by Scanned.
+    val dateKey = if (bin == null) SortKey.Added else SortKey.Binned
+    var sortKey by rememberSaveable { mutableStateOf(dateKey) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     val queryText = query.text.toString()
     val shown = filterAndSort(items, queryText, sortKey, ascending)
@@ -398,14 +442,14 @@ fun BinDetailContent(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
                 IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
                 Text(
-                    bin.label,
+                    bin?.label ?: NOT_IN_A_BIN,
                     style = MaterialTheme.typography.titleLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { renaming = true }) { Icon(AppIcons.Edit, contentDescription = "Rename bin") }
-                Box {
+                if (bin != null) IconButton(onClick = { renaming = true }) { Icon(AppIcons.Edit, contentDescription = "Rename bin") }
+                if (bin != null) Box {
                     IconButton(onClick = { menuOpen = true }) { Icon(AppIcons.MoreVert, contentDescription = "More") }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
@@ -447,7 +491,7 @@ fun BinDetailContent(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    Box {
+                    if (bin != null) Box {
                         BinPhoto(bin, onClick = { photoMenu = true })
                         DropdownMenu(expanded = photoMenu, onDismissRequest = { photoMenu = false }) {
                             DropdownMenuItem(
@@ -478,8 +522,8 @@ fun BinDetailContent(
                             }
                         }
                     }
-                    val code = bin.code
-                    OutlinedButton(
+                    val code = bin?.code
+                    if (bin != null) OutlinedButton(
                         onClick = { if (code != null) showingCode = true else onLinkCode() },
                         modifier = Modifier.padding(top = 12.dp),
                     ) {
@@ -487,8 +531,8 @@ fun BinDetailContent(
                         Spacer(Modifier.width(8.dp))
                         Text(code ?: "Link a code", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    SectionLabel("Notes")
-                    OutlinedTextField(
+                    if (bin != null) SectionLabel("Notes")
+                    if (bin != null) OutlinedTextField(
                         state = notes,
                         placeholder = { Text("Where it is, what's in it…") },
                         modifier = Modifier
@@ -498,7 +542,11 @@ fun BinDetailContent(
                     SectionLabel(itemCountLabel(items.size).replaceFirstChar { it.uppercase() })
                     if (items.isEmpty()) {
                         Text(
-                            "Nothing in this bin yet. In any list, long-press items, then choose ⋮ › Move to bin.",
+                            if (bin == null) {
+                                "Every item is in a bin."
+                            } else {
+                                "Nothing in this bin yet. In any list, long-press items, then choose ⋮ › Move to bin."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp),
@@ -529,7 +577,7 @@ fun BinDetailContent(
                                             ascending = key == SortKey.Title
                                         }
                                     },
-                                    dateKey = SortKey.Binned,
+                                    dateKey = dateKey,
                                     showYear = showYear,
                                     selecting = selection.active,
                                     inset = 0.dp,
@@ -547,7 +595,7 @@ fun BinDetailContent(
                         picking?.pressModifier(item, onItemClick) ?: Modifier.clickable { onItemClick(item) },
                         inset = 0.dp,
                         selected = if (selection.active) item.id in selection.ids else null,
-                        date = item.binnedAt ?: item.addedAt,
+                        date = if (bin == null) item.addedAt else item.binnedAt ?: item.addedAt,
                         showYear = showYear,
                     )
                 }
@@ -570,6 +618,7 @@ fun BinDetailContent(
         }
     }
 
+    if (bin == null) return
     val shownCode = bin.code
     if (showingCode && shownCode != null) {
         QrCodeDialog(bin.label, shownCode, onPrint = onPrint, onDismiss = { showingCode = false })

@@ -113,6 +113,7 @@ private const val TAGS = "tags"
 private const val BINS = "bins"
 private const val BIN = "bin:"
 private const val SETTINGS = "settings"
+private const val UNBINNED = "unbinned"
 private const val SCAN = "scan"
 private const val ITEM = "item:"
 private const val TAG = "tag:"
@@ -626,8 +627,26 @@ private fun App(viewModel: LibraryViewModel) {
                             viewModel.createBin(name) { push("$BIN$it") }
                         },
                         onRenameBins = viewModel::renameBins,
+                        unbinnedCount = allItems.count { it.binId == null },
+                        onOpenUnbinned = { push(UNBINNED) },
                         onPrint = { picked -> printBinLabels(context, picked) },
                         modifier = modifier,
+                    )
+                }
+                top == UNBINNED -> {
+                    val unbinned = remember(allItems) { allItems.filter { it.binId == null } }
+                    BinDetailContent(
+                        bin = null,
+                        items = unbinned,
+                        onBack = ::pop,
+                        onRename = {},
+                        onDelete = {},
+                        onItemClick = { push("$ITEM${it.id}") },
+                        modifier = modifier,
+                        onItemShown = viewModel::ensureArtwork,
+                        bulk = bulkActions,
+                        listView = settings.tagListView,
+                        onListViewChange = viewModel::setTagListView,
                     )
                 }
                 top.startsWith(BIN) -> BinRoute(
