@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary.ui
 
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.border
 import com.kdeloach.homelibrary.data.nextBinCode
 import com.kdeloach.homelibrary.bins.qrBitmap
@@ -106,6 +107,17 @@ fun BinsListContent(
     var sort by rememberSaveable { mutableStateOf(BinSort.Updated) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
+    // The date column shows the date sorted by, or (sorting by name) the last date chosen.
+    var dateColumn by rememberSaveable { mutableStateOf(BinSort.Updated) }
+    fun sortBy(option: BinSort) {
+        if (option == sort) {
+            ascending = !ascending
+        } else {
+            sort = option
+            ascending = option == BinSort.Name
+        }
+        if (option != BinSort.Name) dateColumn = option
+    }
     val matching = if (queryText.isEmpty()) {
         bins
     } else {
@@ -184,12 +196,7 @@ fun BinsListContent(
                                         }
                                     },
                                     onClick = {
-                                        if (current) {
-                                            ascending = !ascending
-                                        } else {
-                                            sort = option
-                                            ascending = option == BinSort.Name
-                                        }
+                                        sortBy(option)
                                         sortMenu = false
                                     },
                                 )
@@ -205,10 +212,14 @@ fun BinsListContent(
                 )
                 shown.isEmpty() -> BinMessage("No bins match “$queryText”.")
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+                    item(key = "header") {
+                        BinTableHeader(sort, ascending, dateColumn, selecting, onSort = ::sortBy)
+                    }
                     items(shown, key = { it.bin.id }) { entry ->
                         val id = entry.bin.id
                         BinRow(
                             entry,
+                            date = if (dateColumn == BinSort.Created) entry.bin.createdAt else entry.bin.updatedAt,
                             selected = if (selecting) id in pickedIds else null,
                             onClick = { if (selecting) toggle(id) else onOpen(entry.bin) },
                             onLongClick = { toggle(id) },
@@ -322,7 +333,7 @@ private fun RenameBinsDialog(bins: List<Bin>, onSave: (Map<Long, String>) -> Uni
 }
 
 @Composable
-private fun BinRow(entry: BinWithCount, selected: Boolean?, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun BinRow(entry: BinWithCount, date: Long, selected: Boolean?, onClick: () -> Unit, onLongClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -334,7 +345,7 @@ private fun BinRow(entry: BinWithCount, selected: Boolean?, onClick: () -> Unit,
             Checkbox(checked = selected, onCheckedChange = null)
             Spacer(Modifier.width(12.dp))
         }
-        BinIcon(48.dp)
+        BinThumbnail(entry.bin, 48.dp)
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -351,7 +362,56 @@ private fun BinRow(entry: BinWithCount, selected: Boolean?, onClick: () -> Unit,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        Text(
+            formatAddedDay(date),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(DATE_COLUMN_WIDTH),
+        )
     }
+}
+
+private val DATE_COLUMN_WIDTH = 88.dp
+
+/** The Bins tab's column headings: Name and the date column; tapping one sorts by it, again flips the order. */
+@Composable
+private fun BinTableHeader(sort: BinSort, ascending: Boolean, dateColumn: BinSort, selecting: Boolean, onSort: (BinSort) -> Unit) {
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        ) {
+            // Over the checkbox (when picking) and the thumbnail.
+            Spacer(Modifier.width(if (selecting) 100.dp else 64.dp))
+            BinHeaderCell("Name", BinSort.Name, sort, ascending, onSort, Modifier.weight(1f))
+            BinHeaderCell(dateColumn.label, dateColumn, sort, ascending, onSort, Modifier.width(DATE_COLUMN_WIDTH), TextAlign.End)
+        }
+        HorizontalDivider()
+    }
+}
+
+@Composable
+private fun BinHeaderCell(
+    label: String,
+    key: BinSort,
+    current: BinSort,
+    ascending: Boolean,
+    onSort: (BinSort) -> Unit,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign = TextAlign.Start,
+) {
+    val active = key == current
+    Text(
+        text = if (active) "$label ${if (ascending) "▴" else "▾"}" else label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = textAlign,
+        modifier = modifier
+            .clickable { onSort(key) }
+            .padding(vertical = 8.dp),
+    )
 }
 
 /** How the Bins tab is ordered. */
@@ -408,6 +468,20 @@ private fun binCodeLine(bin: Bin): String? = when {
     else -> bin.code
 }
 
+/** A bin's photo, cropped square, or the bin icon when it has none. */
+@Composable
+internal fun BinThumbnail(bin: Bin, size: Dp) {
+    if (bin.photoPath == null) return BinIcon(size)
+    AsyncImage(
+        model = File(bin.photoPath),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(size / 6)),
+    )
+}
+
 @Composable
 private fun BinIcon(size: Dp) {
     Box(
@@ -417,7 +491,12 @@ private fun BinIcon(size: Dp) {
             .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.secondaryContainer),
     ) {
-        Icon(AppIcons.QrCode, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+        Icon(
+            AppIcons.Bin,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(size * 0.5f),
+        )
     }
 }
 

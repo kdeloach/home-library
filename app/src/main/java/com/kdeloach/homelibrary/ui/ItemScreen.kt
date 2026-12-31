@@ -350,9 +350,14 @@ private fun BinChip(bin: Bin, onOpen: () -> Unit, onMove: () -> Unit, onTakeOut:
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .height(32.dp)
-                    .padding(start = 8.dp, end = 12.dp),
+                    .padding(start = if (bin.photoPath != null) 4.dp else 8.dp, end = 12.dp),
             ) {
-                Icon(AppIcons.Bin, contentDescription = null, modifier = Modifier.size(18.dp))
+                // The bin's photo when it has one.
+                if (bin.photoPath != null) {
+                    BinThumbnail(bin, 24.dp)
+                } else {
+                    Icon(AppIcons.Bin, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
                 Spacer(Modifier.width(8.dp))
                 Text(bin.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
