@@ -286,16 +286,17 @@ val TAG_COLUMNS = listOf(TagSort.Items, TagSort.SubTags, TagSort.Created)
 
 private const val TAGS_TABLE = "tags"
 
-/** Orders tags by [sort] (names A→Z; counts and dates lowest first), then name; [subTags] counts a tag's direct sub-tags. */
+/** Orders tags by [sort] ([ascending]: names A→Z, counts and dates lowest first), ties by name; [subTags] counts a tag's direct sub-tags. */
 fun tagOrder(sort: TagSort, ascending: Boolean, subTags: (Long) -> Int): Comparator<TagWithCount> {
     val byName = compareBy<TagWithCount>({ it.tag.name.lowercase() }, { it.tag.id })
     val key: Comparator<TagWithCount> = when (sort) {
         TagSort.Name -> byName
-        TagSort.Items -> compareBy<TagWithCount> { it.itemCount }.then(byName)
-        TagSort.SubTags -> compareBy<TagWithCount> { subTags(it.tag.id) }.then(byName)
-        TagSort.Created -> compareBy<TagWithCount>({ it.tag.createdAt }, { it.tag.id })
+        TagSort.Items -> compareBy { it.itemCount }
+        TagSort.SubTags -> compareBy { subTags(it.tag.id) }
+        TagSort.Created -> compareBy { it.tag.createdAt }
     }
-    return if (ascending) key else key.reversed()
+    // Ties stay A→Z whichever way the column is sorted.
+    return (if (ascending) key else key.reversed()).then(byName)
 }
 
 /** The Tags list's headings: Name and the chosen columns; tapping one sorts by it, again flips the order. */

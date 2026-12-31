@@ -35,6 +35,7 @@ class TableColumnsTest {
         assertEquals(listOf(1L, 3L, 4L, 2L), order(TagSort.Name, true))
         assertEquals(listOf(2L, 1L, 3L, 4L), order(TagSort.Items, false))
         assertEquals(listOf(1L, 4L, 3L, 2L), order(TagSort.Created, false))
+        // Ties (x and y have no sub-tags) stay A→Z.
         assertEquals(listOf(1L, 3L, 4L, 2L), order(TagSort.SubTags, false))
     }
 }
