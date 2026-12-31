@@ -25,6 +25,8 @@ data class MetadataSettings(
     val openProductsFacts: Boolean = true,
     /** RAWG API key, for looking up video games. */
     val rawgKey: String = "",
+    /** The highest BIN-NNN number given to a new bin, so numbers aren't reused after a bin is deleted. */
+    val lastBinNumber: Int = 0,
 ) {
     /** Movie lookups only run when switched on and a TMDB key is present. */
     val lookupEnabled: Boolean get() = lookupOn && tmdbKey.isNotBlank()
@@ -57,6 +59,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             openFoodFacts = prefs.getBoolean(KEY_OPEN_FOOD_FACTS, true),
             openProductsFacts = prefs.getBoolean(KEY_OPEN_PRODUCTS_FACTS, true),
             rawgKey = prefs.getString(KEY_RAWG_KEY, "").orEmpty(),
+            lastBinNumber = prefs.getInt(KEY_LAST_BIN_NUMBER, 0),
         ),
     )
     override val settings: StateFlow<MetadataSettings> = state.asStateFlow()
@@ -74,6 +77,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             .putBoolean(KEY_OPEN_FOOD_FACTS, next.openFoodFacts)
             .putBoolean(KEY_OPEN_PRODUCTS_FACTS, next.openProductsFacts)
             .putString(KEY_RAWG_KEY, next.rawgKey)
+            .putInt(KEY_LAST_BIN_NUMBER, next.lastBinNumber)
             .apply()
     }
 
@@ -87,5 +91,6 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         const val KEY_OPEN_FOOD_FACTS = "open_food_facts"
         const val KEY_OPEN_PRODUCTS_FACTS = "open_products_facts"
         const val KEY_RAWG_KEY = "rawg_key"
+        const val KEY_LAST_BIN_NUMBER = "last_bin_number"
     }
 }

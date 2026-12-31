@@ -98,6 +98,8 @@ fun BinsListContent(
     /** How many items are in no bin; the "Not in a bin" row below the bins opens them. */
     unbinnedCount: Int = 0,
     onOpenUnbinned: () -> Unit = {},
+    /** The highest bin number given out so far: New bin's code comes after it. */
+    lastBinNumber: Int = 0,
 ) {
     val query = rememberTextFieldState()
     val queryText = query.text.toString().trim()
@@ -218,8 +220,8 @@ fun BinsListContent(
     }
 
     if (naming) {
-        // The new bin's code (what its printed QR holds) is the next free BIN-NNN; the name starts as it.
-        val code = remember { nextBinCode(bins.map { it.bin.code }) }
+        // The new bin's code (what its printed QR holds) is the next BIN-NNN; the name starts as it.
+        val code = remember { nextBinCode(bins.map { it.bin.code }, lastBinNumber) }
         val name = rememberTextFieldState(initialText = code)
         AlertDialog(
             onDismissRequest = { naming = false },

@@ -24,13 +24,19 @@ data class Bin(
     val label: String get() = name?.takeIf { it.isNotBlank() } ?: code ?: "Unnamed bin"
 }
 
+/** The number in a BIN-NNN code (any case), or null for any other code. */
+fun binNumber(code: String?): Int? =
+    code?.trim()?.let { Regex("BIN-(\\d+)", RegexOption.IGNORE_CASE).matchEntire(it) }?.groupValues?.get(1)?.toIntOrNull()
+
 /**
- * The code for a bin added in the app: the first free BIN-001, BIN-002, … (ignoring case), easy to
- * read on a printed label. It's also the new bin's default name.
+ * The code for a bin added in the app: BIN-NNN with the number after the highest one used so far
+ * ([lastNumber], or any BIN-NNN in [taken]), easy to read on a printed label; numbers aren't
+ * reused. It's also the new bin's default name.
  */
-fun nextBinCode(taken: Collection<String?>): String {
+fun nextBinCode(taken: Collection<String?>, lastNumber: Int = 0): String {
     val used = taken.mapNotNull { it?.trim()?.lowercase() }.toSet()
-    return generateSequence(1) { it + 1 }.map { "BIN-%03d".format(it) }.first { it.lowercase() !in used }
+    val start = maxOf(lastNumber, taken.maxOfOrNull { binNumber(it) ?: 0 } ?: 0) + 1
+    return generateSequence(start) { it + 1 }.map { "BIN-%03d".format(it) }.first { it.lowercase() !in used }
 }
 
 /** A bin and how many items are in it. */

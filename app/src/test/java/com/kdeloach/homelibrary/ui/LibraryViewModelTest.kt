@@ -992,7 +992,7 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun bins_addedInTheApp_getTheNextBinCode_namesCanRepeat_andCodesCanBeLinked() {
+    fun bins_addedInTheApp_getTheNextBinNumber_neverReused_namesCanRepeat_andCodesCanBeLinked() {
         scanAndSave(scan)
         var newId: Long? = null
         viewModel.createBin(" Attic ") { newId = it }
@@ -1018,13 +1018,19 @@ class LibraryViewModelTest {
         assertEquals("BIN-002", tagDao.getBinNow(second.id).code)
         viewModel.setBinCode(attic.id, null) { problems += it }
         assertNull(tagDao.getBinNow(attic.id).code)
-        // The freed number is used again.
+        // Numbers aren't reused, even after the newest bin is deleted.
         viewModel.createBin("") {}
-        assertEquals("BIN-001", tagDao.bins.value.last().code)
+        val fourth = tagDao.bins.value.last()
+        assertEquals("BIN-004", fourth.code)
+        viewModel.deleteBin(fourth.id)
+        viewModel.createBin("") {}
+        assertEquals("BIN-005", tagDao.bins.value.last().code)
 
         viewModel.renameBins(mapOf(attic.id to "Box", second.id to " box "))
         assertEquals(listOf("Box", "box"), listOf(tagDao.getBinNow(attic.id).label, tagDao.getBinNow(second.id).label))
-        assertEquals("BIN-002", nextBinCode(listOf("bin-001", null, "BIN-003")))
+        assertEquals("BIN-004", nextBinCode(listOf("bin-001", null, "BIN-003")))
+        assertEquals("BIN-012", nextBinCode(listOf("BIN-002", "BIN-011"), lastNumber = 9))
+        assertEquals("BIN-008", nextBinCode(listOf("BIN-002"), lastNumber = 7))
     }
 
     @Test

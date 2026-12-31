@@ -629,6 +629,7 @@ private fun App(viewModel: LibraryViewModel) {
                         onRenameBins = viewModel::renameBins,
                         unbinnedCount = allItems.count { it.binId == null },
                         onOpenUnbinned = { push(UNBINNED) },
+                        lastBinNumber = settings.lastBinNumber,
                         onPrint = { picked -> printBinLabels(context, picked) },
                         modifier = modifier,
                     )

@@ -1,6 +1,7 @@
 package com.kdeloach.homelibrary.ui
 
 import com.kdeloach.homelibrary.data.nextBinCode
+import com.kdeloach.homelibrary.data.binNumber
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kdeloach.homelibrary.data.Bin
@@ -1139,7 +1140,8 @@ class LibraryViewModel(
     }
 
     /**
-     * Adds a bin with the next free code, BIN-NNN ([nextBinCode], skipping item barcodes), named
+     * Adds a bin with the next code, BIN-NNN ([nextBinCode]: after the highest number given so far,
+     * [MetadataSettings.lastBinNumber], skipping item barcodes), named
      * [name]; a blank name, or one that's just the code, leaves it unnamed so the code shows.
      * [onCreated] gets its id.
      */
@@ -1148,11 +1150,14 @@ class LibraryViewModel(
             try {
                 val id = binLock.withLock {
                     val taken = tagDao.observeBins().first().map { it.bin.code }.toMutableList<String?>()
-                    var code = nextBinCode(taken)
+                    val last = settingsStore.settings.value.lastBinNumber
+                    var code = nextBinCode(taken, last)
                     while (dao.findByBarcode(code) != null) {
                         taken += code
-                        code = nextBinCode(taken)
+                        code = nextBinCode(taken, last)
                     }
+                    val number = binNumber(code) ?: last
+                    settingsStore.update { it.copy(lastBinNumber = maxOf(it.lastBinNumber, number)) }
                     val wanted = name.trim().takeIf { it.isNotEmpty() && it != code }
                     tagDao.insertBin(Bin(code = code, name = wanted, createdAt = clock()))
                 }
