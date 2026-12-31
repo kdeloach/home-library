@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary
 
+import com.kdeloach.homelibrary.ui.BIN_COLUMNS
 import com.kdeloach.homelibrary.bins.printBinLabels
 import android.content.Context
 import android.content.Intent
@@ -630,6 +631,8 @@ private fun App(viewModel: LibraryViewModel) {
                         unbinnedCount = allItems.count { it.binId == null },
                         onOpenUnbinned = { push(UNBINNED) },
                         lastBinNumber = settings.lastBinNumber,
+                        columns = BIN_COLUMNS.filter { it.key in settings.binColumns }.toSet(),
+                        onColumnsChange = { picked -> viewModel.setBinColumns(picked.map { it.key }.toSet()) },
                         onPrint = { picked -> printBinLabels(context, picked) },
                         modifier = modifier,
                     )

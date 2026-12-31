@@ -101,14 +101,16 @@ fun BinsListContent(
     onOpenUnbinned: () -> Unit = {},
     /** The highest bin number given out so far: New bin's code comes after it. */
     lastBinNumber: Int = 0,
+    /** The columns shown after Name, chosen with the columns button (kept in settings). */
+    columns: Set<BinSort> = setOf(BinSort.Updated),
+    onColumnsChange: (Set<BinSort>) -> Unit = {},
 ) {
     val query = rememberTextFieldState()
     val queryText = query.text.toString().trim()
     var sort by rememberSaveable { mutableStateOf(BinSort.Updated) }
     var ascending by rememberSaveable { mutableStateOf(false) }
-    var sortMenu by remember { mutableStateOf(false) }
-    // The date column shows the date sorted by, or (sorting by name) the last date chosen.
-    var dateColumn by rememberSaveable { mutableStateOf(BinSort.Updated) }
+    var columnsMenu by remember { mutableStateOf(false) }
+    // Tapping a heading sorts by it; tapping it again flips the order. Names start A→Z, the rest highest first.
     fun sortBy(option: BinSort) {
         if (option == sort) {
             ascending = !ascending
@@ -116,7 +118,6 @@ fun BinsListContent(
             sort = option
             ascending = option == BinSort.Name
         }
-        if (option != BinSort.Name) dateColumn = option
     }
     val matching = if (queryText.isEmpty()) {
         bins
@@ -182,23 +183,16 @@ fun BinsListContent(
                         ),
                         modifier = Modifier.weight(1f),
                     )
-                    // Sort by Name, Created or Updated; picking the current one again flips the order.
+                    // Which columns follow Name.
                     Box {
-                        IconButton(onClick = { sortMenu = true }) { Icon(AppIcons.Sort, contentDescription = "Sort bins") }
-                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                            for (option in BinSort.entries) {
-                                val current = option == sort
+                        IconButton(onClick = { columnsMenu = true }) { Icon(AppIcons.ViewColumn, contentDescription = "Columns") }
+                        DropdownMenu(expanded = columnsMenu, onDismissRequest = { columnsMenu = false }) {
+                            for (option in BIN_COLUMNS) {
+                                val shownColumn = option in columns
                                 DropdownMenuItem(
                                     text = { Text(option.label) },
-                                    leadingIcon = {
-                                        if (current) {
-                                            Icon(if (ascending) AppIcons.ArrowUpward else AppIcons.ArrowDownward, contentDescription = null)
-                                        }
-                                    },
-                                    onClick = {
-                                        sortBy(option)
-                                        sortMenu = false
-                                    },
+                                    leadingIcon = { Checkbox(checked = shownColumn, onCheckedChange = null) },
+                                    onClick = { onColumnsChange(if (shownColumn) columns - option else columns + option) },
                                 )
                             }
                         }
@@ -213,13 +207,13 @@ fun BinsListContent(
                 shown.isEmpty() -> BinMessage("No bins match “$queryText”.")
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
                     item(key = "header") {
-                        BinTableHeader(sort, ascending, dateColumn, selecting, onSort = ::sortBy)
+                        BinTableHeader(sort, ascending, BIN_COLUMNS.filter { it in columns }, selecting, onSort = ::sortBy)
                     }
                     items(shown, key = { it.bin.id }) { entry ->
                         val id = entry.bin.id
                         BinRow(
                             entry,
-                            date = if (dateColumn == BinSort.Created) entry.bin.createdAt else entry.bin.updatedAt,
+                            columns = BIN_COLUMNS.filter { it in columns },
                             selected = if (selecting) id in pickedIds else null,
                             onClick = { if (selecting) toggle(id) else onOpen(entry.bin) },
                             onLongClick = { toggle(id) },
@@ -333,7 +327,7 @@ private fun RenameBinsDialog(bins: List<Bin>, onSave: (Map<Long, String>) -> Uni
 }
 
 @Composable
-private fun BinRow(entry: BinWithCount, date: Long, selected: Boolean?, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun BinRow(entry: BinWithCount, columns: List<BinSort>, selected: Boolean?, onClick: () -> Unit, onLongClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -354,29 +348,38 @@ private fun BinRow(entry: BinWithCount, date: Long, selected: Boolean?, onClick:
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // The item count is here unless it has its own column.
+            val countLine = itemCountLabel(entry.itemCount).takeIf { BinSort.Items !in columns }
             Text(
-                listOfNotNull(binCodeLine(entry.bin), itemCountLabel(entry.itemCount)).joinToString(" · "),
+                listOfNotNull(binCodeLine(entry.bin), countLine).joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            formatAddedDay(date),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.End,
-            modifier = Modifier.width(DATE_COLUMN_WIDTH),
-        )
+        for (column in columns) {
+            Text(
+                when (column) {
+                    BinSort.Created -> formatAddedDay(entry.bin.createdAt)
+                    BinSort.Updated -> formatAddedDay(entry.bin.updatedAt)
+                    else -> entry.itemCount.toString()
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(column.width),
+            )
+        }
     }
 }
 
-private val DATE_COLUMN_WIDTH = 88.dp
+/** The columns that can follow Name, in the order they're shown. */
+val BIN_COLUMNS = listOf(BinSort.Items, BinSort.Created, BinSort.Updated)
 
-/** The Bins tab's column headings: Name and the date column; tapping one sorts by it, again flips the order. */
+/** The Bins tab's column headings: Name and the chosen columns; tapping one sorts by it, again flips the order. */
 @Composable
-private fun BinTableHeader(sort: BinSort, ascending: Boolean, dateColumn: BinSort, selecting: Boolean, onSort: (BinSort) -> Unit) {
+private fun BinTableHeader(sort: BinSort, ascending: Boolean, columns: List<BinSort>, selecting: Boolean, onSort: (BinSort) -> Unit) {
     Column {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -385,7 +388,9 @@ private fun BinTableHeader(sort: BinSort, ascending: Boolean, dateColumn: BinSor
             // Over the checkbox (when picking) and the thumbnail.
             Spacer(Modifier.width(if (selecting) 100.dp else 64.dp))
             BinHeaderCell("Name", BinSort.Name, sort, ascending, onSort, Modifier.weight(1f))
-            BinHeaderCell(dateColumn.label, dateColumn, sort, ascending, onSort, Modifier.width(DATE_COLUMN_WIDTH), TextAlign.End)
+            for (column in columns) {
+                BinHeaderCell(column.label, column, sort, ascending, onSort, Modifier.width(column.width), TextAlign.End)
+            }
         }
         HorizontalDivider()
     }
@@ -415,7 +420,12 @@ private fun BinHeaderCell(
 }
 
 /** How the Bins tab is ordered. */
-enum class BinSort(val label: String) { Name("Name"), Created("Created"), Updated("Updated") }
+enum class BinSort(val label: String, val key: String, val width: Dp) {
+    Name("Name", "name", 0.dp),
+    Items("Items", "items", 56.dp),
+    Created("Created", "created", 80.dp),
+    Updated("Updated", "updated", 80.dp),
+}
 
 /** [bins] in [sort] order (Name: by label, ignoring case; dates: by time, then id). */
 fun sortBins(bins: List<BinWithCount>, sort: BinSort, ascending: Boolean): List<BinWithCount> {
@@ -423,6 +433,7 @@ fun sortBins(bins: List<BinWithCount>, sort: BinSort, ascending: Boolean): List<
         BinSort.Name -> compareBy<BinWithCount>({ it.bin.label.lowercase() }, { it.bin.id })
         BinSort.Created -> compareBy<BinWithCount>({ it.bin.createdAt }, { it.bin.id })
         BinSort.Updated -> compareBy<BinWithCount>({ it.bin.updatedAt }, { it.bin.id })
+        BinSort.Items -> compareBy<BinWithCount>({ it.itemCount }, { it.bin.id })
     }
     return bins.sortedWith(if (ascending) comparator else comparator.reversed())
 }

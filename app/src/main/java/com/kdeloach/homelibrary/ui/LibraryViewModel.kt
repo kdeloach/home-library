@@ -1266,6 +1266,8 @@ class LibraryViewModel(
 
     fun setTagListView(on: Boolean) = settingsStore.update { it.copy(tagListView = on) }
 
+    fun setBinColumns(keys: Set<String>) = settingsStore.update { it.copy(binColumns = keys) }
+
     fun setListView(on: Boolean) = settingsStore.update { it.copy(listView = on) }
 
     fun setDebugLog(on: Boolean) {
