@@ -159,6 +159,11 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
     override suspend fun deleteBin(id: Long) {
         bins.value = bins.value.filterNot { it.id == id }
     }
+    override suspend fun binsOfItems(itemIds: List<Long>): List<Long> =
+        itemDao.items.value.filter { it.id in itemIds }.mapNotNull { it.binId }.distinct()
+    override suspend fun touchBins(binIds: List<Long>, at: Long) {
+        bins.value = bins.value.map { if (it.id in binIds) it.copy(updatedAt = at) else it }
+    }
     override suspend fun clearBin(binId: Long) {
         itemDao.items.value = itemDao.items.value.map { if (it.binId == binId) it.copy(binId = null, binnedAt = null) else it }
     }
@@ -984,11 +989,24 @@ class LibraryViewModelTest {
         assertEquals(1, tagDao.bins.value.size)
         viewModel.addBin(ScanResult.Success("BIN-2", "QR code", "Text")) { id, _ -> results += id to null }
         val other = tagDao.bins.value.single { it.code == "BIN-2" }
+        // Moving counts as an update of the bin left and the bin entered.
+        tagDao.bins.value = tagDao.bins.value.map { it.copy(updatedAt = 0) }
         viewModel.moveItemsToBin(setOf(itemId), other.id)
+        assertEquals(listOf(1_000L, 1_000L), tagDao.bins.value.map { it.updatedAt })
         assertEquals(other.id, dao.items.value.single().binId)
         viewModel.deleteBin(other.id)
         assertNull(dao.items.value.single().binId)
         assertEquals(listOf("BIN-1"), tagDao.bins.value.map { it.code })
+    }
+
+    @Test
+    fun bins_sortByName_created_orUpdated() {
+        fun bin(id: Long, name: String, created: Long, updated: Long) =
+            BinWithCount(Bin(id = id, code = "C$id", name = name, createdAt = created, updatedAt = updated), 0)
+        val bins = listOf(bin(1, "garage", 10, 50), bin(2, "Attic", 20, 30), bin(3, "basement", 30, 40))
+        assertEquals(listOf(2L, 3L, 1L), sortBins(bins, BinSort.Name, ascending = true).map { it.bin.id })
+        assertEquals(listOf(3L, 2L, 1L), sortBins(bins, BinSort.Created, ascending = false).map { it.bin.id })
+        assertEquals(listOf(1L, 3L, 2L), sortBins(bins, BinSort.Updated, ascending = false).map { it.bin.id })
     }
 
     @Test

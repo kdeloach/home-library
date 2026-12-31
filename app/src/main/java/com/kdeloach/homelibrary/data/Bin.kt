@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary.data
 
+import androidx.room3.ColumnInfo
 import androidx.room3.Embedded
 import androidx.room3.Entity
 import androidx.room3.Index
@@ -20,6 +21,9 @@ data class Bin(
     /** A photo of the box or shelf (a file in app storage). */
     val photoPath: String? = null,
     val notes: String? = null,
+    /** When items last went in or came out (ms); starts as [createdAt]. Sorts the Bins tab. */
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = createdAt,
 ) {
     val label: String get() = name?.takeIf { it.isNotBlank() } ?: code ?: "Unnamed bin"
 }

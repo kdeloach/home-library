@@ -120,6 +120,14 @@ interface TagDao {
     @Query("DELETE FROM bins WHERE id = :id")
     suspend fun deleteBin(id: Long)
 
+    /** The bins items [itemIds] are in. */
+    @Query("SELECT DISTINCT binId FROM items WHERE id IN (:itemIds) AND binId IS NOT NULL")
+    suspend fun binsOfItems(itemIds: List<Long>): List<Long>
+
+    /** Notes that items went in or out of bins [binIds] at [at]. */
+    @Query("UPDATE bins SET updatedAt = :at WHERE id IN (:binIds)")
+    suspend fun touchBins(binIds: List<Long>, at: Long)
+
     /** Takes every item out of bin [binId]. */
     @Query("UPDATE items SET binId = NULL, binnedAt = NULL WHERE binId = :binId")
     suspend fun clearBin(binId: Long)

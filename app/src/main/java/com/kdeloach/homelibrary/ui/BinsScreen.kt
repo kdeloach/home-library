@@ -103,7 +103,10 @@ fun BinsListContent(
 ) {
     val query = rememberTextFieldState()
     val queryText = query.text.toString().trim()
-    val shown = if (queryText.isEmpty()) {
+    var sort by rememberSaveable { mutableStateOf(BinSort.Updated) }
+    var ascending by rememberSaveable { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
+    val matching = if (queryText.isEmpty()) {
         bins
     } else {
         bins.filter { entry ->
@@ -111,6 +114,7 @@ fun BinsListContent(
                 entry.bin.name.orEmpty().contains(queryText, ignoreCase = true)
         }
     }
+    val shown = sortBins(matching, sort, ascending)
     var picked by rememberSaveable { mutableStateOf(LongArray(0)) }
     // Bins deleted elsewhere drop out of the selection.
     val pickedIds = picked.toSet().intersect(bins.map { it.bin.id }.toSet())
@@ -145,25 +149,54 @@ fun BinsListContent(
                     IconButton(onClick = { renaming = true }) { Icon(AppIcons.Edit, contentDescription = "Rename") }
                 }
             } else {
-                TextField(
-                    state = query,
-                    placeholder = { Text("Search") },
-                    leadingIcon = { MenuButton(onOpenMenu) },
-                    trailingIcon = if (queryText.isNotEmpty()) {
-                        { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
-                    } else {
-                        null
-                    },
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    shape = RoundedCornerShape(28.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                ) {
+                    TextField(
+                        state = query,
+                        placeholder = { Text("Search") },
+                        leadingIcon = { MenuButton(onOpenMenu) },
+                        trailingIcon = if (queryText.isNotEmpty()) {
+                            { IconButton(onClick = { query.clearText() }) { Icon(AppIcons.Close, contentDescription = "Clear search") } }
+                        } else {
+                            null
+                        },
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        shape = RoundedCornerShape(28.dp),
+                        colors = TextFieldDefaults.colors(
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    // Sort by Name, Created or Updated; picking the current one again flips the order.
+                    Box {
+                        IconButton(onClick = { sortMenu = true }) { Icon(AppIcons.Sort, contentDescription = "Sort bins") }
+                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                            for (option in BinSort.entries) {
+                                val current = option == sort
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    leadingIcon = {
+                                        if (current) {
+                                            Icon(if (ascending) AppIcons.ArrowUpward else AppIcons.ArrowDownward, contentDescription = null)
+                                        }
+                                    },
+                                    onClick = {
+                                        if (current) {
+                                            ascending = !ascending
+                                        } else {
+                                            sort = option
+                                            ascending = option == BinSort.Name
+                                        }
+                                        sortMenu = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
             }
             when {
                 bins.isEmpty() -> BinMessage(
@@ -319,6 +352,19 @@ private fun BinRow(entry: BinWithCount, selected: Boolean?, onClick: () -> Unit,
             )
         }
     }
+}
+
+/** How the Bins tab is ordered. */
+enum class BinSort(val label: String) { Name("Name"), Created("Created"), Updated("Updated") }
+
+/** [bins] in [sort] order (Name: by label, ignoring case; dates: by time, then id). */
+fun sortBins(bins: List<BinWithCount>, sort: BinSort, ascending: Boolean): List<BinWithCount> {
+    val comparator: Comparator<BinWithCount> = when (sort) {
+        BinSort.Name -> compareBy<BinWithCount>({ it.bin.label.lowercase() }, { it.bin.id })
+        BinSort.Created -> compareBy<BinWithCount>({ it.bin.createdAt }, { it.bin.id })
+        BinSort.Updated -> compareBy<BinWithCount>({ it.bin.updatedAt }, { it.bin.id })
+    }
+    return bins.sortedWith(if (ascending) comparator else comparator.reversed())
 }
 
 /** The last row of the Bins tab: items that aren't in any bin. */

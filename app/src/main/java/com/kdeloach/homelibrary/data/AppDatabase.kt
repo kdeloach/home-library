@@ -12,7 +12,7 @@ import androidx.sqlite.execSQL
 // Version 18 is the baseline: the migrations up to it were squashed away, so an older
 // database is wiped. Every schema change from here on needs a migration from 18 so the
 // library is kept.
-@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 21, exportSchema = false)
+@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 22, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
     abstract fun tagDao(): TagDao
@@ -22,9 +22,20 @@ abstract class AppDatabase : RoomDatabase() {
             Room.databaseBuilder<AppDatabase>(context.applicationContext, "home-library.db")
                 // Use the platform's SQLite rather than bundling a copy.
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21)
+                .addMigrations(MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
+
+        /** Bins remember when items last went in or out ([Bin.updatedAt]): their newest item, else their creation. */
+        private val MIGRATION_21_22 = object : Migration(21, 22) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE bins ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL(
+                    "UPDATE bins SET updatedAt = MAX(createdAt, " +
+                        "COALESCE((SELECT MAX(binnedAt) FROM items WHERE items.binId = bins.id), 0))",
+                )
+            }
+        }
 
         /** Generated bin codes (HLBIN-XXXXXXXX) become BIN-NNN, readable on a printed label. */
         private val MIGRATION_20_21 = object : Migration(20, 21) {

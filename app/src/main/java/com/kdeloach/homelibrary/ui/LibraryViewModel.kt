@@ -1235,7 +1235,10 @@ class LibraryViewModel(
         if (itemIds.isEmpty()) return
         viewModelScope.launch {
             try {
+                // Both the bins they leave and the one they go into count as updated.
+                val touched = tagDao.binsOfItems(itemIds.toList()) + listOfNotNull(binId)
                 tagDao.setItemsBin(itemIds.toList(), binId)
+                tagDao.touchBins(touched.distinct(), clock())
             } catch (e: Exception) {
                 DebugLog.e("Couldn't move ${itemIds.size} items to bin $binId", e)
             }
@@ -1246,6 +1249,7 @@ class LibraryViewModel(
         viewModelScope.launch {
             tagDao.deleteLinksForItem(item.id)
             dao.deleteById(item.id)
+            item.binId?.let { tagDao.touchBins(listOf(it), clock()) }
             item.coverPath?.let { coverStore.delete(it) }
             item.boxArtPath?.let { coverStore.delete(it) }
             if ((_status.value as? ScanStatus.Scanned)?.item?.id == item.id) {
