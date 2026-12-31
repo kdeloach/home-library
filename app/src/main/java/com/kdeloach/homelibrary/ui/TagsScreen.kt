@@ -32,7 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -75,10 +75,8 @@ import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
 fun TagsListContent(
     tags: List<TagWithCount>,
     onOpen: (Tag) -> Unit,
-    /** The header's "New tag" button: asks for the name (see [naming]). */
+    /** The + button at the bottom right: asks for the new tag's name (see [naming]). */
     onAdd: () -> Unit,
-    /** The camera button for adding items, the same as on the other tabs; null hides it. */
-    onAddClick: (() -> Unit)?,
     /** Asking for the new tag's name. */
     naming: Boolean,
     onCreate: (String) -> Unit,
@@ -144,15 +142,11 @@ fun TagsListContent(
                     ),
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(8.dp))
-                FilledTonalIconButton(onClick = onAdd) {
-                    Icon(AppIcons.Add, contentDescription = if (parent == null) "New tag" else "New sub-tag")
-                }
             }
             when {
                 parent != null && scoped.isEmpty() -> CenteredMessage("No sub-tags yet. Tap + to create one.")
                 tags.isEmpty() -> CenteredMessage(
-                    "No tags yet. Tags group items, for example the box or shelf they're stored in. Tap the + beside the search box to create one.",
+                    "No tags yet. Tags group items, for example by genre or room. Tap + to create one.",
                 )
                 shown.isEmpty() -> CenteredMessage("No tags match “$queryText”.")
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
@@ -174,11 +168,13 @@ fun TagsListContent(
                 }
             }
         }
-        if (onAddClick != null) {
-            AddButton(
-                onClick = onAddClick,
-                modifier = Modifier.align(Alignment.BottomEnd),
-            )
+        FloatingActionButton(
+            onClick = onAdd,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp),
+        ) {
+            Icon(AppIcons.Add, contentDescription = if (parent == null) "New tag" else "New sub-tag")
         }
     }
 
@@ -666,7 +662,6 @@ private fun TagsListPreview() {
         tags,
         onOpen = {},
         onAdd = {},
-        onAddClick = {},
         naming = false,
         onCreate = {},
         onCancelCreate = {},

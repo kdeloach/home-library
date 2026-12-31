@@ -599,7 +599,6 @@ private fun App(viewModel: LibraryViewModel) {
                         TagsListContent(
                             tags = tags,
                             onOpen = { push("$TAG${it.id}") },
-                            onAddClick = if (parent == null) openCamera else null,
                             onAdd = { namingTag = true },
                             naming = namingTag,
                             onCreate = { name ->
