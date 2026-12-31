@@ -1,7 +1,6 @@
 package com.kdeloach.homelibrary.ui
 
-import com.kdeloach.homelibrary.data.binNameTaken
-import com.kdeloach.homelibrary.data.nextBinName
+import com.kdeloach.homelibrary.data.nextBinCode
 import com.kdeloach.homelibrary.bins.qrBitmap
 import java.io.File
 import coil3.compose.AsyncImage
@@ -212,8 +211,9 @@ fun BinsListContent(
     }
 
     if (naming) {
-        val name = rememberTextFieldState(initialText = nextBinName(bins.map { it.bin.name }))
-        val taken = binNameTaken(name.text.toString(), bins.map { it.bin })
+        // The new bin's code (what its printed QR holds) is the next free BIN-NNN; the name starts as it.
+        val code = remember { nextBinCode(bins.map { it.bin.code }) }
+        val name = rememberTextFieldState(initialText = code)
         AlertDialog(
             onDismissRequest = { naming = false },
             title = { Text("New bin") },
@@ -221,18 +221,12 @@ fun BinsListContent(
                 OutlinedTextField(
                     state = name,
                     label = { Text("Name") },
-                    isError = taken,
-                    supportingText = if (taken) {
-                        { Text("Another bin has this name") }
-                    } else {
-                        null
-                    },
+                    supportingText = { Text("Code $code") },
                     lineLimits = TextFieldLineLimits.SingleLine,
                 )
             },
             confirmButton = {
                 TextButton(
-                    enabled = name.text.isNotBlank() && !taken,
                     onClick = {
                         naming = false
                         onCreateBin(name.text.toString())
@@ -246,7 +240,6 @@ fun BinsListContent(
         val toRename = bins.map { it.bin }.filter { it.id in pickedIds }
         RenameBinsDialog(
             bins = toRename,
-            others = bins.map { it.bin }.filter { it.id !in pickedIds },
             onSave = { names ->
                 renaming = false
                 picked = LongArray(0)
@@ -259,15 +252,8 @@ fun BinsListContent(
 
 /** A text box per bin, all saved together. */
 @Composable
-private fun RenameBinsDialog(bins: List<Bin>, others: List<Bin>, onSave: (Map<Long, String>) -> Unit, onDismiss: () -> Unit) {
+private fun RenameBinsDialog(bins: List<Bin>, onSave: (Map<Long, String>) -> Unit, onDismiss: () -> Unit) {
     val fields = remember(bins.map { it.id }) { bins.map { it to TextFieldState(it.name.orEmpty()) } }
-    // Names are unique: a clash with another bin, or with another box here, is marked.
-    val wanted = fields.map { (_, state) -> state.text.toString().trim().lowercase() }
-    fun clashes(index: Int): Boolean {
-        val name = wanted[index]
-        return name.isNotEmpty() && (binNameTaken(name, others) || wanted.count { it == name } > 1)
-    }
-    val anyClash = wanted.indices.any(::clashes)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (bins.size == 1) "Rename bin" else "Rename ${bins.size} bins") },
@@ -276,28 +262,18 @@ private fun RenameBinsDialog(bins: List<Bin>, others: List<Bin>, onSave: (Map<Lo
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
-                fields.forEachIndexed { index, (bin, state) ->
-                    val clash = clashes(index)
+                for ((bin, state) in fields) {
                     OutlinedTextField(
                         state = state,
                         label = { Text(bin.code ?: "No code", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         placeholder = { Text("Name") },
-                        isError = clash,
-                        supportingText = if (clash) {
-                            { Text("Another bin has this name") }
-                        } else {
-                            null
-                        },
                         lineLimits = TextFieldLineLimits.SingleLine,
                     )
                 }
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = !anyClash,
-                onClick = { onSave(fields.associate { (bin, state) -> bin.id to state.text.toString() }) },
-            ) { Text("Save") }
+            TextButton(onClick = { onSave(fields.associate { (bin, state) -> bin.id to state.text.toString() }) }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
@@ -391,8 +367,6 @@ fun BinDetailContent(
     /** Scans a code to link to this bin, replacing its old one. */
     onLinkCode: () -> Unit = {},
     onRemoveCode: () -> Unit = {},
-    /** Other bins' names (lowercase): renaming to one of them isn't allowed. */
-    takenNames: Set<String> = emptySet(),
     onTakePhoto: () -> Unit = {},
     onChoosePhoto: () -> Unit = {},
     onRemovePhoto: () -> Unit = {},
@@ -602,7 +576,6 @@ fun BinDetailContent(
     }
     if (renaming) {
         val name = rememberTextFieldState(initialText = bin.name.orEmpty())
-        val taken = name.text.toString().trim().lowercase() in takenNames
         AlertDialog(
             onDismissRequest = { renaming = false },
             title = { Text("Name this bin") },
@@ -611,17 +584,11 @@ fun BinDetailContent(
                     state = name,
                     label = { Text("Name") },
                     placeholder = { Text(bin.code ?: "Name") },
-                    isError = taken,
-                    supportingText = if (taken) {
-                        { Text("Another bin has this name") }
-                    } else {
-                        null
-                    },
                     lineLimits = TextFieldLineLimits.SingleLine,
                 )
             },
             confirmButton = {
-                TextButton(enabled = !taken, onClick = {
+                TextButton(onClick = {
                     renaming = false
                     onRename(name.text.toString())
                 }) { Text("Save") }

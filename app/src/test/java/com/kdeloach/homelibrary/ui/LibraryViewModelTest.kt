@@ -2,7 +2,7 @@ package com.kdeloach.homelibrary.ui
 
 import android.net.Uri
 import com.kdeloach.homelibrary.data.Bin
-import com.kdeloach.homelibrary.data.nextBinName
+import com.kdeloach.homelibrary.data.nextBinCode
 import com.kdeloach.homelibrary.data.BinWithCount
 import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Details
@@ -992,41 +992,39 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun bins_addedByName_getAGeneratedCode_uniqueNames_linkedCodes_andRenameTogether() {
+    fun bins_addedInTheApp_getTheNextBinCode_namesCanRepeat_andCodesCanBeLinked() {
         scanAndSave(scan)
         var newId: Long? = null
         viewModel.createBin(" Attic ") { newId = it }
-        viewModel.createBin("") {}
+        viewModel.createBin("BIN-002") {}
+        viewModel.createBin("Attic") {}
         val attic = tagDao.getBinNow(newId!!)
-        assertTrue(attic.code!!.startsWith("HLBIN-"))
+        assertEquals("BIN-001", attic.code)
         assertEquals("Attic", attic.label)
-        val other = tagDao.bins.value.single { it.id != attic.id }
-        assertEquals("BIN-001", other.label)
-        assertTrue(other.code != attic.code)
-        // Names are unique, ignoring case.
-        val problems = mutableListOf<String>()
-        viewModel.createBin("attic", onProblem = { problems += it }) {}
-        assertEquals(2, tagDao.bins.value.size)
-        assertEquals(1, problems.size)
+        // A name that's just the code leaves the bin unnamed; names can repeat, codes can't.
+        val second = tagDao.bins.value.single { it.code == "BIN-002" }
+        assertNull(second.name)
+        assertEquals("BIN-002", second.label)
+        assertEquals(listOf("Attic", "BIN-002", "Attic"), tagDao.bins.value.map { it.label })
+        assertEquals("BIN-003", tagDao.bins.value.last().code)
 
+        val problems = mutableListOf<String>()
         viewModel.setBinCode(attic.id, ScanResult.Success("BIN-9", "QR code", "Text")) { problems += it }
         assertEquals("BIN-9", tagDao.getBinNow(attic.id).code)
         // Another bin can't take it, nor can an item's barcode be used.
-        viewModel.setBinCode(other.id, ScanResult.Success("BIN-9", "QR code", "Text")) { problems += it }
-        viewModel.setBinCode(other.id, scan) { problems += it }
-        assertEquals(3, problems.size)
-        assertEquals(other.code, tagDao.getBinNow(other.id).code)
+        viewModel.setBinCode(second.id, ScanResult.Success("BIN-9", "QR code", "Text")) { problems += it }
+        viewModel.setBinCode(second.id, scan) { problems += it }
+        assertEquals(2, problems.size)
+        assertEquals("BIN-002", tagDao.getBinNow(second.id).code)
         viewModel.setBinCode(attic.id, null) { problems += it }
         assertNull(tagDao.getBinNow(attic.id).code)
+        // The freed number is used again.
+        viewModel.createBin("") {}
+        assertEquals("BIN-001", tagDao.bins.value.last().code)
 
-        // Renamed together; a clash (with another bin or within the batch) changes nothing.
-        viewModel.renameBins(mapOf(attic.id to "Box", other.id to "box")) { problems += it }
-        viewModel.renameBin(other.id, "ATTIC") { problems += it }
-        assertEquals(5, problems.size)
-        assertEquals(setOf("Attic", "BIN-001"), tagDao.bins.value.map { it.label }.toSet())
-        viewModel.renameBins(mapOf(attic.id to "Attic 1", other.id to " Attic 2 "))
-        assertEquals(setOf("Attic 1", "Attic 2"), tagDao.bins.value.map { it.label }.toSet())
-        assertEquals("BIN-002", nextBinName(listOf("bin-001", null, "BIN-003")))
+        viewModel.renameBins(mapOf(attic.id to "Box", second.id to " box "))
+        assertEquals(listOf("Box", "box"), listOf(tagDao.getBinNow(attic.id).label, tagDao.getBinNow(second.id).label))
+        assertEquals("BIN-002", nextBinCode(listOf("bin-001", null, "BIN-003")))
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.kdeloach.homelibrary
 
-import com.kdeloach.homelibrary.data.Bin
 import com.kdeloach.homelibrary.bins.printBinLabels
 import android.content.Context
 import android.content.Intent
@@ -624,13 +623,9 @@ private fun App(viewModel: LibraryViewModel) {
                         onScanBin = { scanBin { push("$BIN$it") } },
                         onOpenMenu = openDrawer,
                         onCreateBin = { name ->
-                            viewModel.createBin(name, onProblem = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }) {
-                                push("$BIN$it")
-                            }
+                            viewModel.createBin(name) { push("$BIN$it") }
                         },
-                        onRenameBins = { names ->
-                            viewModel.renameBins(names) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
-                        },
+                        onRenameBins = viewModel::renameBins,
                         onPrint = { picked -> printBinLabels(context, picked) },
                         modifier = modifier,
                     )
@@ -638,7 +633,6 @@ private fun App(viewModel: LibraryViewModel) {
                 top.startsWith(BIN) -> BinRoute(
                     viewModel = viewModel,
                     id = top.removePrefix(BIN).toLong(),
-                    bins = bins.map { it.bin },
                     bulk = bulkActions,
                     onBack = ::pop,
                     onItemClick = { push("$ITEM${it.id}") },
@@ -737,7 +731,6 @@ private fun TagRoute(
 private fun BinRoute(
     viewModel: LibraryViewModel,
     id: Long,
-    bins: List<Bin>,
     bulk: BulkActions,
     onBack: () -> Unit,
     onItemClick: (Item) -> Unit,
@@ -763,8 +756,7 @@ private fun BinRoute(
             bin = shown,
             items = binItems,
             onBack = onBack,
-            onRename = { viewModel.renameBin(id, it, toast) },
-            takenNames = bins.filter { it.id != id }.mapNotNull { it.name?.trim()?.lowercase() }.toSet(),
+            onRename = { viewModel.renameBin(id, it) },
             onDelete = {
                 onBack()
                 viewModel.deleteBin(id)

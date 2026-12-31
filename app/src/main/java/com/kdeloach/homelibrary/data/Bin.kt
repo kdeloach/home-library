@@ -14,7 +14,7 @@ data class Bin(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** The code's raw value; null when the bin has none (yet). Unique among bins. */
     val code: String? = null,
-    /** Its name ("Garage shelf 2"), unique among bins (ignoring case); the code is shown when there's none. */
+    /** Its name ("Garage shelf 2"); the code is shown when there's none. Names can repeat; codes can't. */
     val name: String? = null,
     val createdAt: Long,
     /** A photo of the box or shelf (a file in app storage). */
@@ -24,16 +24,13 @@ data class Bin(
     val label: String get() = name?.takeIf { it.isNotBlank() } ?: code ?: "Unnamed bin"
 }
 
-/** The first free default name, BIN-001, BIN-002, … (ignoring case), for a new bin. */
-fun nextBinName(names: Collection<String?>): String {
-    val taken = names.mapNotNull { it?.trim()?.lowercase() }.toSet()
-    return generateSequence(1) { it + 1 }.map { "BIN-%03d".format(it) }.first { it.lowercase() !in taken }
-}
-
-/** Whether [name] is already another bin's name (ignoring case and surrounding spaces). */
-fun binNameTaken(name: String, bins: Collection<Bin>, except: Set<Long> = emptySet()): Boolean {
-    val wanted = name.trim().lowercase()
-    return wanted.isNotEmpty() && bins.any { it.id !in except && it.name?.trim()?.lowercase() == wanted }
+/**
+ * The code for a bin added in the app: the first free BIN-001, BIN-002, … (ignoring case), easy to
+ * read on a printed label. It's also the new bin's default name.
+ */
+fun nextBinCode(taken: Collection<String?>): String {
+    val used = taken.mapNotNull { it?.trim()?.lowercase() }.toSet()
+    return generateSequence(1) { it + 1 }.map { "BIN-%03d".format(it) }.first { it.lowercase() !in used }
 }
 
 /** A bin and how many items are in it. */

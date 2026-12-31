@@ -12,7 +12,7 @@ import androidx.sqlite.execSQL
 // Version 18 is the baseline: the migrations up to it were squashed away, so an older
 // database is wiped. Every schema change from here on needs a migration from 18 so the
 // library is kept.
-@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 20, exportSchema = false)
+@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 21, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
     abstract fun tagDao(): TagDao
@@ -22,9 +22,32 @@ abstract class AppDatabase : RoomDatabase() {
             Room.databaseBuilder<AppDatabase>(context.applicationContext, "home-library.db")
                 // Use the platform's SQLite rather than bundling a copy.
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(MIGRATION_18_19, MIGRATION_19_20)
+                .addMigrations(MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
+
+        /** Generated bin codes (HLBIN-XXXXXXXX) become BIN-NNN, readable on a printed label. */
+        private val MIGRATION_20_21 = object : Migration(20, 21) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                val taken = mutableListOf<String?>()
+                connection.prepare("SELECT code FROM bins WHERE code IS NOT NULL UNION SELECT barcode FROM items").use { st ->
+                    while (st.step()) taken += st.getText(0)
+                }
+                val renumber = mutableListOf<Long>()
+                connection.prepare("SELECT id FROM bins WHERE code LIKE 'HLBIN-%' ORDER BY createdAt, id").use { st ->
+                    while (st.step()) renumber += st.getLong(0)
+                }
+                for (id in renumber) {
+                    val code = nextBinCode(taken)
+                    taken += code
+                    connection.prepare("UPDATE bins SET code = ? WHERE id = ?").use { st ->
+                        st.bindText(1, code)
+                        st.bindLong(2, id)
+                        st.step()
+                    }
+                }
+            }
+        }
 
         /**
          * Bins have a photo and notes; bins without a code get a generated one, so it can be printed.
