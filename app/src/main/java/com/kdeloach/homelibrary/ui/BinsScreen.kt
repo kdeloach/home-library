@@ -1,5 +1,16 @@
 package com.kdeloach.homelibrary.ui
 
+import com.kdeloach.homelibrary.data.binNameTaken
+import com.kdeloach.homelibrary.data.nextBinName
+import com.kdeloach.homelibrary.bins.qrBitmap
+import java.io.File
+import coil3.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.Image
 import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -82,6 +93,8 @@ fun BinsListContent(
     onCreateBin: (String) -> Unit = {},
     /** Names the picked bins (bin id to name). */
     onRenameBins: (Map<Long, String>) -> Unit = {},
+    /** Prints the picked bins' QR codes, each with its name under it. */
+    onPrint: (List<Bin>) -> Unit = {},
 ) {
     val query = rememberTextFieldState()
     val queryText = query.text.toString().trim()
@@ -121,6 +134,9 @@ fun BinsListContent(
                         style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.weight(1f),
                     )
+                    IconButton(onClick = {
+                        onPrint(bins.map { it.bin }.filter { it.id in pickedIds })
+                    }) { Icon(AppIcons.Print, contentDescription = "Print codes") }
                     IconButton(onClick = { renaming = true }) { Icon(AppIcons.Edit, contentDescription = "Rename") }
                 }
             } else {
@@ -196,7 +212,8 @@ fun BinsListContent(
     }
 
     if (naming) {
-        val name = rememberTextFieldState()
+        val name = rememberTextFieldState(initialText = nextBinName(bins.map { it.bin.name }))
+        val taken = binNameTaken(name.text.toString(), bins.map { it.bin })
         AlertDialog(
             onDismissRequest = { naming = false },
             title = { Text("New bin") },
@@ -204,12 +221,18 @@ fun BinsListContent(
                 OutlinedTextField(
                     state = name,
                     label = { Text("Name") },
+                    isError = taken,
+                    supportingText = if (taken) {
+                        { Text("Another bin has this name") }
+                    } else {
+                        null
+                    },
                     lineLimits = TextFieldLineLimits.SingleLine,
                 )
             },
             confirmButton = {
                 TextButton(
-                    enabled = name.text.isNotBlank(),
+                    enabled = name.text.isNotBlank() && !taken,
                     onClick = {
                         naming = false
                         onCreateBin(name.text.toString())
@@ -223,6 +246,7 @@ fun BinsListContent(
         val toRename = bins.map { it.bin }.filter { it.id in pickedIds }
         RenameBinsDialog(
             bins = toRename,
+            others = bins.map { it.bin }.filter { it.id !in pickedIds },
             onSave = { names ->
                 renaming = false
                 picked = LongArray(0)
@@ -235,8 +259,15 @@ fun BinsListContent(
 
 /** A text box per bin, all saved together. */
 @Composable
-private fun RenameBinsDialog(bins: List<Bin>, onSave: (Map<Long, String>) -> Unit, onDismiss: () -> Unit) {
+private fun RenameBinsDialog(bins: List<Bin>, others: List<Bin>, onSave: (Map<Long, String>) -> Unit, onDismiss: () -> Unit) {
     val fields = remember(bins.map { it.id }) { bins.map { it to TextFieldState(it.name.orEmpty()) } }
+    // Names are unique: a clash with another bin, or with another box here, is marked.
+    val wanted = fields.map { (_, state) -> state.text.toString().trim().lowercase() }
+    fun clashes(index: Int): Boolean {
+        val name = wanted[index]
+        return name.isNotEmpty() && (binNameTaken(name, others) || wanted.count { it == name } > 1)
+    }
+    val anyClash = wanted.indices.any(::clashes)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (bins.size == 1) "Rename bin" else "Rename ${bins.size} bins") },
@@ -245,18 +276,28 @@ private fun RenameBinsDialog(bins: List<Bin>, onSave: (Map<Long, String>) -> Uni
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
-                for ((bin, state) in fields) {
+                fields.forEachIndexed { index, (bin, state) ->
+                    val clash = clashes(index)
                     OutlinedTextField(
                         state = state,
                         label = { Text(bin.code ?: "No code", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         placeholder = { Text("Name") },
+                        isError = clash,
+                        supportingText = if (clash) {
+                            { Text("Another bin has this name") }
+                        } else {
+                            null
+                        },
                         lineLimits = TextFieldLineLimits.SingleLine,
                     )
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(fields.associate { (bin, state) -> bin.id to state.text.toString() }) }) { Text("Save") }
+            TextButton(
+                enabled = !anyClash,
+                onClick = { onSave(fields.associate { (bin, state) -> bin.id to state.text.toString() }) },
+            ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
@@ -350,7 +391,19 @@ fun BinDetailContent(
     /** Scans a code to link to this bin, replacing its old one. */
     onLinkCode: () -> Unit = {},
     onRemoveCode: () -> Unit = {},
+    /** Other bins' names (lowercase): renaming to one of them isn't allowed. */
+    takenNames: Set<String> = emptySet(),
+    onTakePhoto: () -> Unit = {},
+    onChoosePhoto: () -> Unit = {},
+    onRemovePhoto: () -> Unit = {},
+    onNotesChange: (String) -> Unit = {},
+    /** Prints this bin's QR code with its name under it. */
+    onPrint: () -> Unit = {},
 ) {
+    var photoMenu by rememberSaveable { mutableStateOf(false) }
+    var showingCode by rememberSaveable { mutableStateOf(false) }
+    val notes = rememberTextFieldState(initialText = bin.notes.orEmpty())
+    SaveWhenEdited(notes, onNotesChange)
     var renaming by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -420,15 +473,54 @@ fun BinDetailContent(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        BinIcon(56.dp)
-                        Spacer(Modifier.width(16.dp))
-                        Text(
-                            binCodeLine(bin) ?: "Scanned code",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Box {
+                        BinPhoto(bin, onClick = { photoMenu = true })
+                        DropdownMenu(expanded = photoMenu, onDismissRequest = { photoMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Take photo") },
+                                leadingIcon = { Icon(AppIcons.Camera, contentDescription = null) },
+                                onClick = {
+                                    photoMenu = false
+                                    onTakePhoto()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Choose from gallery") },
+                                leadingIcon = { Icon(AppIcons.GridView, contentDescription = null) },
+                                onClick = {
+                                    photoMenu = false
+                                    onChoosePhoto()
+                                },
+                            )
+                            if (bin.photoPath != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Remove photo") },
+                                    leadingIcon = { Icon(AppIcons.Delete, contentDescription = null) },
+                                    onClick = {
+                                        photoMenu = false
+                                        onRemovePhoto()
+                                    },
+                                )
+                            }
+                        }
                     }
+                    val code = bin.code
+                    OutlinedButton(
+                        onClick = { if (code != null) showingCode = true else onLinkCode() },
+                        modifier = Modifier.padding(top = 12.dp),
+                    ) {
+                        Icon(AppIcons.QrCode, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(code ?: "Link a code", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    SectionLabel("Notes")
+                    OutlinedTextField(
+                        state = notes,
+                        placeholder = { Text("Where it is, what's in it…") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    )
                     SectionLabel(itemCountLabel(items.size).replaceFirstChar { it.uppercase() })
                     if (items.isEmpty()) {
                         Text(
@@ -504,8 +596,13 @@ fun BinDetailContent(
         }
     }
 
+    val shownCode = bin.code
+    if (showingCode && shownCode != null) {
+        QrCodeDialog(bin.label, shownCode, onPrint = onPrint, onDismiss = { showingCode = false })
+    }
     if (renaming) {
         val name = rememberTextFieldState(initialText = bin.name.orEmpty())
+        val taken = name.text.toString().trim().lowercase() in takenNames
         AlertDialog(
             onDismissRequest = { renaming = false },
             title = { Text("Name this bin") },
@@ -514,11 +611,17 @@ fun BinDetailContent(
                     state = name,
                     label = { Text("Name") },
                     placeholder = { Text(bin.code ?: "Name") },
+                    isError = taken,
+                    supportingText = if (taken) {
+                        { Text("Another bin has this name") }
+                    } else {
+                        null
+                    },
                     lineLimits = TextFieldLineLimits.SingleLine,
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !taken, onClick = {
                     renaming = false
                     onRename(name.text.toString())
                 }) { Text("Save") }
@@ -639,4 +742,77 @@ private fun BinPickerRow(title: String, subtitle: String, icon: ImageVector, sel
         }
         if (selected == true) Icon(AppIcons.Check, contentDescription = "Current bin", tint = MaterialTheme.colorScheme.primary)
     }
+}
+
+/** The bin's photo, or a prompt to add one; tapping offers take, choose or remove. */
+@Composable
+private fun BinPhoto(bin: Bin, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(200.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .clickable(onClick = onClick),
+    ) {
+        if (bin.photoPath != null) {
+            AsyncImage(
+                model = File(bin.photoPath),
+                contentDescription = "Photo of ${bin.label}",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(AppIcons.Camera, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Add a photo of the box or shelf",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+        }
+    }
+}
+
+/** The bin's QR code, big enough to scan from the screen, with its name under it. */
+@Composable
+private fun QrCodeDialog(name: String, code: String, onPrint: () -> Unit, onDismiss: () -> Unit) {
+    val qr = remember(code) { qrBitmap(code, 600).asImageBitmap() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                Image(
+                    bitmap = qr,
+                    contentDescription = "QR code $code",
+                    filterQuality = FilterQuality.None,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White),
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(name, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                if (name != code) {
+                    Text(
+                        code,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = {
+            TextButton(onClick = {
+                onDismiss()
+                onPrint()
+            }) { Text("Print") }
+        },
+    )
 }

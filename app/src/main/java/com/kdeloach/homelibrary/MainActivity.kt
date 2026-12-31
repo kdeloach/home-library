@@ -1,5 +1,7 @@
 package com.kdeloach.homelibrary
 
+import com.kdeloach.homelibrary.data.Bin
+import com.kdeloach.homelibrary.bins.printBinLabels
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -621,41 +623,27 @@ private fun App(viewModel: LibraryViewModel) {
                         onOpen = { push("$BIN${it.id}") },
                         onScanBin = { scanBin { push("$BIN$it") } },
                         onOpenMenu = openDrawer,
-                        onCreateBin = { name -> viewModel.createBin(name) { push("$BIN$it") } },
-                        onRenameBins = viewModel::renameBins,
+                        onCreateBin = { name ->
+                            viewModel.createBin(name, onProblem = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }) {
+                                push("$BIN$it")
+                            }
+                        },
+                        onRenameBins = { names ->
+                            viewModel.renameBins(names) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+                        },
+                        onPrint = { picked -> printBinLabels(context, picked) },
                         modifier = modifier,
                     )
                 }
-                top.startsWith(BIN) -> {
-                    val id = top.removePrefix(BIN).toLong()
-                    val bin by remember(id) { viewModel.observeBin(id) }.collectAsStateWithLifecycle(initialValue = null)
-                    val binItems by remember(id) { viewModel.itemsInBin(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
-                    val shown = bin ?: return@Scaffold
-                    key(id) {
-                        BinDetailContent(
-                            bin = shown,
-                            items = binItems,
-                            onBack = ::pop,
-                            onRename = { viewModel.renameBin(id, it) },
-                            onDelete = {
-                                pop()
-                                viewModel.deleteBin(id)
-                            },
-                            onItemClick = { push("$ITEM${it.id}") },
-                            modifier = modifier,
-                            onItemShown = viewModel::ensureArtwork,
-                            bulk = bulkActions,
-                            listView = settings.tagListView,
-                            onListViewChange = viewModel::setTagListView,
-                            onLinkCode = {
-                                startBarcodeScan(context) { result ->
-                                    viewModel.setBinCode(id, result) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
-                                }
-                            },
-                            onRemoveCode = { viewModel.setBinCode(id, null) {} },
-                        )
-                    }
-                }
+                top.startsWith(BIN) -> BinRoute(
+                    viewModel = viewModel,
+                    id = top.removePrefix(BIN).toLong(),
+                    bins = bins.map { it.bin },
+                    bulk = bulkActions,
+                    onBack = ::pop,
+                    onItemClick = { push("$ITEM${it.id}") },
+                    modifier = modifier,
+                )
                 else -> {
                     val tabItems = remember(allItems, tabCategory) { allItems.filter { it.kind == tabCategory } }
                     // Each tab gets a fresh search box and sort.
@@ -701,22 +689,12 @@ private fun TagRoute(
     onShowAllSubTags: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     // Opening a tag moves it to the front of its parent's sub-tags.
     LaunchedEffect(id) { viewModel.markTagViewed(id) }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val tag by remember(id) { viewModel.tag(id) }.collectAsStateWithLifecycle(initialValue = null)
     val items by remember(id) { viewModel.itemsForTag(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
     val taggedAt by remember(id) { viewModel.taggedAt(id) }.collectAsStateWithLifecycle(initialValue = emptyMap())
-    var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
-    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val uri = cameraUri
-        cameraUri = null
-        if (saved && uri != null) viewModel.setTagPhoto(id, Uri.parse(uri))
-    }
-    val choosePhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) viewModel.setTagPhoto(id, uri)
-    }
     val shown = tag ?: return
     // This tag and its sub-tags: the page lists their items too, so removing or moving takes them all off.
     fun subtreeIds(): Set<Long> {
@@ -737,15 +715,6 @@ private fun TagRoute(
                 onBack()
                 viewModel.deleteTag(id)
             },
-            onTakePhoto = {
-                val uri = viewModel.newCameraUri()
-                cameraUri = uri.toString()
-                takePicture.launch(uri)
-            },
-            onChoosePhoto = {
-                choosePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            },
-            onRemovePhoto = { viewModel.removeTagPhoto(id) },
             onColorChange = { viewModel.setTagColor(id, it) },
             onNotesChange = { viewModel.setTagNotes(id, it) },
             onItemClick = onItemClick,
@@ -760,6 +729,67 @@ private fun TagRoute(
             // The page lists the sub-tags' items too, so take those tags off as well.
             onRemoveFromTag = { itemIds -> viewModel.removeTagsFromItems(itemIds, subtreeIds()) },
             onMoveToTag = { itemIds, toTagIds -> viewModel.moveItemsToTag(itemIds, subtreeIds(), toTagIds) },
+        )
+    }
+}
+
+@Composable
+private fun BinRoute(
+    viewModel: LibraryViewModel,
+    id: Long,
+    bins: List<Bin>,
+    bulk: BulkActions,
+    onBack: () -> Unit,
+    onItemClick: (Item) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val bin by remember(id) { viewModel.observeBin(id) }.collectAsStateWithLifecycle(initialValue = null)
+    val binItems by remember(id) { viewModel.itemsInBin(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val uri = cameraUri
+        cameraUri = null
+        if (saved && uri != null) viewModel.setBinPhoto(id, Uri.parse(uri))
+    }
+    val choosePhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.setBinPhoto(id, uri)
+    }
+    val shown = bin ?: return
+    val toast: (String) -> Unit = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    key(id) {
+        BinDetailContent(
+            bin = shown,
+            items = binItems,
+            onBack = onBack,
+            onRename = { viewModel.renameBin(id, it, toast) },
+            takenNames = bins.filter { it.id != id }.mapNotNull { it.name?.trim()?.lowercase() }.toSet(),
+            onDelete = {
+                onBack()
+                viewModel.deleteBin(id)
+            },
+            onItemClick = onItemClick,
+            modifier = modifier,
+            onItemShown = viewModel::ensureArtwork,
+            bulk = bulk,
+            listView = settings.tagListView,
+            onListViewChange = viewModel::setTagListView,
+            onLinkCode = {
+                startBarcodeScan(context) { result -> viewModel.setBinCode(id, result, toast) }
+            },
+            onRemoveCode = { viewModel.setBinCode(id, null) {} },
+            onTakePhoto = {
+                val uri = viewModel.newCameraUri()
+                cameraUri = uri.toString()
+                takePicture.launch(uri)
+            },
+            onChoosePhoto = {
+                choosePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onRemovePhoto = { viewModel.removeBinPhoto(id) },
+            onNotesChange = { viewModel.setBinNotes(id, it) },
+            onPrint = { printBinLabels(context, listOf(shown)) },
         )
     }
 }

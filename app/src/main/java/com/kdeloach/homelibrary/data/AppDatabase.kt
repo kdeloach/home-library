@@ -12,7 +12,7 @@ import androidx.sqlite.execSQL
 // Version 18 is the baseline: the migrations up to it were squashed away, so an older
 // database is wiped. Every schema change from here on needs a migration from 18 so the
 // library is kept.
-@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 19, exportSchema = false)
+@Database(entities = [Item::class, Tag::class, ItemTag::class, Bin::class], version = 20, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun itemDao(): ItemDao
     abstract fun tagDao(): TagDao
@@ -22,9 +22,20 @@ abstract class AppDatabase : RoomDatabase() {
             Room.databaseBuilder<AppDatabase>(context.applicationContext, "home-library.db")
                 // Use the platform's SQLite rather than bundling a copy.
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(MIGRATION_18_19)
+                .addMigrations(MIGRATION_18_19, MIGRATION_19_20)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
+
+        /**
+         * Bins have a photo and notes; bins without a code get a generated one, so it can be printed.
+         */
+        private val MIGRATION_19_20 = object : Migration(19, 20) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE bins ADD COLUMN photoPath TEXT")
+                connection.execSQL("ALTER TABLE bins ADD COLUMN notes TEXT")
+                connection.execSQL("UPDATE bins SET code = 'HLBIN-' || hex(randomblob(4)) WHERE code IS NULL")
+            }
+        }
 
         /** Bins can be added without a code ([Bin.code] nullable): the table is rebuilt. */
         private val MIGRATION_18_19 = object : Migration(18, 19) {

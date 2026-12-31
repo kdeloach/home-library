@@ -2,6 +2,7 @@ package com.kdeloach.homelibrary.ui
 
 import android.net.Uri
 import com.kdeloach.homelibrary.data.Bin
+import com.kdeloach.homelibrary.data.nextBinName
 import com.kdeloach.homelibrary.data.BinWithCount
 import com.kdeloach.homelibrary.data.Category
 import com.kdeloach.homelibrary.data.Details
@@ -176,7 +177,7 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
 
 private class FakeTagPhotos : TagPhotoStore {
     val deleted = mutableListOf<String>()
-    override suspend fun import(tagId: Long, uri: Uri): String = "/tag-photos/$tagId.jpg"
+    override suspend fun importBinPhoto(binId: Long, uri: Uri): String = "/bin-photos/$binId.jpg"
     override suspend fun delete(path: String) {
         deleted += path
     }
@@ -926,7 +927,7 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun deleteTag_keepsItemsAndRemovesPhoto() {
+    fun deleteTag_keepsItemsAndRemovesAnOldPhoto() {
         scanAndSave(scan)
         viewModel.createTag("Bin") { viewModel.setItemTag(1, it, true) }
         // Uri can't be built in JVM tests, so attach the photo directly.
@@ -991,34 +992,41 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun bins_canBeAddedWithoutACode_linkedToOneLater_andRenamedTogether() {
+    fun bins_addedByName_getAGeneratedCode_uniqueNames_linkedCodes_andRenameTogether() {
         scanAndSave(scan)
         var newId: Long? = null
         viewModel.createBin(" Attic ") { newId = it }
         viewModel.createBin("") {}
-        val attic = tagDao.bins.value.single { it.id == newId }
-        assertNull(attic.code)
+        val attic = tagDao.getBinNow(newId!!)
+        assertTrue(attic.code!!.startsWith("HLBIN-"))
         assertEquals("Attic", attic.label)
-        assertEquals("Unnamed bin", tagDao.bins.value.single { it.id != newId }.label)
-
+        val other = tagDao.bins.value.single { it.id != attic.id }
+        assertEquals("BIN-001", other.label)
+        assertTrue(other.code != attic.code)
+        // Names are unique, ignoring case.
         val problems = mutableListOf<String>()
+        viewModel.createBin("attic", onProblem = { problems += it }) {}
+        assertEquals(2, tagDao.bins.value.size)
+        assertEquals(1, problems.size)
+
         viewModel.setBinCode(attic.id, ScanResult.Success("BIN-9", "QR code", "Text")) { problems += it }
         assertEquals("BIN-9", tagDao.getBinNow(attic.id).code)
-        // A scan of that code now opens it; another bin can't take it, nor can an item's barcode be used.
-        val other = tagDao.bins.value.single { it.id != attic.id }
+        // Another bin can't take it, nor can an item's barcode be used.
         viewModel.setBinCode(other.id, ScanResult.Success("BIN-9", "QR code", "Text")) { problems += it }
         viewModel.setBinCode(other.id, scan) { problems += it }
-        assertEquals(2, problems.size)
-        assertNull(tagDao.getBinNow(other.id).code)
-        // Replacing, then removing.
-        viewModel.setBinCode(attic.id, ScanResult.Success("BIN-10", "QR code", "Text")) { problems += it }
-        assertEquals("BIN-10", tagDao.getBinNow(attic.id).code)
+        assertEquals(3, problems.size)
+        assertEquals(other.code, tagDao.getBinNow(other.id).code)
         viewModel.setBinCode(attic.id, null) { problems += it }
         assertNull(tagDao.getBinNow(attic.id).code)
-        assertEquals(2, problems.size)
 
+        // Renamed together; a clash (with another bin or within the batch) changes nothing.
+        viewModel.renameBins(mapOf(attic.id to "Box", other.id to "box")) { problems += it }
+        viewModel.renameBin(other.id, "ATTIC") { problems += it }
+        assertEquals(5, problems.size)
+        assertEquals(setOf("Attic", "BIN-001"), tagDao.bins.value.map { it.label }.toSet())
         viewModel.renameBins(mapOf(attic.id to "Attic 1", other.id to " Attic 2 "))
         assertEquals(setOf("Attic 1", "Attic 2"), tagDao.bins.value.map { it.label }.toSet())
+        assertEquals("BIN-002", nextBinName(listOf("bin-001", null, "BIN-003")))
     }
 
     @Test

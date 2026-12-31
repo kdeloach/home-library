@@ -34,8 +34,6 @@ import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,14 +54,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import com.kdeloach.homelibrary.data.Item
 import com.kdeloach.homelibrary.data.TAG_COLOR_COUNT
 import com.kdeloach.homelibrary.data.UNCATEGORIZED
@@ -73,7 +69,6 @@ import com.kdeloach.homelibrary.data.TagTree
 import com.kdeloach.homelibrary.data.treeOrder
 import com.kdeloach.homelibrary.data.TagWithCount
 import com.kdeloach.homelibrary.ui.theme.HomeLibraryTheme
-import java.io.File
 
 /** The Tags tab: every tag with its photo, item count and notes, plus a + button to create one. */
 @Composable
@@ -245,7 +240,7 @@ private fun TagRow(
     }
 }
 
-/** A tag's photo, or a tag icon when it has none. */
+/** A tag icon in the tag's color. */
 @Composable
 private fun TagThumbnail(tag: Tag, size: Dp) {
     Box(
@@ -255,20 +250,11 @@ private fun TagThumbnail(tag: Tag, size: Dp) {
             .clip(RoundedCornerShape(8.dp))
             .background(tagColor(tag).container),
     ) {
-        if (tag.photoPath != null) {
-            AsyncImage(
-                model = File(tag.photoPath),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Icon(AppIcons.Tag, contentDescription = null, tint = tagColor(tag).content)
-        }
+        Icon(AppIcons.Tag, contentDescription = null, tint = tagColor(tag).content)
     }
 }
 
-/** One tag: its photo, notes and the items carrying it. */
+/** One tag: its sub-tags, notes and the items carrying it. */
 @Composable
 fun TagDetailContent(
     tag: Tag,
@@ -283,9 +269,6 @@ fun TagDetailContent(
     onBack: () -> Unit,
     onRename: (name: String, onResult: (Boolean) -> Unit) -> Unit,
     onDelete: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onChoosePhoto: () -> Unit,
-    onRemovePhoto: () -> Unit,
     onNotesChange: (String) -> Unit,
     /** Scans a QR code or barcode to link to this tag (replacing any linked one). */
     /** Sets the tag's color (an index into the tag palette). */
@@ -321,7 +304,6 @@ fun TagDetailContent(
     var renameError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var addingSubTag by rememberSaveable { mutableStateOf(false) }
-    var photoMenu by rememberSaveable { mutableStateOf(false) }
     var choosingColor by rememberSaveable { mutableStateOf(false) }
     val notes = rememberTextFieldState(initialText = tag.notes.orEmpty())
     SaveWhenEdited(notes, onNotesChange)
@@ -361,39 +343,6 @@ fun TagDetailContent(
             verticalArrangement = Arrangement.spacedBy(if (listView) 0.dp else 12.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(modifier = Modifier.padding(bottom = if (listView) 12.dp else 0.dp)) {
-                    TagPhoto(tag, onClick = { photoMenu = true })
-                    DropdownMenu(expanded = photoMenu, onDismissRequest = { photoMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Take photo") },
-                            leadingIcon = { Icon(AppIcons.Camera, contentDescription = null) },
-                            onClick = {
-                                photoMenu = false
-                                onTakePhoto()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Choose from gallery") },
-                            leadingIcon = { Icon(AppIcons.GridView, contentDescription = null) },
-                            onClick = {
-                                photoMenu = false
-                                onChoosePhoto()
-                            },
-                        )
-                        if (tag.photoPath != null) {
-                            DropdownMenuItem(
-                                text = { Text("Remove photo") },
-                                leadingIcon = { Icon(AppIcons.Delete, contentDescription = null) },
-                                onClick = {
-                                    photoMenu = false
-                                    onRemovePhoto()
-                                },
-                            )
-                        }
-                    }
-                }
-            }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     if (ancestors.isNotEmpty()) TagBreadcrumbs(ancestors, onOpenTag)
@@ -543,39 +492,6 @@ fun TagDetailContent(
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
-    }
-}
-
-@Composable
-private fun TagPhoto(tag: Tag, onClick: () -> Unit) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(200.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(tagColor(tag).container)
-            .clickable(onClick = onClick),
-    ) {
-        if (tag.photoPath != null) {
-            AsyncImage(
-                model = File(tag.photoPath),
-                contentDescription = "Photo of ${tag.name}",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(AppIcons.Camera, contentDescription = null, tint = tagColor(tag).content)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Add a photo, for example of the box or shelf",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tagColor(tag).content,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
     }
 }
 
@@ -779,8 +695,8 @@ private fun TagDetailPreview() {
             ),
             onOpenTag = {},
             onAddSubTag = {},
-            onBack = {}, onRename = { _, _ -> }, onDelete = {}, onTakePhoto = {}, onChoosePhoto = {},
-            onRemovePhoto = {}, onNotesChange = {}, onItemClick = {},
+            onBack = {}, onRename = { _, _ -> }, onDelete = {},
+            onNotesChange = {}, onItemClick = {},
         )
     }
 }

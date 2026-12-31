@@ -1,5 +1,7 @@
 package com.kdeloach.homelibrary.ui
 
+import com.kdeloach.homelibrary.data.binNameTaken
+import com.kdeloach.homelibrary.data.nextBinName
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kdeloach.homelibrary.data.Bin
@@ -718,25 +720,30 @@ class LibraryViewModel(
 
     fun newCameraUri(): Uri = tagPhotos.newCameraUri()
 
-    fun setTagPhoto(id: Long, uri: Uri) {
+    fun setBinPhoto(id: Long, uri: Uri) {
         viewModelScope.launch {
-            val path = tagPhotos.import(id, uri) ?: return@launch
-            val tag = tagDao.getTag(id)
-            if (tag == null) {
+            val path = tagPhotos.importBinPhoto(id, uri) ?: return@launch
+            val bin = tagDao.getBin(id)
+            if (bin == null) {
                 tagPhotos.delete(path)
                 return@launch
             }
-            tagDao.update(tag.copy(photoPath = path))
-            tag.photoPath?.let { tagPhotos.delete(it) }
+            tagDao.updateBin(bin.copy(photoPath = path))
+            bin.photoPath?.let { tagPhotos.delete(it) }
         }
     }
 
-    fun removeTagPhoto(id: Long) {
+    fun removeBinPhoto(id: Long) {
         viewModelScope.launch {
-            val tag = tagDao.getTag(id) ?: return@launch
-            tagDao.update(tag.copy(photoPath = null))
-            tag.photoPath?.let { tagPhotos.delete(it) }
+            val bin = tagDao.getBin(id) ?: return@launch
+            tagDao.updateBin(bin.copy(photoPath = null))
+            bin.photoPath?.let { tagPhotos.delete(it) }
         }
+    }
+
+    fun setBinNotes(id: Long, notes: String) = debouncedSave("bin-notes-$id") {
+        val bin = tagDao.getBin(id) ?: return@debouncedSave
+        tagDao.updateBin(bin.copy(notes = notes.ifBlank { null }))
     }
 
     private fun debouncedSave(key: String, save: suspend () -> Unit) {
@@ -1132,25 +1139,57 @@ class LibraryViewModel(
         }
     }
 
-    /** Adds a bin with no code, named [name]; [onCreated] gets its id. */
-    fun createBin(name: String, onCreated: (Long) -> Unit = {}) {
+    /**
+     * Adds a bin named [name] (blank: the next free BIN-NNN) with a generated code, for printing;
+     * [onCreated] gets its id. A name another bin has is refused through [onProblem].
+     */
+    fun createBin(name: String, onProblem: (String) -> Unit = {}, onCreated: (Long) -> Unit = {}) {
         viewModelScope.launch {
             try {
-                onCreated(tagDao.insertBin(Bin(name = name.trim().ifBlank { null }, createdAt = clock())))
+                val id = binLock.withLock {
+                    val bins = tagDao.observeBins().first().map { it.bin }
+                    val wanted = name.trim().ifBlank { nextBinName(bins.map { it.name }) }
+                    if (binNameTaken(wanted, bins)) {
+                        onProblem("There's already a bin called “$wanted”.")
+                        return@withLock null
+                    }
+                    tagDao.insertBin(Bin(code = newBinCode(), name = wanted, createdAt = clock()))
+                }
+                id?.let(onCreated)
             } catch (e: Exception) {
                 DebugLog.e("Couldn't add a bin", e)
             }
         }
     }
 
-    /** Names several bins at once ([names]: bin id to name; blank clears the name). */
-    fun renameBins(names: Map<Long, String>) {
+    /** A code for a bin added by name: no other bin's code or item's barcode. */
+    private suspend fun newBinCode(): String {
+        while (true) {
+            val code = "HLBIN-" + (1..8).map { "0123456789ABCDEF"[binCodeRandom.nextInt(16)] }.joinToString("")
+            if (tagDao.findBinByCode(code) == null && dao.findByBarcode(code) == null) return code
+        }
+    }
+
+    private val binCodeRandom = java.security.SecureRandom()
+
+    /**
+     * Names several bins at once ([names]: bin id to name; blank clears the name). Nothing changes
+     * if a name is another bin's or repeats in [names]; [onProblem] says which.
+     */
+    fun renameBins(names: Map<Long, String>, onProblem: (String) -> Unit = {}) {
         viewModelScope.launch {
             try {
-                for ((id, name) in names) {
-                    val bin = tagDao.getBin(id) ?: continue
-                    val newName = name.trim().ifBlank { null }
-                    if (newName != bin.name) tagDao.updateBin(bin.copy(name = newName))
+                binLock.withLock {
+                    val bins = tagDao.observeBins().first().map { it.bin }
+                    val wanted = names.mapValues { it.value.trim().ifBlank { null } }
+                    val repeated = wanted.values.filterNotNull().groupBy { it.lowercase() }.values.firstOrNull { it.size > 1 }
+                    val taken = wanted.values.filterNotNull().firstOrNull { binNameTaken(it, bins, except = names.keys) }
+                    val clash = repeated?.first() ?: taken
+                    if (clash != null) return@withLock onProblem("There's already a bin called “$clash”.")
+                    for ((id, name) in wanted) {
+                        val bin = bins.firstOrNull { it.id == id } ?: continue
+                        if (name != bin.name) tagDao.updateBin(bin.copy(name = name))
+                    }
                 }
             } catch (e: Exception) {
                 DebugLog.e("Couldn't rename ${names.size} bins", e)
@@ -1188,23 +1227,17 @@ class LibraryViewModel(
         }
     }
 
-    /** Names bin [id] (blank clears the name, so its code shows). */
-    fun renameBin(id: Long, name: String) {
-        viewModelScope.launch {
-            try {
-                tagDao.getBin(id)?.let { tagDao.updateBin(it.copy(name = name.trim().ifBlank { null })) }
-            } catch (e: Exception) {
-                DebugLog.e("Couldn't rename bin $id", e)
-            }
-        }
-    }
+    /** Names bin [id] (blank clears the name, so its code shows); another bin's name is refused. */
+    fun renameBin(id: Long, name: String, onProblem: (String) -> Unit = {}) = renameBins(mapOf(id to name), onProblem)
 
     /** Deletes bin [id]; its items stay in the library, just in no bin. */
     fun deleteBin(id: Long) {
         viewModelScope.launch {
             try {
+                val bin = tagDao.getBin(id)
                 tagDao.clearBin(id)
                 tagDao.deleteBin(id)
+                bin?.photoPath?.let { tagPhotos.delete(it) }
             } catch (e: Exception) {
                 DebugLog.e("Couldn't delete bin $id", e)
             }

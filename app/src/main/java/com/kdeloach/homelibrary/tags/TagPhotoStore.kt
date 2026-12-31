@@ -21,17 +21,15 @@ interface TagPhotoStore {
     /** Copies an item photo at [path] (one per item, when a photo shows several); returns the copy's path. */
     suspend fun copyItemPhoto(path: String): String?
 
-    /** Copies the image at [uri] for [tagId]; returns the saved file's path, or null on failure. */
-    suspend fun import(tagId: Long, uri: Uri): String?
+    /** Saves a photo of bin [binId]; returns its path. */
+    suspend fun importBinPhoto(binId: Long, uri: Uri): String?
     suspend fun delete(path: String)
     /** A temporary location the camera app can write a new photo to. */
     fun newCameraUri(): Uri
 }
 
 class FileTagPhotoStore(private val context: Context) : TagPhotoStore {
-    private val dir = File(context.filesDir, "tag-photos")
-
-    override suspend fun import(tagId: Long, uri: Uri): String? = save(uri, dir, "tag-$tagId")
+    override suspend fun importBinPhoto(binId: Long, uri: Uri): String? = save(uri, File(context.filesDir, "bin-photos"), "bin-$binId")
 
     override suspend fun importItemPhoto(uri: Uri): String? = save(uri, File(context.filesDir, "item-photos"), "item")
 
