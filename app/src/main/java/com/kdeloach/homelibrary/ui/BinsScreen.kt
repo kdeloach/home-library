@@ -109,7 +109,6 @@ fun BinsListContent(
     val queryText = query.text.toString().trim()
     var sort by rememberSaveable { mutableStateOf(BinSort.Updated) }
     var ascending by rememberSaveable { mutableStateOf(false) }
-    var columnsMenu by remember { mutableStateOf(false) }
     // Tapping a heading sorts by it; tapping it again flips the order. Names start A→Z, the rest highest first.
     fun sortBy(option: BinSort) {
         if (option == sort) {
@@ -184,19 +183,7 @@ fun BinsListContent(
                         modifier = Modifier.weight(1f),
                     )
                     // Which columns follow Name.
-                    Box {
-                        IconButton(onClick = { columnsMenu = true }) { Icon(AppIcons.ViewColumn, contentDescription = "Columns") }
-                        DropdownMenu(expanded = columnsMenu, onDismissRequest = { columnsMenu = false }) {
-                            for (option in BIN_COLUMNS) {
-                                val shownColumn = option in columns
-                                DropdownMenuItem(
-                                    text = { Text(option.label) },
-                                    leadingIcon = { Checkbox(checked = shownColumn, onCheckedChange = null) },
-                                    onClick = { onColumnsChange(if (shownColumn) columns - option else columns + option) },
-                                )
-                            }
-                        }
-                    }
+                    ColumnsButton(BIN_COLUMNS, BIN_COLUMNS.filter { it in columns }, { it.label }) { onColumnsChange(it.toSet()) }
                 }
             }
             when {
@@ -570,7 +557,8 @@ fun BinDetailContent(
     val queryText = query.text.toString()
     val shown = filterAndSort(items, queryText, sortKey, ascending)
     // The Year column only when something in the bin has a year.
-    val showYear = items.any { it.year != null }
+    val table = if (bin == null) ItemTable.Unbinned else ItemTable.Bin
+    val columns = itemColumns(table).filter { it != SortKey.Year || items.any { item -> item.year != null } }
     val picking = selection.takeIf { bulk != null }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -694,6 +682,7 @@ fun BinDetailContent(
                             query = query,
                             listView = listView,
                             onListViewChange = onListViewChange,
+                            table = table,
                             modifier = Modifier.padding(top = 8.dp),
                         )
                         if (shown.isEmpty()) {
@@ -715,8 +704,7 @@ fun BinDetailContent(
                                             ascending = key == SortKey.Title
                                         }
                                     },
-                                    dateKey = dateKey,
-                                    showYear = showYear,
+                                    columns = columns,
                                     selecting = selection.active,
                                     inset = 0.dp,
                                 )
@@ -733,8 +721,7 @@ fun BinDetailContent(
                         picking?.pressModifier(item, onItemClick) ?: Modifier.clickable { onItemClick(item) },
                         inset = 0.dp,
                         selected = if (selection.active) item.id in selection.ids else null,
-                        date = if (bin == null) item.addedAt else item.binnedAt ?: item.addedAt,
-                        showYear = showYear,
+                        columns = columns,
                     )
                 }
             } else {

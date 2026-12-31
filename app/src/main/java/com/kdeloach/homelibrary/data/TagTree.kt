@@ -28,14 +28,15 @@ class TagTree(tags: List<Tag>) {
     fun isTopLevel(tag: Tag): Boolean = tag.parentId == null || tag.parentId !in byId
 }
 
-/** [items] in tree order: each tag followed by its sub-tags, siblings sorted by name. */
-fun <T> treeOrder(items: List<T>, tagOf: (T) -> Tag): List<T> {
+/** [items] in tree order: each tag followed by its sub-tags, siblings sorted by name (or by [siblings]). */
+fun <T> treeOrder(items: List<T>, siblings: Comparator<T>? = null, tagOf: (T) -> Tag): List<T> {
     val ids = items.map { tagOf(it).id }.toSet()
     val byParent = items.groupBy { tagOf(it).parentId?.takeIf { p -> p in ids } }
     val result = mutableListOf<T>()
     val seen = mutableSetOf<Long>()
     fun visit(parent: Long?) {
-        byParent[parent].orEmpty().sortedBy { tagOf(it).name.lowercase() }.forEach {
+        val order = siblings ?: compareBy { tagOf(it).name.lowercase() }
+        byParent[parent].orEmpty().sortedWith(order).forEach {
             if (seen.add(tagOf(it).id)) {
                 result += it
                 visit(tagOf(it).id)

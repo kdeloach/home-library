@@ -1268,6 +1268,8 @@ class LibraryViewModel(
 
     fun setBinColumns(keys: Set<String>) = settingsStore.update { it.copy(binColumns = keys) }
 
+    fun setTableColumns(entries: Set<String>) = settingsStore.update { it.copy(tableColumns = entries) }
+
     fun setListView(on: Boolean) = settingsStore.update { it.copy(listView = on) }
 
     fun setDebugLog(on: Boolean) {

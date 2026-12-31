@@ -29,6 +29,8 @@ data class MetadataSettings(
     val lastBinNumber: Int = 0,
     /** Which extra columns the Bins tab shows ("created", "updated", "items"). */
     val binColumns: Set<String> = setOf("updated"),
+    /** The columns other tables show, as "table:column" entries (`ui.TableColumns`). */
+    val tableColumns: Set<String> = emptySet(),
 ) {
     /** Movie lookups only run when switched on and a TMDB key is present. */
     val lookupEnabled: Boolean get() = lookupOn && tmdbKey.isNotBlank()
@@ -63,6 +65,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             rawgKey = prefs.getString(KEY_RAWG_KEY, "").orEmpty(),
             lastBinNumber = prefs.getInt(KEY_LAST_BIN_NUMBER, 0),
             binColumns = prefs.getStringSet(KEY_BIN_COLUMNS, null)?.toSet() ?: setOf("updated"),
+            tableColumns = prefs.getStringSet(KEY_TABLE_COLUMNS, null)?.toSet() ?: emptySet(),
         ),
     )
     override val settings: StateFlow<MetadataSettings> = state.asStateFlow()
@@ -82,6 +85,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             .putString(KEY_RAWG_KEY, next.rawgKey)
             .putInt(KEY_LAST_BIN_NUMBER, next.lastBinNumber)
             .putStringSet(KEY_BIN_COLUMNS, next.binColumns)
+            .putStringSet(KEY_TABLE_COLUMNS, next.tableColumns)
             .apply()
     }
 
@@ -97,5 +101,6 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         const val KEY_RAWG_KEY = "rawg_key"
         const val KEY_LAST_BIN_NUMBER = "last_bin_number"
         const val KEY_BIN_COLUMNS = "bin_columns"
+        const val KEY_TABLE_COLUMNS = "table_columns"
     }
 }

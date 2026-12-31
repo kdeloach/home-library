@@ -105,6 +105,7 @@ fun LibraryContent(
                 listView = listView,
                 onListViewChange = onListViewChange,
                 leadingIcon = { MenuButton(onOpenMenu) },
+                table = ItemTable.Library,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             )
             // Which kind of item the Library shows.
@@ -145,8 +146,8 @@ fun LibraryContent(
                     onClick = onItemClick,
                     onShown = onItemShown,
                     selection = selection.takeIf { bulk != null },
-                    // Only when something here has a year (movies and books usually do).
-                    showYear = items.any { it.year != null },
+                    // Year only when something here has a year (movies and books usually do).
+                    columns = itemColumns(ItemTable.Library).filter { it != SortKey.Year || items.any { item -> item.year != null } },
                 )
                 else -> LibraryShelf(
                     aspect = tileAspect(category),
@@ -178,6 +179,8 @@ internal fun ItemSearchBar(
     onListViewChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     leadingIcon: @Composable () -> Unit = { Icon(AppIcons.Search, contentDescription = null) },
+    /** The table whose columns button shows beside the switch in list view; null for none. */
+    table: ItemTable? = null,
 ) {
     val queryText = query.text.toString()
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
@@ -198,7 +201,11 @@ internal fun ItemSearchBar(
             ),
             modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(8.dp))
+        if (listView && table != null) {
+            ItemColumnsButton(table)
+        } else {
+            Spacer(Modifier.width(8.dp))
+        }
         ViewToggle(listView, onListViewChange)
     }
 }
@@ -274,14 +281,14 @@ private fun LibraryTable(
     onClick: (Item) -> Unit,
     onShown: (Item) -> Unit,
     selection: ItemSelection?,
-    showYear: Boolean,
+    columns: List<SortKey>,
 ) {
     LazyColumn(
         contentPadding = PaddingValues(bottom = FabClearance),
         modifier = Modifier.fillMaxSize(),
     ) {
         item {
-            ItemTableHeader(sortKey, ascending, onSort, showYear = showYear, selecting = selection?.active == true)
+            ItemTableHeader(sortKey, ascending, onSort, columns, selecting = selection?.active == true)
         }
         items(items, key = { it.id }) { item ->
             FetchArtworkWhenShown(item, onShown)
@@ -289,23 +296,22 @@ private fun LibraryTable(
                 item,
                 selection?.pressModifier(item, onClick) ?: Modifier.clickable { onClick(item) },
                 selected = if (selection?.active == true) item.id in selection.ids else null,
-                showYear = showYear,
+                columns = columns,
             )
         }
     }
 }
 
 /**
- * The sortable column headings over item table rows: Title, Year (if [showYear]) and the
- * date column: Scanned, or Tagged on a tag page and Binned on a bin page ([dateKey]).
+ * The sortable column headings over item table rows: Title, then [columns] (picked with the
+ * columns button: Year, Scanned, Tagged, Binned). Tapping one sorts by it; again flips the order.
  */
 @Composable
 internal fun ItemTableHeader(
     sortKey: SortKey,
     ascending: Boolean,
     onSort: (SortKey) -> Unit,
-    showYear: Boolean = true,
-    dateKey: SortKey = SortKey.Added,
+    columns: List<SortKey>,
     selecting: Boolean = false,
     inset: Dp = 16.dp,
 ) {
@@ -316,15 +322,12 @@ internal fun ItemTableHeader(
         ) {
             Spacer(Modifier.width(if (selecting) 92.dp else 48.dp))
             HeaderCell("Title", SortKey.Title, sortKey, ascending, onSort, Modifier.weight(1f))
-            if (showYear) HeaderCell("Year", SortKey.Year, sortKey, ascending, onSort, Modifier.width(56.dp))
-            HeaderCell(
-                when (dateKey) {
-                    SortKey.Tagged -> "Tagged"
-                    SortKey.Binned -> "Binned"
-                    else -> "Scanned"
-                },
-                dateKey, sortKey, ascending, onSort, Modifier.width(72.dp), TextAlign.End,
-            )
+            for (column in columns) {
+                HeaderCell(
+                    column.columnLabel, column, sortKey, ascending, onSort, Modifier.width(column.columnWidth),
+                    if (column == SortKey.Year) TextAlign.Start else TextAlign.End,
+                )
+            }
         }
         HorizontalDivider()
     }
@@ -357,9 +360,9 @@ internal fun TableRow(
     press: Modifier,
     inset: Dp = 16.dp,
     selected: Boolean? = null,
-    showYear: Boolean = true,
-    /** The date column: when it was added, or on a tag page when it was tagged. */
-    date: Long = item.addedAt,
+    columns: List<SortKey> = listOf(SortKey.Year, SortKey.Added),
+    /** When it got the tag whose page this is: the Tagged column. */
+    taggedAt: Long? = null,
 ) {
     Column {
         Row(
@@ -393,16 +396,24 @@ internal fun TableRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (showYear) {
-                Text(item.year?.toString().orEmpty(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(56.dp))
+            for (column in columns) {
+                if (column == SortKey.Year) {
+                    Text(item.year?.toString().orEmpty(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(column.columnWidth))
+                } else {
+                    val date = when (column) {
+                        SortKey.Tagged -> taggedAt
+                        SortKey.Binned -> item.binnedAt
+                        else -> item.addedAt
+                    }
+                    Text(
+                        date?.let(::formatAddedDay).orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.width(column.columnWidth),
+                    )
+                }
             }
-            Text(
-                formatAddedDay(date),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(72.dp),
-            )
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
     }

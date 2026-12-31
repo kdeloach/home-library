@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary.ui
 
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -102,16 +103,22 @@ fun TagsListContent(
     fun inScope(tag: Tag) = parent == null || tree.isUnder(tag, parent.id)
     val baseDepth = parent?.let { tree.depth(it) + 1 } ?: 0
     val scoped = tags.filter { inScope(it.tag) }
+    val subTagCounts = tags.mapNotNull { it.tag.parentId }.groupingBy { it }.eachCount()
+    val tableColumns = LocalTableColumns.current
+    val columns = tableColumns.shown(TAGS_TABLE, TAG_COLUMNS, listOf(TagSort.Items)) { it.name }
+    // Tapping a heading sorts by it (sub-tags among their siblings); again flips the order.
+    var sort by rememberSaveable { mutableStateOf(TagSort.Name) }
+    var ascending by rememberSaveable { mutableStateOf(true) }
+    val order = tagOrder(sort, ascending) { subTagCounts[it] ?: 0 }
     val shown = if (queryText.isEmpty()) {
-        treeOrder(tags) { it.tag }.filter { entry ->
+        treeOrder(tags, order) { it.tag }.filter { entry ->
             inScope(entry.tag) && tree.ancestors(entry.tag).all { it.id in expanded || !inScope(it) }
         }
     } else {
         scoped.filter {
             it.tag.name.contains(queryText, ignoreCase = true) || it.tag.notes.orEmpty().contains(queryText, ignoreCase = true)
-        }
+        }.sortedWith(order)
     }
-    val subTagCounts = tags.mapNotNull { it.tag.parentId }.groupingBy { it }.eachCount()
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -142,6 +149,7 @@ fun TagsListContent(
                     ),
                     modifier = Modifier.weight(1f),
                 )
+                ColumnsButton(TAG_COLUMNS, columns, { it.label }) { picked -> tableColumns.set(TAGS_TABLE, picked) { it.name } }
             }
             when {
                 parent != null && scoped.isEmpty() -> CenteredMessage("No sub-tags yet. Tap + to create one.")
@@ -150,18 +158,28 @@ fun TagsListContent(
                 )
                 shown.isEmpty() -> CenteredMessage("No tags match “$queryText”.")
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+                    item(key = "header") {
+                        TagTableHeader(sort, ascending, columns, arrows = queryText.isEmpty()) { key ->
+                            if (key == sort) {
+                                ascending = !ascending
+                            } else {
+                                sort = key
+                                ascending = key == TagSort.Name
+                            }
+                        }
+                    }
                     items(shown, key = { it.tag.id }) { entry ->
                         val subTags = subTagCounts[entry.tag.id] ?: 0
                         if (queryText.isEmpty()) {
                             val indent = ((tree.depth(entry.tag) - baseDepth) * 24).dp
                             TagRow(
-                                entry, title = entry.tag.name, subTags = subTags, onClick = { onOpen(entry.tag) }, indent = indent,
+                                entry, title = entry.tag.name, subTags = subTags, onClick = { onOpen(entry.tag) }, columns = columns, indent = indent,
                                 expanded = if (subTags > 0) entry.tag.id in expanded else null,
                                 onToggleExpanded = { onToggleExpanded(entry.tag.id) },
                             )
                             HorizontalDivider(modifier = Modifier.padding(start = 80.dp + indent))
                         } else {
-                            TagRow(entry, title = tree.label(entry.tag), subTags = subTags, onClick = { onOpen(entry.tag) })
+                            TagRow(entry, title = tree.label(entry.tag), subTags = subTags, onClick = { onOpen(entry.tag) }, columns = columns, arrows = false)
                             HorizontalDivider(modifier = Modifier.padding(start = 80.dp))
                         }
                     }
@@ -196,7 +214,10 @@ private fun TagRow(
     title: String,
     subTags: Int,
     onClick: () -> Unit,
+    columns: List<TagSort>,
     indent: Dp = 0.dp,
+    /** Leave room for the expand arrows at the row's end (the tree, not search results). */
+    arrows: Boolean = true,
     /** Non-null for a tag with sub-tags in the tree: whether they're showing (an arrow toggles them). */
     expanded: Boolean? = null,
     onToggleExpanded: () -> Unit = {},
@@ -206,16 +227,17 @@ private fun TagRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(start = 16.dp + indent, end = if (expanded != null) 4.dp else 16.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 16.dp + indent, end = if (arrows) 4.dp else 16.dp, top = 12.dp, bottom = 12.dp),
     ) {
         TagThumbnail(entry.tag, size = 48.dp)
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
+                // Counts with their own column aren't repeated here.
                 listOfNotNull(
-                    itemCountLabel(entry.itemCount),
-                    subTagCountLabel(subTags),
+                    itemCountLabel(entry.itemCount).takeIf { TagSort.Items !in columns },
+                    subTagCountLabel(subTags).takeIf { TagSort.SubTags !in columns },
                     entry.tag.notes?.lineSequence()?.firstOrNull(),
                 )
                     .joinToString(" · "),
@@ -225,6 +247,19 @@ private fun TagRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        for (column in columns) {
+            Text(
+                when (column) {
+                    TagSort.Items -> entry.itemCount.toString()
+                    TagSort.SubTags -> subTags.toString()
+                    else -> formatAddedDay(entry.tag.createdAt)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(column.width),
+            )
+        }
         if (expanded != null) {
             IconButton(onClick = onToggleExpanded) {
                 Icon(
@@ -232,7 +267,65 @@ private fun TagRow(
                     contentDescription = if (expanded) "Hide sub-tags" else "Show sub-tags",
                 )
             }
+        } else if (arrows) {
+            Spacer(Modifier.width(48.dp))
         }
+    }
+}
+
+/** The Tags list's columns and sort orders. */
+enum class TagSort(val label: String, val width: Dp) {
+    Name("Name", 0.dp),
+    Items("Items", 56.dp),
+    SubTags("Sub-tags", 64.dp),
+    Created("Created", 80.dp),
+}
+
+/** The columns that can follow Name, in the order they're shown. */
+val TAG_COLUMNS = listOf(TagSort.Items, TagSort.SubTags, TagSort.Created)
+
+private const val TAGS_TABLE = "tags"
+
+/** Orders tags by [sort] (names A→Z; counts and dates lowest first), then name; [subTags] counts a tag's direct sub-tags. */
+fun tagOrder(sort: TagSort, ascending: Boolean, subTags: (Long) -> Int): Comparator<TagWithCount> {
+    val byName = compareBy<TagWithCount>({ it.tag.name.lowercase() }, { it.tag.id })
+    val key: Comparator<TagWithCount> = when (sort) {
+        TagSort.Name -> byName
+        TagSort.Items -> compareBy<TagWithCount> { it.itemCount }.then(byName)
+        TagSort.SubTags -> compareBy<TagWithCount> { subTags(it.tag.id) }.then(byName)
+        TagSort.Created -> compareBy<TagWithCount>({ it.tag.createdAt }, { it.tag.id })
+    }
+    return if (ascending) key else key.reversed()
+}
+
+/** The Tags list's headings: Name and the chosen columns; tapping one sorts by it, again flips the order. */
+@Composable
+private fun TagTableHeader(sort: TagSort, ascending: Boolean, columns: List<TagSort>, arrows: Boolean, onSort: (TagSort) -> Unit) {
+    @Composable
+    fun Cell(column: TagSort, modifier: Modifier, align: TextAlign) {
+        val active = column == sort
+        Text(
+            text = if (active) "${column.label} ${if (ascending) "▴" else "▾"}" else column.label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = align,
+            modifier = modifier
+                .clickable { onSort(column) }
+                .padding(vertical = 8.dp),
+        )
+    }
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 16.dp, end = if (arrows) 4.dp else 16.dp),
+        ) {
+            Spacer(Modifier.width(64.dp))
+            Cell(TagSort.Name, Modifier.weight(1f), TextAlign.Start)
+            for (column in columns) Cell(column, Modifier.width(column.width), TextAlign.End)
+            if (arrows) Spacer(Modifier.width(48.dp))
+        }
+        HorizontalDivider()
     }
 }
 
@@ -295,7 +388,7 @@ fun TagDetailContent(
     val queryText = query.text.toString()
     val shown = filterAndSort(items, queryText, sortKey, ascending, taggedAt)
     // The Year column only when something on this tag has a year (movies and books usually do).
-    val showYear = items.any { it.year != null }
+    val columns = itemColumns(ItemTable.Tag).filter { it != SortKey.Year || items.any { item -> item.year != null } }
     var renaming by rememberSaveable { mutableStateOf(false) }
     var renameError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -365,6 +458,7 @@ fun TagDetailContent(
                             query = query,
                             listView = listView,
                             onListViewChange = onListViewChange,
+                            table = ItemTable.Tag,
                             modifier = Modifier.padding(top = 8.dp),
                         )
                         if (shown.isEmpty()) {
@@ -386,8 +480,7 @@ fun TagDetailContent(
                                             ascending = key == SortKey.Title
                                         }
                                     },
-                                    dateKey = SortKey.Tagged,
-                                    showYear = showYear,
+                                    columns = columns,
                                     selecting = selection.active,
                                     inset = 0.dp,
                                 )
@@ -404,8 +497,8 @@ fun TagDetailContent(
                         selection.takeIf { bulk != null }?.pressModifier(item, onItemClick) ?: Modifier.clickable { onItemClick(item) },
                         inset = 0.dp,
                         selected = if (selection.active) item.id in selection.ids else null,
-                        date = taggedAt[item.id] ?: item.addedAt,
-                        showYear = showYear,
+                        columns = columns,
+                        taggedAt = taggedAt[item.id],
                     )
                 }
             } else {
