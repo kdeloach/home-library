@@ -97,7 +97,6 @@ fun BinsListContent(
     /** Prints the picked bins' QR codes, each with its name under it. */
     onPrint: (List<Bin>) -> Unit = {},
     /** How many items are in no bin; the "Not in a bin" row below the bins opens them. */
-    unbinnedCount: Int = 0,
     onOpenUnbinned: () -> Unit = {},
     /** The highest bin number given out so far: New bin's code comes after it. */
     lastBinNumber: Int = 0,
@@ -208,7 +207,7 @@ fun BinsListContent(
                         HorizontalDivider(modifier = Modifier.padding(start = 80.dp))
                     }
                     if (queryText.isEmpty() && !selecting) {
-                        item(key = "unbinned") { UnbinnedRow(unbinnedCount, onOpenUnbinned) }
+                        item(key = "unbinned") { UnbinnedRow(onOpenUnbinned) }
                     }
                 }
             }
@@ -335,10 +334,9 @@ private fun BinRow(entry: BinWithCount, columns: List<BinSort>, selected: Boolea
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            // The item count is here unless it has its own column.
-            val countLine = itemCountLabel(entry.itemCount).takeIf { BinSort.Items !in columns }
-            Text(
-                listOfNotNull(binCodeLine(entry.bin), countLine).joinToString(" · "),
+            val codeLine = binCodeLine(entry.bin)
+            if (codeLine != null) Text(
+                codeLine,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -349,8 +347,7 @@ private fun BinRow(entry: BinWithCount, columns: List<BinSort>, selected: Boolea
             Text(
                 when (column) {
                     BinSort.Created -> formatAddedDay(entry.bin.createdAt)
-                    BinSort.Updated -> formatAddedDay(entry.bin.updatedAt)
-                    else -> entry.itemCount.toString()
+                    else -> formatAddedDay(entry.bin.updatedAt)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -362,7 +359,7 @@ private fun BinRow(entry: BinWithCount, columns: List<BinSort>, selected: Boolea
 }
 
 /** The columns that can follow Name, in the order they're shown. */
-val BIN_COLUMNS = listOf(BinSort.Items, BinSort.Created, BinSort.Updated)
+val BIN_COLUMNS = listOf(BinSort.Created, BinSort.Updated)
 
 /** The Bins tab's column headings: Name and the chosen columns; tapping one sorts by it, again flips the order. */
 @Composable
@@ -409,7 +406,6 @@ private fun BinHeaderCell(
 /** How the Bins tab is ordered. */
 enum class BinSort(val label: String, val key: String, val width: Dp) {
     Name("Name", "name", 0.dp),
-    Items("Items", "items", 56.dp),
     Created("Created", "created", 80.dp),
     Updated("Updated", "updated", 80.dp),
 }
@@ -420,14 +416,13 @@ fun sortBins(bins: List<BinWithCount>, sort: BinSort, ascending: Boolean): List<
         BinSort.Name -> compareBy<BinWithCount>({ it.bin.label.lowercase() }, { it.bin.id })
         BinSort.Created -> compareBy<BinWithCount>({ it.bin.createdAt }, { it.bin.id })
         BinSort.Updated -> compareBy<BinWithCount>({ it.bin.updatedAt }, { it.bin.id })
-        BinSort.Items -> compareBy<BinWithCount>({ it.itemCount }, { it.bin.id })
     }
     return bins.sortedWith(if (ascending) comparator else comparator.reversed())
 }
 
 /** The last row of the Bins tab: items that aren't in any bin. */
 @Composable
-private fun UnbinnedRow(count: Int, onClick: () -> Unit) {
+private fun UnbinnedRow(onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -445,14 +440,7 @@ private fun UnbinnedRow(count: Int, onClick: () -> Unit) {
             Icon(AppIcons.Bin, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(16.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(NOT_IN_A_BIN, style = MaterialTheme.typography.titleMedium)
-            Text(
-                itemCountLabel(count),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(NOT_IN_A_BIN, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
     }
 }
 
@@ -665,7 +653,7 @@ fun BinDetailContent(
                             .fillMaxWidth()
                             .padding(top = 8.dp),
                     )
-                    SectionLabel(itemCountLabel(items.size).replaceFirstChar { it.uppercase() })
+                    SectionLabel("Items")
                     if (items.isEmpty()) {
                         Text(
                             if (bin == null) {
@@ -847,7 +835,7 @@ fun BinPickerSheet(
             items(bins, key = { it.bin.id }) { entry ->
                 BinPickerRow(
                     title = entry.bin.label,
-                    subtitle = itemCountLabel(entry.itemCount),
+                    subtitle = binCodeLine(entry.bin),
                     icon = AppIcons.Bin,
                     selected = highlightCurrent && current == entry.bin.id,
                     onClick = { onPick(entry.bin.id) },
@@ -867,7 +855,7 @@ fun BinPickerSheet(
 }
 
 @Composable
-private fun BinPickerRow(title: String, subtitle: String, icon: ImageVector, selected: Boolean?, onClick: () -> Unit) {
+private fun BinPickerRow(title: String, subtitle: String?, icon: ImageVector, selected: Boolean?, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -879,7 +867,7 @@ private fun BinPickerRow(title: String, subtitle: String, icon: ImageVector, sel
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (selected == true) Icon(AppIcons.Check, contentDescription = "Current bin", tint = MaterialTheme.colorScheme.primary)
     }

@@ -105,11 +105,11 @@ fun TagsListContent(
     val scoped = tags.filter { inScope(it.tag) }
     val subTagCounts = tags.mapNotNull { it.tag.parentId }.groupingBy { it }.eachCount()
     val tableColumns = LocalTableColumns.current
-    val columns = tableColumns.shown(TAGS_TABLE, TAG_COLUMNS, listOf(TagSort.Items)) { it.name }
+    val columns = tableColumns.shown(TAGS_TABLE, TAG_COLUMNS, emptyList()) { it.name }
     // Tapping a heading sorts by it (sub-tags among their siblings); again flips the order.
     var sort by rememberSaveable { mutableStateOf(TagSort.Name) }
     var ascending by rememberSaveable { mutableStateOf(true) }
-    val order = tagOrder(sort, ascending) { subTagCounts[it] ?: 0 }
+    val order = tagOrder(sort, ascending)
     val shown = if (queryText.isEmpty()) {
         treeOrder(tags, order) { it.tag }.filter { entry ->
             inScope(entry.tag) && tree.ancestors(entry.tag).all { it.id in expanded || !inScope(it) }
@@ -173,13 +173,13 @@ fun TagsListContent(
                         if (queryText.isEmpty()) {
                             val indent = ((tree.depth(entry.tag) - baseDepth) * 24).dp
                             TagRow(
-                                entry, title = entry.tag.name, subTags = subTags, onClick = { onOpen(entry.tag) }, columns = columns, indent = indent,
+                                entry, title = entry.tag.name, onClick = { onOpen(entry.tag) }, columns = columns, indent = indent,
                                 expanded = if (subTags > 0) entry.tag.id in expanded else null,
                                 onToggleExpanded = { onToggleExpanded(entry.tag.id) },
                             )
                             HorizontalDivider(modifier = Modifier.padding(start = 80.dp + indent))
                         } else {
-                            TagRow(entry, title = tree.label(entry.tag), subTags = subTags, onClick = { onOpen(entry.tag) }, columns = columns, arrows = false)
+                            TagRow(entry, title = tree.label(entry.tag), onClick = { onOpen(entry.tag) }, columns = columns, arrows = false)
                             HorizontalDivider(modifier = Modifier.padding(start = 80.dp))
                         }
                     }
@@ -212,7 +212,6 @@ fun TagsListContent(
 private fun TagRow(
     entry: TagWithCount,
     title: String,
-    subTags: Int,
     onClick: () -> Unit,
     columns: List<TagSort>,
     indent: Dp = 0.dp,
@@ -233,14 +232,9 @@ private fun TagRow(
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                // Counts with their own column aren't repeated here.
-                listOfNotNull(
-                    itemCountLabel(entry.itemCount).takeIf { TagSort.Items !in columns },
-                    subTagCountLabel(subTags).takeIf { TagSort.SubTags !in columns },
-                    entry.tag.notes?.lineSequence()?.firstOrNull(),
-                )
-                    .joinToString(" · "),
+            val note = entry.tag.notes?.lineSequence()?.firstOrNull { it.isNotBlank() }
+            if (note != null) Text(
+                note,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -249,11 +243,7 @@ private fun TagRow(
         }
         for (column in columns) {
             Text(
-                when (column) {
-                    TagSort.Items -> entry.itemCount.toString()
-                    TagSort.SubTags -> subTags.toString()
-                    else -> formatAddedDay(entry.tag.createdAt)
-                },
+                formatAddedDay(entry.tag.createdAt),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
@@ -276,23 +266,19 @@ private fun TagRow(
 /** The Tags list's columns and sort orders. */
 enum class TagSort(val label: String, val width: Dp) {
     Name("Name", 0.dp),
-    Items("Items", 56.dp),
-    SubTags("Sub-tags", 64.dp),
     Created("Created", 80.dp),
 }
 
 /** The columns that can follow Name, in the order they're shown. */
-val TAG_COLUMNS = listOf(TagSort.Items, TagSort.SubTags, TagSort.Created)
+val TAG_COLUMNS = listOf(TagSort.Created)
 
 private const val TAGS_TABLE = "tags"
 
-/** Orders tags by [sort] ([ascending]: names A→Z, counts and dates lowest first), ties by name; [subTags] counts a tag's direct sub-tags. */
-fun tagOrder(sort: TagSort, ascending: Boolean, subTags: (Long) -> Int): Comparator<TagWithCount> {
+/** Orders tags by [sort] ([ascending]: names A→Z, dates oldest first), ties by name. */
+fun tagOrder(sort: TagSort, ascending: Boolean): Comparator<TagWithCount> {
     val byName = compareBy<TagWithCount>({ it.tag.name.lowercase() }, { it.tag.id })
     val key: Comparator<TagWithCount> = when (sort) {
         TagSort.Name -> byName
-        TagSort.Items -> compareBy { it.itemCount }
-        TagSort.SubTags -> compareBy { subTags(it.tag.id) }
         TagSort.Created -> compareBy { it.tag.createdAt }
     }
     // Ties stay A→Z whichever way the column is sorted.
@@ -446,7 +432,7 @@ fun TagDetailContent(
                             .fillMaxWidth()
                             .padding(top = 8.dp),
                     )
-                    SectionLabel(itemCountLabel(items.size).replaceFirstChar { it.uppercase() })
+                    SectionLabel("Items")
                     if (items.isEmpty()) {
                         Text(
                             "Nothing tagged yet. Add this tag from an item, or while scanning.",
@@ -659,15 +645,15 @@ private fun TagColorDialog(selected: Int?, onSelect: (Int) -> Unit, onDismiss: (
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SubTagChips(subTags: List<TagWithCount>, onOpen: (Tag) -> Unit, onAdd: () -> Unit, onShowAll: () -> Unit) {
-    // Only the few with the most items; the rest are on the "All sub-tags" page.
-    val shown = subTags.sortedWith(compareByDescending<TagWithCount> { it.itemCount }.thenBy { it.tag.name })
+    // Only the first few by name; the rest are on the "All sub-tags" page.
+    val shown = subTags.sortedBy { it.tag.name.lowercase() }
         .take(RECENT_SUB_TAGS)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
         shown.forEach { entry ->
             val color = tagColor(entry.tag)
             AssistChip(
                 onClick = { onOpen(entry.tag) },
-                label = { Text("${entry.tag.name} · ${entry.itemCount}") },
+                label = { Text(entry.tag.name) },
                 leadingIcon = { Icon(AppIcons.Tag, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 colors = AssistChipDefaults.assistChipColors(
                     containerColor = color.container,
@@ -680,7 +666,7 @@ private fun SubTagChips(subTags: List<TagWithCount>, onOpen: (Tag) -> Unit, onAd
         if (subTags.size > shown.size) {
             AssistChip(
                 onClick = onShowAll,
-                label = { Text("All ${subTags.size} sub-tags ›") },
+                label = { Text("All sub-tags ›") },
                 colors = AssistChipDefaults.assistChipColors(labelColor = MaterialTheme.colorScheme.primary),
             )
         }

@@ -31,11 +31,9 @@ class TableColumnsTest {
         val a2 = TagWithCount(Tag(id = 4, name = "y", parentId = 1, createdAt = 5), itemCount = 0)
         val all = listOf(a, b, a1, a2)
         fun order(sort: TagSort, ascending: Boolean) =
-            treeOrder(all, tagOrder(sort, ascending) { id -> if (id == 1L) 2 else 0 }) { it.tag }.map { it.tag.id }
+            treeOrder(all, tagOrder(sort, ascending)) { it.tag }.map { it.tag.id }
         assertEquals(listOf(1L, 3L, 4L, 2L), order(TagSort.Name, true))
-        assertEquals(listOf(2L, 1L, 3L, 4L), order(TagSort.Items, false))
         assertEquals(listOf(1L, 4L, 3L, 2L), order(TagSort.Created, false))
-        // Ties (x and y have no sub-tags) stay A→Z.
-        assertEquals(listOf(1L, 3L, 4L, 2L), order(TagSort.SubTags, false))
+        assertEquals(listOf(2L, 1L, 3L, 4L), order(TagSort.Created, true))
     }
 }

@@ -259,7 +259,6 @@ private fun App(viewModel: LibraryViewModel) {
         if (route == SETTINGS) stackText = "$stackText|$SETTINGS" else toTab(route)
     }
     val allItems by viewModel.items.collectAsStateWithLifecycle()
-    val kindCounts = remember(allItems) { allItems.groupingBy { it.kind }.eachCount() }
     val tableColumns = TableColumns(settings.tableColumns, viewModel::setTableColumns)
     CompositionLocalProvider(LocalTableColumns provides tableColumns) {
         ModalNavigationDrawer(
@@ -277,7 +276,6 @@ private fun App(viewModel: LibraryViewModel) {
                         NavigationDrawerItem(
                             label = { Text(kind.label) },
                             icon = { Icon(kindIcon(kind), contentDescription = null) },
-                            badge = { Text((kindCounts[kind] ?: 0).toString()) },
                             selected = stack.size == 1 && top == kind.key,
                             onClick = { fromDrawer(kind.key) },
                             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
@@ -287,7 +285,6 @@ private fun App(viewModel: LibraryViewModel) {
                     NavigationDrawerItem(
                         label = { Text("Bins") },
                         icon = { Icon(AppIcons.Bin, contentDescription = null) },
-                        badge = { Text(bins.size.toString()) },
                         selected = stack.size == 1 && top == BINS,
                         onClick = { fromDrawer(BINS) },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
@@ -295,7 +292,6 @@ private fun App(viewModel: LibraryViewModel) {
                     NavigationDrawerItem(
                         label = { Text("Tags") },
                         icon = { Icon(AppIcons.Tag, contentDescription = null) },
-                        badge = { Text(tags.size.toString()) },
                         selected = stack.size == 1 && top == TAGS,
                         onClick = { fromDrawer(TAGS) },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
@@ -632,7 +628,6 @@ private fun App(viewModel: LibraryViewModel) {
                                 viewModel.createBin(name) { push("$BIN$it") }
                             },
                             onRenameBins = viewModel::renameBins,
-                            unbinnedCount = allItems.count { it.binId == null },
                             onOpenUnbinned = { push(UNBINNED) },
                             lastBinNumber = settings.lastBinNumber,
                             columns = BIN_COLUMNS.filter { it.key in settings.binColumns }.toSet(),

@@ -1007,8 +1007,6 @@ class LibraryViewModelTest {
         assertEquals(listOf(2L, 3L, 1L), sortBins(bins, BinSort.Name, ascending = true).map { it.bin.id })
         assertEquals(listOf(3L, 2L, 1L), sortBins(bins, BinSort.Created, ascending = false).map { it.bin.id })
         assertEquals(listOf(1L, 3L, 2L), sortBins(bins, BinSort.Updated, ascending = false).map { it.bin.id })
-        val counted = bins.mapIndexed { i, entry -> entry.copy(itemCount = 5 - i) }
-        assertEquals(listOf(3L, 2L, 1L), sortBins(counted, BinSort.Items, ascending = true).map { it.bin.id })
     }
 
     @Test

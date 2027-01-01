@@ -199,11 +199,6 @@ private fun TagPickerContent(
                                 )
                             }
                         }
-                        Text(
-                            itemCountLabel(entry.itemCount),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }

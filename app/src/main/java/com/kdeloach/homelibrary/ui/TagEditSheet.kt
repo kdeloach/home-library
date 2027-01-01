@@ -87,7 +87,7 @@ private fun TagEditContent(
             LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
                 item(key = "self") { ChoiceRow(tag.name, "just ${tag.name}", selected = true) {} }
                 items(subTags.sortedBy { it.tag.name.lowercase() }, key = { it.tag.id }) { entry ->
-                    ChoiceRow(entry.tag.name, itemCountLabel(entry.itemCount), selected = false) { onUseSubTag(entry.tag) }
+                    ChoiceRow(entry.tag.name, null, selected = false) { onUseSubTag(entry.tag) }
                 }
             }
         }
@@ -119,14 +119,14 @@ private fun TagEditContent(
 }
 
 @Composable
-private fun ChoiceRow(name: String, detail: String, selected: Boolean, onClick: () -> Unit) {
+private fun ChoiceRow(name: String, detail: String?, selected: Boolean, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
         RadioButton(selected = selected, onClick = onClick)
         Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
