@@ -49,6 +49,7 @@ fun Cover(
     }
     Box(
         modifier = modifier
+            .sharedCover(item.id)
             .clip(RoundedCornerShape(4.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,

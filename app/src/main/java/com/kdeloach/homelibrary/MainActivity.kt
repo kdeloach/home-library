@@ -1,5 +1,20 @@
 package com.kdeloach.homelibrary
 
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import com.kdeloach.homelibrary.ui.LocalNavAnimatedScope
+import com.kdeloach.homelibrary.ui.LocalSharedTransitionScope
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.AnimatedContent
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.BackEventCompat
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -128,6 +143,7 @@ private const val TAG = "tag:"
 private const val EDIT = "edit:"
 private const val SUBTAGS = "subtags:"
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun App(viewModel: LibraryViewModel) {
     val context = LocalContext.current
@@ -350,6 +366,9 @@ private fun App(viewModel: LibraryViewModel) {
                 },
             ) { innerPadding ->
                 val modifier = Modifier.padding(innerPadding)
+                // How far a predictive back swipe has gone (0 to 1), and from which edge (1 left, -1 right).
+                var backProgress by remember { mutableFloatStateOf(0f) }
+                var backEdge by remember { mutableFloatStateOf(1f) }
                 val camera = cameraMode
                 if (camera != null) {
                     val close = {
@@ -456,240 +475,278 @@ private fun App(viewModel: LibraryViewModel) {
                     drawerState.isOpen -> BackHandler(onBack = closeDrawer)
                     top == SCAN -> BackHandler(onBack = leaveScan)
                     stack.size == 1 && (top == TAGS || top == BINS) -> BackHandler { stackText = libraryCategory }
-                    stack.size > 1 -> BackHandler { pop() }
+                    stack.size > 1 -> PredictiveBackHandler { progress ->
+                        try {
+                            progress.collect { event ->
+                                backProgress = event.progress
+                                backEdge = if (event.swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                            }
+                            pop()
+                        } finally {
+                            backProgress = 0f
+                        }
+                    }
                 }
-                when {
-                    top == SETTINGS -> SettingsRoute(viewModel, onBack = ::pop, modifier = modifier)
-                    top == SCAN -> {
-                        val scanStatus = status
-                        if (scanStatus == null) {
-                            LaunchedEffect(Unit) { pop() }
-                            return@Scaffold
-                        }
-                        val scanned = scanStatus as? ScanStatus.Scanned
-                        // A saved item's tags come from the library; a preview's are held until it's saved.
-                        val savedId = if (scanned != null && scanned.saved) scanned.item.id else null
-                        val savedTags by remember(savedId) {
-                            savedId?.let { viewModel.tagsForItem(it) } ?: flowOf(emptyList<Tag>())
-                        }.collectAsStateWithLifecycle(initialValue = emptyList())
-                        val scanTags = if (scanned != null && !scanned.saved) {
-                            scanned.draftTags.chips(tags.map { it.tag })
-                        } else {
-                            savedTags
-                        }
-                        var picking by rememberSaveable { mutableStateOf(false) }
-                        var editingScanTag by remember { mutableStateOf<Tag?>(null) }
-                        editingScanTag?.let { editing ->
-                            DraftTagEditSheet(
-                                tag = editing,
-                                tags = tags,
-                                onSet = viewModel::setScanTag,
-                                createTag = { name, parentId, onReady -> viewModel.createTag(name, parentId, onReady) },
-                                onDismiss = { editingScanTag = null },
-                            )
-                        }
-                        ScanResultContent(
-                            status = scanStatus,
-                            canPickMatch = settings.lookupEnabled &&
-                                (scanStatus as? ScanStatus.Scanned)?.item?.kind == Category.Movie,
-                            onPickMatch = { viewModel.openMatchPicker() },
-                            onOpenSettings = { push(SETTINGS) },
-                            onSave = { viewModel.saveScan() },
-                            onScanAnother = { viewModel.scanAnother(scan) },
-                            onBack = leaveScan,
-                            modifier = modifier,
-                            tags = scanTags,
-                            onAddTag = { picking = true },
-                            onTagClick = { editingScanTag = it },
-                            onNotesChange = viewModel::setScanNotes,
-                            onTakePhoto = photoForNotFoundScan,
-                            onChoosePhoto = galleryForNotFoundScan,
-                        )
-                        if (picking) {
-                            TagPickerSheet(
-                                tags = tags,
-                                selected = scanTags.map { it.id }.toSet(),
-                                onToggle = viewModel::setScanTag,
-                                onCreate = { name, parentId -> viewModel.createTag(name, parentId) { viewModel.setScanTag(it, true) } },
-                                onDismiss = { picking = false },
-                            )
-                        }
-                    }
-                    top.startsWith(ITEM) -> {
-                        val id = top.removePrefix(ITEM).toLong()
-                        val item by remember(id) { viewModel.item(id) }.collectAsStateWithLifecycle(initialValue = null)
-                        val itemTags by remember(id) { viewModel.tagsForItem(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
-                        var picking by rememberSaveable { mutableStateOf(false) }
-                        var pickingBin by rememberSaveable { mutableStateOf(false) }
-                        val shown = item ?: return@Scaffold
-                        val itemBin = shown.binId?.let { binId -> bins.firstOrNull { it.bin.id == binId }?.bin }
-                        if (pickingBin) {
-                            BinPickerSheet(
-                                bins = bins,
-                                current = shown.binId,
-                                onPick = { binId ->
-                                    pickingBin = false
-                                    viewModel.moveItemsToBin(setOf(id), binId)
-                                },
-                                onScanNew = {
-                                    pickingBin = false
-                                    scanBin { viewModel.moveItemsToBin(setOf(id), it) }
-                                },
-                                onDismiss = { pickingBin = false },
-                            )
-                        }
-                        key(id) {
-                            ItemContent(
-                                bin = itemBin,
-                                onOpenBin = { itemBin?.let { push("$BIN${it.id}") } },
-                                onChooseBin = { pickingBin = true },
-                                onTakeOutOfBin = { viewModel.moveItemsToBin(setOf(id), null) },
-                                item = shown,
-                                tags = itemTags,
-                                canChooseArtwork = settings.lookupEnabledFor(shown.kind),
-                                onBack = ::navigateUp,
-                                onAddTag = { picking = true },
-                                onTagClick = { push("$TAG${it.id}") },
-                                onRemoveTag = { viewModel.setItemTag(id, it.id, false) },
-                                onEdit = { push("$EDIT$id") },
-                                onNotesChange = { viewModel.setItemNotes(id, it) },
-                                onChooseArtwork = { viewModel.openArtworkPicker(shown) },
-                                onDelete = {
-                                    pop()
-                                    viewModel.delete(shown)
-                                },
-                                modifier = modifier,
-                            )
-                        }
-                        if (picking) {
-                            TagPickerSheet(
-                                tags = tags,
-                                selected = itemTags.map { it.id }.toSet(),
-                                onToggle = { tagId, on -> viewModel.setItemTag(id, tagId, on) },
-                                onCreate = { name, parentId -> viewModel.createTag(name, parentId) { viewModel.setItemTag(id, it, true) } },
-                                onDismiss = { picking = false },
-                            )
-                        }
-                    }
-                    top.startsWith(EDIT) -> {
-                        val id = top.removePrefix(EDIT).toLong()
-                        val item by remember(id) { viewModel.item(id) }.collectAsStateWithLifecycle(initialValue = null)
-                        // Wait for the item's tags so the editor starts from them.
-                        val itemTags by remember(id) { viewModel.tagsForItem(id) }.collectAsStateWithLifecycle(initialValue = null)
-                        val shown = item ?: return@Scaffold
-                        val startTags = itemTags ?: return@Scaffold
-                        key(id) {
-                            ItemEditContent(
-                                item = shown,
-                                tags = tags,
-                                initialTagIds = startTags.map { it.id }.toSet(),
-                                onClose = ::pop,
-                                onSave = { title, tagIds -> viewModel.saveItemEdits(id, title, tagIds) { pop() } },
-                                onCreateTag = { name, parentId, onReady -> viewModel.createTag(name, parentId, onReady) },
-                                modifier = modifier,
-                            )
-                        }
-                    }
-                    top.startsWith(TAG) -> {
-                        val id = top.removePrefix(TAG).toLong()
-                        TagRoute(
-                            viewModel, id, tags, bulkActions,
-                            onBack = { tagUp(id) },
-                            onItemClick = { push("$ITEM${it.id}") },
-                            onOpenTag = { push("$TAG${it.id}") },
-                            onShowAllSubTags = { push("$SUBTAGS$id") },
-                            modifier = modifier,
-                        )
-                    }
-                    top == TAGS || top.startsWith(SUBTAGS) -> {
-                        // The Tags tab, or (subtags:ID) the same list for one tag's sub-tags.
-                        val parent = if (top == TAGS) {
-                            null
-                        } else {
-                            tags.firstOrNull { it.tag.id == top.removePrefix(SUBTAGS).toLong() }?.tag ?: return@Scaffold
-                        }
-                        var namingTag by rememberSaveable(top) { mutableStateOf(false) }
-                        key(top) {
-                            TagsListContent(
-                                tags = tags,
-                                onOpen = { push("$TAG${it.id}") },
-                                onAdd = { namingTag = true },
-                                naming = namingTag,
-                                onCreate = { name ->
-                                    namingTag = false
-                                    viewModel.createTag(name, parent?.id) { push("$TAG$it") }
-                                },
-                                onCancelCreate = { namingTag = false },
-                                onOpenMenu = openDrawer,
-                                modifier = modifier,
-                                expanded = expandedTags.toSet(),
-                                onToggleExpanded = { tagId ->
-                                    expandedTags = if (tagId in expandedTags) expandedTags.filter { it != tagId }.toLongArray() else expandedTags + tagId
-                                },
-                                parent = parent,
+                // Screens fade through; an item's cover grows into its page (`sharedCover`). A predictive
+                // back gesture shrinks the screen with the swipe (`backProgress`).
+                SharedTransitionLayout {
+                    AnimatedContent(
+                        targetState = top,
+                        contentKey = { route -> if (Category.entries.any { it.key == route }) "library" else route },
+                        transitionSpec = {
+                            (fadeIn(tween(220, delayMillis = 90)) + scaleIn(tween(220, delayMillis = 90), initialScale = 0.96f))
+                                .togetherWith(fadeOut(tween(90)))
+                        },
+                        modifier = Modifier.graphicsLayer {
+                            val p = backProgress
+                            scaleX = 1f - 0.1f * p
+                            scaleY = 1f - 0.1f * p
+                            translationX = backEdge * p * 24.dp.toPx()
+                            shape = RoundedCornerShape((28 * p).dp)
+                            clip = p > 0f
+                        },
+                        label = "screens",
+                    ) { route ->
+                        CompositionLocalProvider(
+                            LocalSharedTransitionScope provides this@SharedTransitionLayout,
+                            LocalNavAnimatedScope provides this,
+                        ) screen@{
+                        when {
+                            route == SETTINGS -> SettingsRoute(viewModel, onBack = ::pop, modifier = modifier)
+                            route == SCAN -> {
+                                val scanStatus = status
+                                if (scanStatus == null) {
+                                    // Only the showing screen leaves (not one animating out).
+                                    LaunchedEffect(Unit) { if (route == top) pop() }
+                                    return@screen
+                                }
+                                val scanned = scanStatus as? ScanStatus.Scanned
+                                // A saved item's tags come from the library; a preview's are held until it's saved.
+                                val savedId = if (scanned != null && scanned.saved) scanned.item.id else null
+                                val savedTags by remember(savedId) {
+                                    savedId?.let { viewModel.tagsForItem(it) } ?: flowOf(emptyList<Tag>())
+                                }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                val scanTags = if (scanned != null && !scanned.saved) {
+                                    scanned.draftTags.chips(tags.map { it.tag })
+                                } else {
+                                    savedTags
+                                }
+                                var picking by rememberSaveable { mutableStateOf(false) }
+                                var editingScanTag by remember { mutableStateOf<Tag?>(null) }
+                                editingScanTag?.let { editing ->
+                                    DraftTagEditSheet(
+                                        tag = editing,
+                                        tags = tags,
+                                        onSet = viewModel::setScanTag,
+                                        createTag = { name, parentId, onReady -> viewModel.createTag(name, parentId, onReady) },
+                                        onDismiss = { editingScanTag = null },
+                                    )
+                                }
+                                ScanResultContent(
+                                    status = scanStatus,
+                                    canPickMatch = settings.lookupEnabled &&
+                                        (scanStatus as? ScanStatus.Scanned)?.item?.kind == Category.Movie,
+                                    onPickMatch = { viewModel.openMatchPicker() },
+                                    onOpenSettings = { push(SETTINGS) },
+                                    onSave = { viewModel.saveScan() },
+                                    onScanAnother = { viewModel.scanAnother(scan) },
+                                    onBack = leaveScan,
+                                    modifier = modifier,
+                                    tags = scanTags,
+                                    onAddTag = { picking = true },
+                                    onTagClick = { editingScanTag = it },
+                                    onNotesChange = viewModel::setScanNotes,
+                                    onTakePhoto = photoForNotFoundScan,
+                                    onChoosePhoto = galleryForNotFoundScan,
+                                )
+                                if (picking) {
+                                    TagPickerSheet(
+                                        tags = tags,
+                                        selected = scanTags.map { it.id }.toSet(),
+                                        onToggle = viewModel::setScanTag,
+                                        onCreate = { name, parentId -> viewModel.createTag(name, parentId) { viewModel.setScanTag(it, true) } },
+                                        onDismiss = { picking = false },
+                                    )
+                                }
+                            }
+                            route.startsWith(ITEM) -> {
+                                val id = route.removePrefix(ITEM).toLong()
+                                val item by remember(id) { viewModel.item(id) }.collectAsStateWithLifecycle(initialValue = null)
+                                val itemTags by remember(id) { viewModel.tagsForItem(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                var picking by rememberSaveable { mutableStateOf(false) }
+                                var pickingBin by rememberSaveable { mutableStateOf(false) }
+                                val shown = item ?: return@screen
+                                val itemBin = shown.binId?.let { binId -> bins.firstOrNull { it.bin.id == binId }?.bin }
+                                if (pickingBin) {
+                                    BinPickerSheet(
+                                        bins = bins,
+                                        current = shown.binId,
+                                        onPick = { binId ->
+                                            pickingBin = false
+                                            viewModel.moveItemsToBin(setOf(id), binId)
+                                        },
+                                        onScanNew = {
+                                            pickingBin = false
+                                            scanBin { viewModel.moveItemsToBin(setOf(id), it) }
+                                        },
+                                        onDismiss = { pickingBin = false },
+                                    )
+                                }
+                                key(id) {
+                                    ItemContent(
+                                        bin = itemBin,
+                                        onOpenBin = { itemBin?.let { push("$BIN${it.id}") } },
+                                        onChooseBin = { pickingBin = true },
+                                        onTakeOutOfBin = { viewModel.moveItemsToBin(setOf(id), null) },
+                                        item = shown,
+                                        tags = itemTags,
+                                        canChooseArtwork = settings.lookupEnabledFor(shown.kind),
+                                        onBack = ::navigateUp,
+                                        onAddTag = { picking = true },
+                                        onTagClick = { push("$TAG${it.id}") },
+                                        onRemoveTag = { viewModel.setItemTag(id, it.id, false) },
+                                        onEdit = { push("$EDIT$id") },
+                                        onNotesChange = { viewModel.setItemNotes(id, it) },
+                                        onChooseArtwork = { viewModel.openArtworkPicker(shown) },
+                                        onDelete = {
+                                            pop()
+                                            viewModel.delete(shown)
+                                        },
+                                        modifier = modifier,
+                                    )
+                                }
+                                if (picking) {
+                                    TagPickerSheet(
+                                        tags = tags,
+                                        selected = itemTags.map { it.id }.toSet(),
+                                        onToggle = { tagId, on -> viewModel.setItemTag(id, tagId, on) },
+                                        onCreate = { name, parentId -> viewModel.createTag(name, parentId) { viewModel.setItemTag(id, it, true) } },
+                                        onDismiss = { picking = false },
+                                    )
+                                }
+                            }
+                            route.startsWith(EDIT) -> {
+                                val id = route.removePrefix(EDIT).toLong()
+                                val item by remember(id) { viewModel.item(id) }.collectAsStateWithLifecycle(initialValue = null)
+                                // Wait for the item's tags so the editor starts from them.
+                                val itemTags by remember(id) { viewModel.tagsForItem(id) }.collectAsStateWithLifecycle(initialValue = null)
+                                val shown = item ?: return@screen
+                                val startTags = itemTags ?: return@screen
+                                key(id) {
+                                    ItemEditContent(
+                                        item = shown,
+                                        tags = tags,
+                                        initialTagIds = startTags.map { it.id }.toSet(),
+                                        onClose = ::pop,
+                                        onSave = { title, tagIds -> viewModel.saveItemEdits(id, title, tagIds) { pop() } },
+                                        onCreateTag = { name, parentId, onReady -> viewModel.createTag(name, parentId, onReady) },
+                                        modifier = modifier,
+                                    )
+                                }
+                            }
+                            route.startsWith(TAG) -> {
+                                val id = route.removePrefix(TAG).toLong()
+                                TagRoute(
+                                    viewModel, id, tags, bulkActions,
+                                    onBack = { tagUp(id) },
+                                    onItemClick = { push("$ITEM${it.id}") },
+                                    onOpenTag = { push("$TAG${it.id}") },
+                                    onShowAllSubTags = { push("$SUBTAGS$id") },
+                                    modifier = modifier,
+                                )
+                            }
+                            route == TAGS || route.startsWith(SUBTAGS) -> {
+                                // The Tags tab, or (subtags:ID) the same list for one tag's sub-tags.
+                                val parent = if (route == TAGS) {
+                                    null
+                                } else {
+                                    tags.firstOrNull { it.tag.id == route.removePrefix(SUBTAGS).toLong() }?.tag ?: return@screen
+                                }
+                                var namingTag by rememberSaveable(route) { mutableStateOf(false) }
+                                key(route) {
+                                    TagsListContent(
+                                        tags = tags,
+                                        onOpen = { push("$TAG${it.id}") },
+                                        onAdd = { namingTag = true },
+                                        naming = namingTag,
+                                        onCreate = { name ->
+                                            namingTag = false
+                                            viewModel.createTag(name, parent?.id) { push("$TAG$it") }
+                                        },
+                                        onCancelCreate = { namingTag = false },
+                                        onOpenMenu = openDrawer,
+                                        modifier = modifier,
+                                        expanded = expandedTags.toSet(),
+                                        onToggleExpanded = { tagId ->
+                                            expandedTags = if (tagId in expandedTags) expandedTags.filter { it != tagId }.toLongArray() else expandedTags + tagId
+                                        },
+                                        parent = parent,
+                                        onBack = ::pop,
+                                    )
+                                }
+                            }
+                            route == BINS -> {
+                                BinsListContent(
+                                    bins = bins,
+                                    onOpen = { push("$BIN${it.id}") },
+                                    onScanBin = { scanBin { push("$BIN$it") } },
+                                    onOpenMenu = openDrawer,
+                                    onCreateBin = { name ->
+                                        viewModel.createBin(name) { push("$BIN$it") }
+                                    },
+                                    onRenameBins = viewModel::renameBins,
+                                    onOpenUnbinned = { push(UNBINNED) },
+                                    lastBinNumber = settings.lastBinNumber,
+                                    columns = BIN_COLUMNS.filter { it.key in settings.binColumns }.toSet(),
+                                    onColumnsChange = { picked -> viewModel.setBinColumns(picked.map { it.key }.toSet()) },
+                                    onPrint = { picked -> printBinLabels(context, picked) },
+                                    modifier = modifier,
+                                )
+                            }
+                            route == UNBINNED -> {
+                                val unbinned = remember(allItems) { allItems.filter { it.binId == null } }
+                                BinDetailContent(
+                                    bin = null,
+                                    items = unbinned,
+                                    onBack = ::pop,
+                                    onRename = {},
+                                    onDelete = {},
+                                    onItemClick = { push("$ITEM${it.id}") },
+                                    modifier = modifier,
+                                    onItemShown = viewModel::ensureArtwork,
+                                    bulk = bulkActions,
+                                    listView = settings.tagListView,
+                                    onListViewChange = viewModel::setTagListView,
+                                )
+                            }
+                            route.startsWith(BIN) -> BinRoute(
+                                viewModel = viewModel,
+                                id = route.removePrefix(BIN).toLong(),
+                                bulk = bulkActions,
                                 onBack = ::pop,
-                            )
-                        }
-                    }
-                    top == BINS -> {
-                        BinsListContent(
-                            bins = bins,
-                            onOpen = { push("$BIN${it.id}") },
-                            onScanBin = { scanBin { push("$BIN$it") } },
-                            onOpenMenu = openDrawer,
-                            onCreateBin = { name ->
-                                viewModel.createBin(name) { push("$BIN$it") }
-                            },
-                            onRenameBins = viewModel::renameBins,
-                            onOpenUnbinned = { push(UNBINNED) },
-                            lastBinNumber = settings.lastBinNumber,
-                            columns = BIN_COLUMNS.filter { it.key in settings.binColumns }.toSet(),
-                            onColumnsChange = { picked -> viewModel.setBinColumns(picked.map { it.key }.toSet()) },
-                            onPrint = { picked -> printBinLabels(context, picked) },
-                            modifier = modifier,
-                        )
-                    }
-                    top == UNBINNED -> {
-                        val unbinned = remember(allItems) { allItems.filter { it.binId == null } }
-                        BinDetailContent(
-                            bin = null,
-                            items = unbinned,
-                            onBack = ::pop,
-                            onRename = {},
-                            onDelete = {},
-                            onItemClick = { push("$ITEM${it.id}") },
-                            modifier = modifier,
-                            onItemShown = viewModel::ensureArtwork,
-                            bulk = bulkActions,
-                            listView = settings.tagListView,
-                            onListViewChange = viewModel::setTagListView,
-                        )
-                    }
-                    top.startsWith(BIN) -> BinRoute(
-                        viewModel = viewModel,
-                        id = top.removePrefix(BIN).toLong(),
-                        bulk = bulkActions,
-                        onBack = ::pop,
-                        onItemClick = { push("$ITEM${it.id}") },
-                        modifier = modifier,
-                    )
-                    else -> {
-                        val tabItems = remember(allItems, tabCategory) { allItems.filter { it.kind == tabCategory } }
-                        // Each tab gets a fresh search box and sort.
-                        key(tabCategory) {
-                            LibraryContent(
-                                category = tabCategory,
-                                onCategoryChange = { stackText = it.key },
-                                items = tabItems,
-                                listView = settings.listView,
-                                onListViewChange = viewModel::setListView,
-                                onAddClick = openCamera,
-                                onOpenMenu = openDrawer,
                                 onItemClick = { push("$ITEM${it.id}") },
                                 modifier = modifier,
-                                onItemShown = viewModel::ensureArtwork,
-                                bulk = bulkActions,
                             )
+                            else -> {
+                                val tabItems = remember(allItems, tabCategory) { allItems.filter { it.kind == tabCategory } }
+                                // Each tab gets a fresh search box and sort.
+                                key(tabCategory) {
+                                    LibraryContent(
+                                        category = tabCategory,
+                                        onCategoryChange = { stackText = it.key },
+                                        items = tabItems,
+                                        listView = settings.listView,
+                                        onListViewChange = viewModel::setListView,
+                                        onAddClick = openCamera,
+                                        onOpenMenu = openDrawer,
+                                        onItemClick = { push("$ITEM${it.id}") },
+                                        modifier = modifier,
+                                        onItemShown = viewModel::ensureArtwork,
+                                        bulk = bulkActions,
+                                    )
+                                }
+                            }
+                        }
                         }
                     }
                 }
