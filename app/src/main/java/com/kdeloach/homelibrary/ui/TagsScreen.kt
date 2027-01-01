@@ -107,8 +107,8 @@ fun TagsListContent(
     val tableColumns = LocalTableColumns.current
     val columns = tableColumns.shown(TAGS_TABLE, TAG_COLUMNS, emptyList()) { it.name }
     // Tapping a heading sorts by it (sub-tags among their siblings); again flips the order.
-    var sort by rememberSaveable { mutableStateOf(TagSort.Name) }
-    var ascending by rememberSaveable { mutableStateOf(true) }
+    val saved = tableColumns.sort(TAGS_TABLE, TagSort.entries, TagSort.Name, true) { it.name }
+    val (sort, ascending) = saved
     val order = tagOrder(sort, ascending)
     val shown = if (queryText.isEmpty()) {
         treeOrder(tags, order) { it.tag }.filter { entry ->
@@ -160,12 +160,7 @@ fun TagsListContent(
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
                     item(key = "header") {
                         TagTableHeader(sort, ascending, columns, arrows = queryText.isEmpty()) { key ->
-                            if (key == sort) {
-                                ascending = !ascending
-                            } else {
-                                sort = key
-                                ascending = key == TagSort.Name
-                            }
+                            tableColumns.sortBy(TAGS_TABLE, saved, key, key == TagSort.Name) { it.name }
                         }
                     }
                     items(shown, key = { it.tag.id }) { entry ->
@@ -368,10 +363,9 @@ fun TagDetailContent(
 ) {
     val selection = rememberItemSelection()
     val query = rememberTextFieldState()
-    var sortKey by rememberSaveable { mutableStateOf(SortKey.Tagged) }
-    var ascending by rememberSaveable { mutableStateOf(false) }
+    val sort = itemSort(ItemTable.Tag, SortKey.Tagged)
     val queryText = query.text.toString()
-    val shown = filterAndSort(items, queryText, sortKey, ascending, taggedAt)
+    val shown = filterAndSort(items, queryText, sort.key, sort.ascending, taggedAt)
     // The Year column only when something on this tag has a year (movies and books usually do).
     val columns = itemColumns(ItemTable.Tag).filter { it != SortKey.Year || items.any { item -> item.year != null } }
     var renaming by rememberSaveable { mutableStateOf(false) }
@@ -443,6 +437,7 @@ fun TagDetailContent(
                             listView = listView,
                             onListViewChange = onListViewChange,
                             table = ItemTable.Tag,
+                            sort = sort,
                             modifier = Modifier.padding(top = 8.dp),
                         )
                         if (shown.isEmpty()) {
@@ -455,15 +450,8 @@ fun TagDetailContent(
                         } else if (listView) {
                             Box(Modifier.padding(top = 8.dp)) {
                                 ItemTableHeader(
-                                    sortKey, ascending,
-                                    onSort = { key ->
-                                        if (key == sortKey) {
-                                            ascending = !ascending
-                                        } else {
-                                            sortKey = key
-                                            ascending = key == SortKey.Title
-                                        }
-                                    },
+                                    sort.key, sort.ascending,
+                                    onSort = sort.sortBy,
                                     columns = columns,
                                     selecting = selection.active,
                                     inset = 0.dp,

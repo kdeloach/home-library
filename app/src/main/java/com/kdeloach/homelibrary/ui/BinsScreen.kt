@@ -106,17 +106,12 @@ fun BinsListContent(
 ) {
     val query = rememberTextFieldState()
     val queryText = query.text.toString().trim()
-    var sort by rememberSaveable { mutableStateOf(BinSort.Updated) }
-    var ascending by rememberSaveable { mutableStateOf(false) }
-    // Tapping a heading sorts by it; tapping it again flips the order. Names start A→Z, the rest highest first.
-    fun sortBy(option: BinSort) {
-        if (option == sort) {
-            ascending = !ascending
-        } else {
-            sort = option
-            ascending = option == BinSort.Name
-        }
-    }
+    // Tapping a heading sorts by it; tapping it again flips the order. Names start A→Z, the rest newest first.
+    // Kept in settings ("bins@…") so it's the same next time.
+    val tableColumns = LocalTableColumns.current
+    val saved = tableColumns.sort("bins", BinSort.entries, BinSort.Updated, false) { it.name }
+    val (sort, ascending) = saved
+    fun sortBy(option: BinSort) = tableColumns.sortBy("bins", saved, option, option == BinSort.Name) { it.name }
     val matching = if (queryText.isEmpty()) {
         bins
     } else {
@@ -539,12 +534,11 @@ fun BinDetailContent(
     val query = rememberTextFieldState()
     // Items in no bin have no Binned date, so that page sorts and shows by Scanned.
     val dateKey = if (bin == null) SortKey.Added else SortKey.Binned
-    var sortKey by rememberSaveable { mutableStateOf(dateKey) }
-    var ascending by rememberSaveable { mutableStateOf(false) }
-    val queryText = query.text.toString()
-    val shown = filterAndSort(items, queryText, sortKey, ascending)
-    // The Year column only when something in the bin has a year.
     val table = if (bin == null) ItemTable.Unbinned else ItemTable.Bin
+    val sort = itemSort(table, dateKey)
+    val queryText = query.text.toString()
+    val shown = filterAndSort(items, queryText, sort.key, sort.ascending)
+    // The Year column only when something in the bin has a year.
     val columns = itemColumns(table).filter { it != SortKey.Year || items.any { item -> item.year != null } }
     val picking = selection.takeIf { bulk != null }
 
@@ -670,6 +664,7 @@ fun BinDetailContent(
                             listView = listView,
                             onListViewChange = onListViewChange,
                             table = table,
+                            sort = sort,
                             modifier = Modifier.padding(top = 8.dp),
                         )
                         if (shown.isEmpty()) {
@@ -682,15 +677,8 @@ fun BinDetailContent(
                         } else if (listView) {
                             Box(Modifier.padding(top = 8.dp)) {
                                 ItemTableHeader(
-                                    sortKey, ascending,
-                                    onSort = { key ->
-                                        if (key == sortKey) {
-                                            ascending = !ascending
-                                        } else {
-                                            sortKey = key
-                                            ascending = key == SortKey.Title
-                                        }
-                                    },
+                                    sort.key, sort.ascending,
+                                    onSort = sort.sortBy,
                                     columns = columns,
                                     selecting = selection.active,
                                     inset = 0.dp,

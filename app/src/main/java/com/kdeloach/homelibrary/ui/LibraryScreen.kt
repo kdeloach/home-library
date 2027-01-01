@@ -90,10 +90,9 @@ fun LibraryContent(
 ) {
     val query = rememberTextFieldState()
     val selection = rememberItemSelection()
-    var sortKey by rememberSaveable { mutableStateOf(SortKey.Added) }
-    var ascending by rememberSaveable { mutableStateOf(false) }
+    val sort = itemSort(ItemTable.Library, SortKey.Added)
     val queryText = query.text.toString()
-    val shown = filterAndSort(items, queryText, sortKey, ascending)
+    val shown = filterAndSort(items, queryText, sort.key, sort.ascending)
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -106,6 +105,7 @@ fun LibraryContent(
                 onListViewChange = onListViewChange,
                 leadingIcon = { MenuButton(onOpenMenu) },
                 table = ItemTable.Library,
+                sort = sort,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             )
             // Which kind of item the Library shows.
@@ -133,16 +133,9 @@ fun LibraryContent(
                 shown.isEmpty() -> EmptyMessage("Nothing matches “${queryText.trim()}”.")
                 listView -> LibraryTable(
                     items = shown,
-                    sortKey = sortKey,
-                    ascending = ascending,
-                    onSort = { key ->
-                        if (key == sortKey) {
-                            ascending = !ascending
-                        } else {
-                            sortKey = key
-                            ascending = key == SortKey.Title
-                        }
-                    },
+                    sortKey = sort.key,
+                    ascending = sort.ascending,
+                    onSort = sort.sortBy,
                     onClick = onItemClick,
                     onShown = onItemShown,
                     selection = selection.takeIf { bulk != null },
@@ -181,6 +174,8 @@ internal fun ItemSearchBar(
     leadingIcon: @Composable () -> Unit = { Icon(AppIcons.Search, contentDescription = null) },
     /** The table whose columns button shows beside the switch in list view; null for none. */
     table: ItemTable? = null,
+    /** The list's sort: in shelf view (no headings) a sort button shows beside the switch. */
+    sort: ItemSort? = null,
 ) {
     val queryText = query.text.toString()
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
@@ -203,6 +198,8 @@ internal fun ItemSearchBar(
         )
         if (listView && table != null) {
             ItemColumnsButton(table)
+        } else if (!listView && sort != null) {
+            SortButton(sort)
         } else {
             Spacer(Modifier.width(8.dp))
         }

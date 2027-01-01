@@ -32,6 +32,62 @@ class TableColumns(val stored: Set<String>, val onChange: (Set<String>) -> Unit)
     fun <T> set(table: String, picked: List<T>, key: (T) -> String) {
         onChange(stored.filterNot { it.startsWith("$table:") }.toSet() + "$table:" + picked.map { "$table:${key(it)}" })
     }
+
+    /** [table]'s saved sort ("table@Key:asc" or ":desc"), else [default] and [defaultAscending]. */
+    fun <T> sort(table: String, options: List<T>, default: T, defaultAscending: Boolean, key: (T) -> String): Pair<T, Boolean> {
+        val saved = stored.firstOrNull { it.startsWith("$table@") }?.removePrefix("$table@") ?: return default to defaultAscending
+        val option = options.firstOrNull { key(it) == saved.substringBefore(':') } ?: return default to defaultAscending
+        return option to (saved.substringAfter(':') == "asc")
+    }
+
+    fun <T> setSort(table: String, option: T, ascending: Boolean, key: (T) -> String) {
+        onChange(stored.filterNot { it.startsWith("$table@") }.toSet() + "$table@${key(option)}:${if (ascending) "asc" else "desc"}")
+    }
+
+    /**
+     * Tapping a heading (or a sort menu entry): sorts by [option], or flips the order if it's
+     * already the sort. A new sort starts A→Z for [aToZ] options, otherwise newest (highest) first.
+     */
+    fun <T> sortBy(table: String, current: Pair<T, Boolean>, option: T, aToZ: Boolean, key: (T) -> String) =
+        setSort(table, option, if (option == current.first) !current.second else aToZ, key)
+}
+
+/** An item list's sort, kept in settings per table so it's the same next time. */
+class ItemSort(val key: SortKey, val ascending: Boolean, val options: List<SortKey>, val sortBy: (SortKey) -> Unit)
+
+@Composable
+fun itemSort(table: ItemTable, default: SortKey): ItemSort {
+    val columns = LocalTableColumns.current
+    val options = listOf(SortKey.Title) + table.options
+    val current = columns.sort(table.key, options, default, false) { it.name }
+    return ItemSort(current.first, current.second, options) { option ->
+        columns.sortBy(table.key, current, option, option == SortKey.Title) { it.name }
+    }
+}
+
+/** The shelf view's sort button: a menu of what the table's headings sort by; the current one shows its direction. */
+@Composable
+fun SortButton(sort: ItemSort) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(AppIcons.Sort, contentDescription = "Sort") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (option in sort.options) {
+                DropdownMenuItem(
+                    text = { Text(option.columnLabel) },
+                    leadingIcon = {
+                        if (option == sort.key) {
+                            Icon(if (sort.ascending) AppIcons.ArrowUpward else AppIcons.ArrowDownward, contentDescription = null)
+                        }
+                    },
+                    onClick = {
+                        sort.sortBy(option)
+                        open = false
+                    },
+                )
+            }
+        }
+    }
 }
 
 val LocalTableColumns = compositionLocalOf { TableColumns(emptySet()) {} }

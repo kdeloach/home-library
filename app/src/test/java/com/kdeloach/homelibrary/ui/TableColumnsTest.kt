@@ -24,6 +24,25 @@ class TableColumnsTest {
     }
 
     @Test
+    fun sort_isKeptPerTable_andTappingAgainFlipsIt() {
+        var stored = emptySet<String>()
+        fun columns() = TableColumns(stored) { stored = it }
+        val options = listOf(SortKey.Title, SortKey.Year, SortKey.Added)
+        fun sort() = columns().sort("library", options, SortKey.Added, false) { it.name }
+        assertEquals(SortKey.Added to false, sort())
+        // A new sort starts A→Z for titles, newest first otherwise; tapping it again flips it.
+        columns().sortBy("library", sort(), SortKey.Title, aToZ = true) { it.name }
+        assertEquals(SortKey.Title to true, sort())
+        columns().sortBy("library", sort(), SortKey.Title, aToZ = true) { it.name }
+        assertEquals(SortKey.Title to false, sort())
+        columns().sortBy("library", sort(), SortKey.Year, aToZ = false) { it.name }
+        assertEquals(SortKey.Year to false, sort())
+        // Columns and other tables are untouched.
+        assertEquals(setOf("library@Year:desc"), stored)
+        assertEquals(SortKey.Tagged to false, columns().sort("tag", listOf(SortKey.Tagged), SortKey.Tagged, false) { it.name })
+    }
+
+    @Test
     fun tags_sortAmongTheirSiblings() {
         val a = TagWithCount(Tag(id = 1, name = "a", createdAt = 3), itemCount = 1)
         val b = TagWithCount(Tag(id = 2, name = "b", createdAt = 1), itemCount = 9)
