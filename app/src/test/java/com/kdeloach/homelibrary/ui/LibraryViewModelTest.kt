@@ -982,7 +982,7 @@ class LibraryViewModelTest {
         // Deleting an item, then Undo: it's back with its tags, bin and artwork.
         viewModel.delete(dao.items.value.single())
         assertTrue(dao.items.value.isEmpty())
-        assertEquals("Deleted “${item.title}”", viewModel.undo.value!!.message)
+        assertEquals("Deleted “${item.title ?: item.barcode}”", viewModel.undo.value!!.message)
         undoLastChange()
         assertNull(viewModel.undo.value)
         assertEquals(item.id, dao.items.value.single().id)
