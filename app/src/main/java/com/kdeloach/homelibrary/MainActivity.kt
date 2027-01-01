@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary
 
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import com.kdeloach.homelibrary.ui.LocalNavAnimatedScope
 import com.kdeloach.homelibrary.ui.LocalSharedTransitionScope
@@ -369,6 +370,7 @@ private fun App(viewModel: LibraryViewModel) {
                 // How far a predictive back swipe has gone (0 to 1), and from which edge (1 left, -1 right).
                 var backProgress by remember { mutableFloatStateOf(0f) }
                 var backEdge by remember { mutableFloatStateOf(1f) }
+                val screenStates = rememberSaveableStateHolder()
                 val camera = cameraMode
                 if (camera != null) {
                     val close = {
@@ -507,9 +509,12 @@ private fun App(viewModel: LibraryViewModel) {
                         },
                         label = "screens",
                     ) { route ->
+                        // Each screen keeps its saved state (scroll position, search text) while it's
+                        // under another, so Back returns to the same spot and the cover lands in place.
+                        screenStates.SaveableStateProvider(route) {
                         CompositionLocalProvider(
                             LocalSharedTransitionScope provides this@SharedTransitionLayout,
-                            LocalNavAnimatedScope provides this,
+                            LocalNavAnimatedScope provides this@AnimatedContent,
                         ) screen@{
                         when {
                             route == SETTINGS -> SettingsRoute(viewModel, onBack = ::pop, modifier = modifier)
@@ -746,6 +751,7 @@ private fun App(viewModel: LibraryViewModel) {
                                     )
                                 }
                             }
+                        }
                         }
                         }
                     }
