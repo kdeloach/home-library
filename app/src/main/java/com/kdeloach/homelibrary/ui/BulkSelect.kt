@@ -127,7 +127,9 @@ fun BulkBar(
                 .padding(start = 4.dp),
         )
         IconButton(onClick = onAddTags) { Icon(AppIcons.Tag, contentDescription = "Add tags") }
-        IconButton(onClick = onDelete) { Icon(AppIcons.Delete, contentDescription = "Delete") }
+        if (onMoveToBin != null) {
+            IconButton(onClick = onMoveToBin) { Icon(AppIcons.Bin, contentDescription = "Move to bin") }
+        }
         Box {
             IconButton(onClick = { menu = true }) { Icon(AppIcons.MoreVert, contentDescription = "More") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -154,16 +156,6 @@ fun BulkBar(
                         onClick = {
                             menu = false
                             onMoveToTag()
-                        },
-                    )
-                }
-                if (onMoveToBin != null) {
-                    DropdownMenuItem(
-                        text = { Text("Move to bin…") },
-                        leadingIcon = { Icon(AppIcons.Bin, contentDescription = null) },
-                        onClick = {
-                            menu = false
-                            onMoveToBin()
                         },
                     )
                 }
