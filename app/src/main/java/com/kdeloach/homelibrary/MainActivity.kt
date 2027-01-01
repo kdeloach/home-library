@@ -1,5 +1,9 @@
 package com.kdeloach.homelibrary
 
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.runtime.CompositionLocalProvider
 import com.kdeloach.homelibrary.ui.LocalTableColumns
 import com.kdeloach.homelibrary.ui.TableColumns
@@ -174,7 +178,7 @@ private fun App(viewModel: LibraryViewModel) {
         scanBin = ::scanBin,
         setTag = viewModel::setTagOnItems,
         createTag = { name, parentId, onReady -> viewModel.createTag(name, parentId, onReady) },
-        delete = { doomed -> doomed.forEach(viewModel::delete) },
+        delete = viewModel::deleteItems,
     )
     // A tag page's up arrow: to its parent tag (reusing that page if it's already in the trail),
     // or to the Tags tab from a top-level tag.
@@ -259,6 +263,14 @@ private fun App(viewModel: LibraryViewModel) {
         if (route == SETTINGS) stackText = "$stackText|$SETTINGS" else toTab(route)
     }
     val allItems by viewModel.items.collectAsStateWithLifecycle()
+    // Undo for the last delete, move or untag: a snackbar until it times out or Undo is pressed.
+    val snackbars = remember { SnackbarHostState() }
+    val undoOffer by viewModel.undo.collectAsStateWithLifecycle()
+    LaunchedEffect(undoOffer?.id) {
+        val offer = undoOffer ?: return@LaunchedEffect
+        val result = snackbars.showSnackbar(offer.message, actionLabel = "Undo", duration = SnackbarDuration.Short)
+        if (result == SnackbarResult.ActionPerformed) viewModel.undo(offer.id) else viewModel.keepChange(offer.id)
+    }
     val tableColumns = TableColumns(settings.tableColumns, viewModel::setTableColumns)
     CompositionLocalProvider(LocalTableColumns provides tableColumns) {
         ModalNavigationDrawer(
@@ -309,6 +321,7 @@ private fun App(viewModel: LibraryViewModel) {
         ) {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
+                snackbarHost = { SnackbarHost(snackbars) },
                 bottomBar = {
                     // On every screen, except while the camera or a full-screen picker is open.
                     if (cameraMode == null && picker == null && artPicker == null && photoAdd == null) {
@@ -723,7 +736,6 @@ private fun TagRoute(
             tag = shown,
             items = items,
             subTags = allTags.filter { it.tag.parentId == shown.id },
-            allSubTagCount = TagTree(allTags.map { it.tag }).let { tree -> allTags.count { tree.isUnder(it.tag, shown.id) } },
             onOpenTag = onOpenTag,
             onAddSubTag = { name -> viewModel.createTag(name, parentId = shown.id) },
             onBack = onBack,

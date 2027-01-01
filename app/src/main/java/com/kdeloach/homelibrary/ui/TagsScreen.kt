@@ -338,8 +338,6 @@ fun TagDetailContent(
     items: List<Item>,
     /** Direct sub-tags, with their counts. */
     subTags: List<TagWithCount>,
-    /** Sub-tags at any depth, deleted along with this tag. */
-    allSubTagCount: Int,
     onOpenTag: (Tag) -> Unit,
     onAddSubTag: (name: String) -> Unit,
     onBack: () -> Unit,
@@ -378,7 +376,6 @@ fun TagDetailContent(
     val columns = itemColumns(ItemTable.Tag).filter { it != SortKey.Year || items.any { item -> item.year != null } }
     var renaming by rememberSaveable { mutableStateOf(false) }
     var renameError by rememberSaveable { mutableStateOf<String?>(null) }
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var addingSubTag by rememberSaveable { mutableStateOf(false) }
     var choosingColor by rememberSaveable { mutableStateOf(false) }
     val notes = rememberTextFieldState(initialText = tag.notes.orEmpty())
@@ -408,7 +405,7 @@ fun TagDetailContent(
                 renaming = true
             }) { Icon(AppIcons.Edit, contentDescription = "Rename tag") }
             // Only ask when something is tagged; an unused tag just goes.
-            IconButton(onClick = { if (items.isEmpty()) onDelete() else confirmDelete = true }) {
+            IconButton(onClick = onDelete) {
                 Icon(AppIcons.Delete, contentDescription = "Delete tag")
             }
         }
@@ -544,29 +541,6 @@ fun TagDetailContent(
                 }
             },
             onDismiss = { renaming = false },
-        )
-    }
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete “${tag.name}”?") },
-            text = {
-                val what = if (allSubTagCount == 0) "The tag" else "The tag and its ${subTagCountLabel(allSubTagCount)}"
-                Text(
-                    "${itemCountLabel(items.size).replaceFirstChar { it.uppercase() }} " +
-                        "${if (items.size == 1) "is" else "are"} tagged. $what will be deleted; " +
-                        "the items stay in your library." +
-                        // The auto-generated movie/book tag says what its items are.
-                        tag.reserved?.takeIf { it != UNCATEGORIZED }?.let { " They'll no longer count as ${it}s until tagged again." }.orEmpty(),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    onDelete()
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
 }
@@ -711,12 +685,6 @@ private fun TagBreadcrumbs(ancestors: List<Tag>, onOpen: (Tag) -> Unit) {
     }
 }
 
-fun subTagCountLabel(count: Int): String? = when (count) {
-    0 -> null
-    1 -> "1 sub-tag"
-    else -> "$count sub-tags"
-}
-
 @Composable
 private fun CenteredMessage(text: String) {
     Text(
@@ -763,7 +731,6 @@ private fun TagDetailPreview() {
                 TagWithCount(Tag(id = 2, name = "Fiction", parentId = 1, createdAt = 0, color = 2), 3),
                 TagWithCount(Tag(id = 3, name = "Kids", parentId = 1, createdAt = 0, color = 10), 2),
             ),
-            allSubTagCount = 2,
             ancestors = listOf(
                 Tag(id = 8, name = "home", createdAt = 0, color = 3),
                 Tag(id = 9, name = "garage", parentId = 8, createdAt = 0, color = 4),

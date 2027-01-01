@@ -95,6 +95,18 @@ interface TagDao {
     @Query("DELETE FROM item_tags WHERE itemId = :itemId")
     suspend fun deleteLinksForItem(itemId: Long)
 
+    /** Every tag link of these items (to put back on Undo). */
+    @Query("SELECT * FROM item_tags WHERE itemId IN (:itemIds)")
+    suspend fun linksForItems(itemIds: List<Long>): List<ItemTag>
+
+    /** Puts back a link as it was, keeping its [taggedAt]. */
+    @Query("INSERT OR IGNORE INTO item_tags (itemId, tagId, taggedAt) VALUES (:itemId, :tagId, :taggedAt)")
+    suspend fun restoreLink(itemId: Long, tagId: Long, taggedAt: Long)
+
+    /** Puts item [itemId] back in [binId] as it was (Undo). */
+    @Query("UPDATE items SET binId = :binId, binnedAt = :binnedAt WHERE id = :itemId")
+    suspend fun restoreItemBin(itemId: Long, binId: Long?, binnedAt: Long?)
+
     /** Every bin, newest first, with how many items are in it. */
     @Query(
         "SELECT b.*, (SELECT COUNT(*) FROM items WHERE items.binId = b.id) AS itemCount " +

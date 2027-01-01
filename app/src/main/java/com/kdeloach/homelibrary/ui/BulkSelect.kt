@@ -224,7 +224,6 @@ fun BulkTopBar(
     var movingToBin by rememberSaveable { mutableStateOf(false) }
     // Tags picked to move or copy to; nothing changes until Move or Copy is pressed.
     var targets by remember { mutableStateOf(emptySet<Long>()) }
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     // Tags ticked in this picker session: ticked ones were added to every picked item.
     var ticked by remember { mutableStateOf(emptySet<Long>()) }
     LaunchedEffect(all) { selection.keepOnly(all.map { it.id }.toSet()) }
@@ -237,7 +236,11 @@ fun BulkTopBar(
             ticked = emptySet()
             pickingTags = true
         },
-        onDelete = { confirmDelete = true },
+        onDelete = {
+            // Undo is offered instead of asking first.
+            actions.delete(all.filter { it.id in selection.ids })
+            selection.clear()
+        },
         onSelectAll = { selection.select(shown.map { it.id }) },
         modifier = modifier,
         onUntag = onUntag?.let { untag ->
@@ -324,31 +327,6 @@ fun BulkTopBar(
             onDismiss = { pickingTags = false },
         )
     }
-    if (confirmDelete) {
-        BulkDeleteDialog(
-            count = selection.ids.size,
-            onConfirm = {
-                confirmDelete = false
-                actions.delete(all.filter { it.id in selection.ids })
-                selection.clear()
-            },
-            onDismiss = { confirmDelete = false },
-        )
-    }
-}
-
-/** Asks before deleting [count] picked items. */
-@Composable
-fun BulkDeleteDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (count == 1) "Remove 1 item?" else "Remove $count items?") },
-        text = { Text("Their notes and artwork will be removed from your library.") },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Remove", color = MaterialTheme.colorScheme.error) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }
 
 /** In bulk mode, a cover gets a check circle in its corner and an outline when picked. */

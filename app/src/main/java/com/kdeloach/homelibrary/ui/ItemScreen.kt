@@ -83,7 +83,6 @@ fun ItemContent(
     onChooseBin: () -> Unit = {},
     onTakeOutOfBin: () -> Unit = {},
 ) {
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var artMenuOpen by rememberSaveable { mutableStateOf(false) }
     var viewingArt by rememberSaveable { mutableStateOf(false) }
@@ -114,7 +113,7 @@ fun ItemContent(
                         text = { Text("Remove from library", color = MaterialTheme.colorScheme.error) },
                         onClick = {
                             menuOpen = false
-                            confirmDelete = true
+                            onDelete()
                         },
                     )
                 }
@@ -238,16 +237,6 @@ fun ItemContent(
         }
     }
 
-    if (confirmDelete) {
-        RemoveItemDialog(
-            item,
-            onConfirm = {
-                confirmDelete = false
-                onDelete()
-            },
-            onDismiss = { confirmDelete = false },
-        )
-    }
 }
 
 /** The plot summary or book description, cut to a few lines with More/Less when long. */
@@ -298,20 +287,6 @@ private fun ItemDetailsPreview() {
             onBack = {}, onAddTag = {}, onTagClick = {}, onRemoveTag = {}, onEdit = {}, onNotesChange = {}, onChooseArtwork = {}, onDelete = {},
         )
     }
-}
-
-/** Asks before removing [item] from the library. */
-@Composable
-fun RemoveItemDialog(item: Item, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Remove from library?") },
-        text = { Text("“${item.title ?: item.barcode}”, its notes and its artwork will be removed.") },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Remove", color = MaterialTheme.colorScheme.error) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }
 
 @Composable

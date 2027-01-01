@@ -57,7 +57,8 @@ private class FakeItemDao : ItemDao {
     override fun observeAll(): Flow<List<Item>> = items
     override suspend fun findByBarcode(barcode: String): Item? = items.value.firstOrNull { it.barcode == barcode }
     override suspend fun insert(item: Item): Long {
-        val id = nextId++
+        val id = if (item.id != 0L) item.id else nextId++
+        nextId = maxOf(nextId, id + 1)
         items.value = listOf(item.copy(id = id)) + items.value
         return id
     }
@@ -112,7 +113,8 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
     }
     override suspend fun insert(tag: Tag): Long {
         require(findChild(tag.name, tag.parentId) == null) { "duplicate tag" }
-        val id = nextId++
+        val id = if (tag.id != 0L) tag.id else nextId++
+        nextId = maxOf(nextId, id + 1)
         tags.value += tag.copy(id = id)
         return id
     }
@@ -133,10 +135,17 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
         links.value += ItemTag(itemId, tagId)
     }
     override suspend fun removeLink(itemId: Long, tagId: Long) {
-        links.value -= ItemTag(itemId, tagId)
+        links.value = links.value.filterNot { it.itemId == itemId && it.tagId == tagId }.toSet()
     }
     override suspend fun deleteLinksForItem(itemId: Long) {
         links.value = links.value.filterNot { it.itemId == itemId }.toSet()
+    }
+    override suspend fun linksForItems(itemIds: List<Long>): List<ItemTag> = links.value.filter { it.itemId in itemIds }
+    override suspend fun restoreLink(itemId: Long, tagId: Long, taggedAt: Long) {
+        if (links.value.none { it.itemId == itemId && it.tagId == tagId }) links.value += ItemTag(itemId, tagId, taggedAt)
+    }
+    override suspend fun restoreItemBin(itemId: Long, binId: Long?, binnedAt: Long?) {
+        itemDao.items.value = itemDao.items.value.map { if (it.id == itemId) it.copy(binId = binId, binnedAt = binnedAt) else it }
     }
     val bins = MutableStateFlow<List<Bin>>(emptyList())
     private var nextBinId = 1L
@@ -149,7 +158,8 @@ private class FakeTagDao(private val itemDao: FakeItemDao) : TagDao {
     override suspend fun findBinByCode(code: String): Bin? = bins.value.firstOrNull { it.code == code }
     override suspend fun insertBin(bin: Bin): Long {
         require(bin.code == null || findBinByCode(bin.code) == null) { "duplicate bin" }
-        val id = nextBinId++
+        val id = if (bin.id != 0L) bin.id else nextBinId++
+        nextBinId = maxOf(nextBinId, id + 1)
         bins.value += bin.copy(id = id)
         return id
     }
@@ -582,6 +592,7 @@ class LibraryViewModelTest {
         useClaude()
         scanAndSave(scan)
         viewModel.delete(dao.items.value.single())
+        keepLastChange()
 
         assertTrue(covers.files.isEmpty())
     }
@@ -776,6 +787,7 @@ class LibraryViewModelTest {
     fun delete_removesBoxArtToo() {
         scanWithLookup()
         viewModel.delete(dao.items.value.single())
+        keepLastChange()
         assertTrue(covers.files.isEmpty())
     }
 
@@ -942,7 +954,73 @@ class LibraryViewModelTest {
         assertTrue(userTags().isEmpty())
         assertTrue(tagDao.links.value.isEmpty())
         assertEquals(1, dao.items.value.size)
+        // The photo goes only once Undo is no longer offered.
+        assertTrue(tagPhotos.deleted.isEmpty())
+        keepLastChange()
         assertEquals(listOf("/tag-photos/1.jpg"), tagPhotos.deleted)
+    }
+
+    /** The snackbar times out: the last change stays. */
+    private fun keepLastChange() = viewModel.keepChange(viewModel.undo.value!!.id)
+
+    private fun undoLastChange() = viewModel.undo(viewModel.undo.value!!.id)
+
+    @Test
+    fun undo_putsBackDeletedItems_tags_andBins() {
+        useClaude()
+        scanAndSave(scan)
+        val item = dao.items.value.single()
+        viewModel.createTag("Shelf") { viewModel.setItemTag(item.id, it, true) }
+        val shelf = tagNamed("Shelf")
+        val linksBefore = tagDao.links.value
+        var binId = 0L
+        viewModel.createBin("") { binId = it }
+        viewModel.moveItemsToBin(setOf(item.id), binId)
+        val binnedAt = dao.items.value.single().binnedAt
+        val coversBefore = covers.files.toSet()
+
+        // Deleting an item, then Undo: it's back with its tags, bin and artwork.
+        viewModel.delete(dao.items.value.single())
+        assertTrue(dao.items.value.isEmpty())
+        assertEquals("Deleted “${item.title}”", viewModel.undo.value!!.message)
+        undoLastChange()
+        assertNull(viewModel.undo.value)
+        assertEquals(item.id, dao.items.value.single().id)
+        assertEquals(binId, dao.items.value.single().binId)
+        assertEquals(linksBefore, tagDao.links.value)
+        assertEquals(coversBefore, covers.files)
+
+        // Untagging, then Undo.
+        viewModel.removeTagsFromItems(setOf(item.id), setOf(shelf.id))
+        assertTrue(tagDao.links.value.none { it.tagId == shelf.id })
+        undoLastChange()
+        assertEquals(linksBefore, tagDao.links.value)
+
+        // Taking it out of its bin, then Undo: back in, with the same Binned date.
+        viewModel.moveItemsToBin(setOf(item.id), null)
+        assertNull(dao.items.value.single().binId)
+        undoLastChange()
+        assertEquals(binId, dao.items.value.single().binId)
+        assertEquals(binnedAt, dao.items.value.single().binnedAt)
+
+        // Deleting the bin, then Undo: the bin and its contents are back.
+        viewModel.deleteBin(binId)
+        assertTrue(tagDao.bins.value.isEmpty())
+        undoLastChange()
+        assertEquals(binId, tagDao.bins.value.single().id)
+        assertEquals(binId, dao.items.value.single().binId)
+
+        // Deleting the tag, then Undo.
+        viewModel.deleteTag(shelf.id)
+        undoLastChange()
+        assertEquals(shelf, tagNamed("Shelf"))
+        assertEquals(linksBefore, tagDao.links.value)
+
+        // A new change ends the last offer: its cleanup runs then.
+        viewModel.delete(dao.items.value.single())
+        viewModel.createBin("") { }
+        viewModel.deleteBin(tagDao.bins.value.last().id)
+        assertTrue(covers.files.isEmpty())
     }
 
     @Test

@@ -267,4 +267,3 @@ private fun TagPickerPlacingPreview() {
     HomeLibraryTheme { TagPickerContent(previewTags, setOf(1L), { _, _ -> }, { _, _ -> }, {}, initialPlacing = "Sci-fi") }
 }
 
-fun itemCountLabel(count: Int) = if (count == 1) "1 item" else "$count items"

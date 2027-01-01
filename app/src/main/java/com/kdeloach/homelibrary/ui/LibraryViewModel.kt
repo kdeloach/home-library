@@ -1,5 +1,6 @@
 package com.kdeloach.homelibrary.ui
 
+import com.kdeloach.homelibrary.data.ItemTag
 import com.kdeloach.homelibrary.data.nextBinCode
 import com.kdeloach.homelibrary.data.binNumber
 import androidx.lifecycle.ViewModel
@@ -333,6 +334,7 @@ class LibraryViewModel(
      */
     fun moveItemsToTag(itemIds: Set<Long>, fromTagIds: Set<Long>, toTagIds: Set<Long>) {
         viewModelScope.launch {
+            val before = tagDao.linksForItems(itemIds.toList()).filter { it.tagId in fromTagIds + toTagIds }
             itemIds.forEach { itemId ->
                 try {
                     fromTagIds.forEach { tagDao.removeLink(itemId, it) }
@@ -342,12 +344,21 @@ class LibraryViewModel(
                 }
                 syncKind(itemId)
             }
+            offerUndo("Moved to ${if (toTagIds.size == 1) "tag" else "tags"}") { restoreLinks(itemIds, fromTagIds + toTagIds, before) }
         }
+    }
+
+    /** Undo for tag changes: [itemIds]' links to [tagIds] become exactly [before] again. */
+    private suspend fun restoreLinks(itemIds: Set<Long>, tagIds: Set<Long>, before: List<ItemTag>) {
+        itemIds.forEach { itemId -> tagIds.forEach { tagDao.removeLink(itemId, it) } }
+        before.forEach { tagDao.restoreLink(it.itemId, it.tagId, it.taggedAt) }
+        itemIds.forEach { syncKind(it) }
     }
 
     /** Bulk mode on a tag page: takes [tagIds] (the tag and its sub-tags) off every item in [itemIds]. */
     fun removeTagsFromItems(itemIds: Set<Long>, tagIds: Set<Long>) {
         viewModelScope.launch {
+            val before = tagDao.linksForItems(itemIds.toList()).filter { it.tagId in tagIds }
             itemIds.forEach { itemId ->
                 try {
                     tagIds.forEach { tagDao.removeLink(itemId, it) }
@@ -356,6 +367,7 @@ class LibraryViewModel(
                 }
                 syncKind(itemId)
             }
+            offerUndo("Untagged") { restoreLinks(itemIds, tagIds, before) }
         }
     }
 
@@ -706,15 +718,25 @@ class LibraryViewModel(
             val tag = tagDao.getTag(id) ?: return@launch
             // Items under movie or book (or a sub-tag of one) may stop being one.
             val affected = tagDao.observeItemsForTag(id).first().map { it.id }
-            for (doomed in listOf(tag) + tagDao.descendantsOf(tag.id)) {
+            val doomedTags = listOf(tag) + tagDao.descendantsOf(tag.id)
+            val doomedIds = doomedTags.map { it.id }.toSet()
+            val links = tagDao.linksForItems(affected).filter { it.tagId in doomedIds }
+            for (doomed in doomedTags) {
                 tagDao.deleteLinksForTag(doomed.id)
                 tagDao.deleteById(doomed.id)
-                doomed.photoPath?.let { tagPhotos.delete(it) }
                 _carriedTagIds.update { it - doomed.id }
                 _photoAdd.update { add -> add?.copy(tags = add.tags.toggle(doomed.id, false)) }
                 _status.update { s -> if (s is ScanStatus.Scanned) s.copy(draftTags = s.draftTags.toggle(doomed.id, false)) else s }
             }
             affected.forEach { syncKind(it) }
+            offerUndo(
+                "Deleted tag “${tag.name}”",
+                cleanup = { doomedTags.forEach { doomed -> doomed.photoPath?.let { tagPhotos.delete(it) } } },
+            ) {
+                doomedTags.forEach { tagDao.insert(it) }
+                links.forEach { tagDao.restoreLink(it.itemId, it.tagId, it.taggedAt) }
+                affected.forEach { syncKind(it) }
+            }
         }
     }
 
@@ -1220,10 +1242,14 @@ class LibraryViewModel(
     fun deleteBin(id: Long) {
         viewModelScope.launch {
             try {
-                val bin = tagDao.getBin(id)
+                val bin = tagDao.getBin(id) ?: return@launch
+                val members = tagDao.observeItemsInBin(id).first()
                 tagDao.clearBin(id)
                 tagDao.deleteBin(id)
-                bin?.photoPath?.let { tagPhotos.delete(it) }
+                offerUndo("Deleted bin “${bin.label}”", cleanup = { bin.photoPath?.let { tagPhotos.delete(it) } }) {
+                    tagDao.insertBin(bin)
+                    members.forEach { tagDao.restoreItemBin(it.id, bin.id, it.binnedAt) }
+                }
             } catch (e: Exception) {
                 DebugLog.e("Couldn't delete bin $id", e)
             }
@@ -1236,24 +1262,107 @@ class LibraryViewModel(
         viewModelScope.launch {
             try {
                 // Both the bins they leave and the one they go into count as updated.
-                val touched = tagDao.binsOfItems(itemIds.toList()) + listOfNotNull(binId)
+                val touched = (tagDao.binsOfItems(itemIds.toList()) + listOfNotNull(binId)).distinct()
+                val before = itemIds.mapNotNull { dao.getById(it) }
+                val binTimes = touched.mapNotNull { tagDao.getBin(it) }.associate { it.id to it.updatedAt }
                 tagDao.setItemsBin(itemIds.toList(), binId)
-                tagDao.touchBins(touched.distinct(), clock())
+                tagDao.touchBins(touched, clock())
+                val target = binId?.let { tagDao.getBin(it) }
+                offerUndo(if (target == null) "Taken out of bin" else "Moved to “${target.label}”") {
+                    before.forEach { tagDao.restoreItemBin(it.id, it.binId, it.binnedAt) }
+                    binTimes.forEach { (id, at) -> tagDao.touchBins(listOf(id), at) }
+                }
             } catch (e: Exception) {
                 DebugLog.e("Couldn't move ${itemIds.size} items to bin $binId", e)
             }
         }
     }
 
-    fun delete(item: Item) {
+    fun delete(item: Item) = deleteItems(listOf(item))
+
+    /** Deletes [doomed] from the library, offering Undo; their artwork files go once Undo has passed. */
+    fun deleteItems(doomed: Collection<Item>) {
+        if (doomed.isEmpty()) return
         viewModelScope.launch {
-            tagDao.deleteLinksForItem(item.id)
-            dao.deleteById(item.id)
-            item.binId?.let { tagDao.touchBins(listOf(it), clock()) }
-            item.coverPath?.let { coverStore.delete(it) }
-            item.boxArtPath?.let { coverStore.delete(it) }
-            if ((_status.value as? ScanStatus.Scanned)?.item?.id == item.id) {
+            val saved = doomed.mapNotNull { dao.getById(it.id) }
+            if (saved.isEmpty()) return@launch
+            val links = tagDao.linksForItems(saved.map { it.id })
+            val bins = saved.mapNotNull { it.binId }.distinct()
+            val binTimes = bins.mapNotNull { tagDao.getBin(it) }.associate { it.id to it.updatedAt }
+            saved.forEach {
+                tagDao.deleteLinksForItem(it.id)
+                dao.deleteById(it.id)
+            }
+            tagDao.touchBins(bins, clock())
+            if ((_status.value as? ScanStatus.Scanned)?.item?.id in saved.map { it.id }) {
                 _status.value = null
+            }
+            offerUndo(
+                if (saved.size == 1) "Deleted “${saved[0].title ?: saved[0].barcode}”" else "Deleted ${saved.size} items",
+                cleanup = {
+                    saved.forEach { item ->
+                        item.coverPath?.let { coverStore.delete(it) }
+                        item.boxArtPath?.let { coverStore.delete(it) }
+                    }
+                },
+            ) {
+                saved.forEach { dao.insert(it) }
+                links.forEach { tagDao.restoreLink(it.itemId, it.tagId, it.taggedAt) }
+                binTimes.forEach { (id, at) -> tagDao.touchBins(listOf(id), at) }
+            }
+        }
+    }
+
+    /** The last change that can be undone, offered in a snackbar; null when there's none. */
+    data class UndoOffer(val id: Long, val message: String)
+
+    private val _undo = MutableStateFlow<UndoOffer?>(null)
+    val undo: StateFlow<UndoOffer?> = _undo.asStateFlow()
+    private var undoSeq = 0L
+    private var undoRestore: (suspend () -> Unit)? = null
+    private var undoCleanup: (suspend () -> Unit)? = null
+
+    /**
+     * Offers Undo for a change just made: [restore] puts it back; [cleanup] (deleting files)
+     * runs once Undo is no longer offered. A new offer ends the previous one.
+     */
+    private suspend fun offerUndo(message: String, cleanup: suspend () -> Unit = {}, restore: suspend () -> Unit) {
+        finishUndo()
+        undoRestore = restore
+        undoCleanup = cleanup
+        _undo.value = UndoOffer(++undoSeq, message)
+    }
+
+    private suspend fun finishUndo() {
+        val cleanup = undoCleanup
+        undoRestore = null
+        undoCleanup = null
+        _undo.value = null
+        try {
+            cleanup?.invoke()
+        } catch (e: Exception) {
+            DebugLog.e("Couldn't clean up after a change", e)
+        }
+    }
+
+    /** The snackbar for offer [id] closed without Undo: the change stays. */
+    fun keepChange(id: Long) {
+        if (_undo.value?.id != id) return
+        viewModelScope.launch { finishUndo() }
+    }
+
+    /** Undo pressed for offer [id]: puts the change back. */
+    fun undo(id: Long) {
+        if (_undo.value?.id != id) return
+        val restore = undoRestore
+        undoRestore = null
+        undoCleanup = null
+        _undo.value = null
+        viewModelScope.launch {
+            try {
+                restore?.invoke()
+            } catch (e: Exception) {
+                DebugLog.e("Couldn't undo", e)
             }
         }
     }

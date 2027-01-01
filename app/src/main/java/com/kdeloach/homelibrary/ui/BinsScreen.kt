@@ -534,7 +534,6 @@ fun BinDetailContent(
     val notes = rememberTextFieldState(initialText = bin?.notes.orEmpty())
     SaveWhenEdited(notes, onNotesChange)
     var renaming by rememberSaveable { mutableStateOf(false) }
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     val selection = rememberItemSelection()
     val query = rememberTextFieldState()
@@ -589,7 +588,7 @@ fun BinDetailContent(
                             leadingIcon = { Icon(AppIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                             onClick = {
                                 menuOpen = false
-                                confirmDelete = true
+                                onDelete()
                             },
                         )
                     }
@@ -756,20 +755,6 @@ fun BinDetailContent(
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { renaming = false }) { Text("Cancel") } },
-        )
-    }
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete “${bin.label}”?") },
-            text = { Text("Its items stay in your library; they're just no longer in a bin.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    onDelete()
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
 }
