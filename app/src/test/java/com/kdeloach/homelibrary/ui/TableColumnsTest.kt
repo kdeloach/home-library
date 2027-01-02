@@ -43,6 +43,23 @@ class TableColumnsTest {
     }
 
     @Test
+    fun sortingByAHiddenColumn_showsIt() {
+        var stored = emptySet<String>()
+        fun columns() = TableColumns(stored) { stored = it }
+        val table = ItemTable.Library
+        fun shown() = columns().shown(table.key, table.options, table.defaults) { it.name }
+        fun sort() = columns().sort(table.key, listOf(SortKey.Title) + table.options, SortKey.Added, false) { it.name }
+        // Binned isn't shown by default; sorting by it from the shelf view ticks it, in the table's order.
+        columns().sortByShowing(table.key, sort(), SortKey.Binned, false, table.options, shown()) { it.name }
+        assertEquals(SortKey.Binned to false, sort())
+        assertEquals(listOf(SortKey.Year, SortKey.Added, SortKey.Binned), shown())
+        // Title is always shown; sorting by it changes no columns.
+        columns().sortByShowing(table.key, sort(), SortKey.Title, true, table.options, shown()) { it.name }
+        assertEquals(listOf(SortKey.Year, SortKey.Added, SortKey.Binned), shown())
+        assertEquals(SortKey.Title to true, sort())
+    }
+
+    @Test
     fun tags_sortAmongTheirSiblings() {
         val a = TagWithCount(Tag(id = 1, name = "a", createdAt = 3), itemCount = 1)
         val b = TagWithCount(Tag(id = 2, name = "b", createdAt = 1), itemCount = 9)

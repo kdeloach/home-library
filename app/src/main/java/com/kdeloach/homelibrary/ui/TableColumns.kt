@@ -29,9 +29,13 @@ class TableColumns(val stored: Set<String>, val onChange: (Set<String>) -> Unit)
             options.filter { "$table:${key(it)}" in stored }
         }
 
-    fun <T> set(table: String, picked: List<T>, key: (T) -> String) {
-        onChange(stored.filterNot { it.startsWith("$table:") }.toSet() + "$table:" + picked.map { "$table:${key(it)}" })
-    }
+    fun <T> set(table: String, picked: List<T>, key: (T) -> String) = onChange(withColumns(stored, table, picked, key))
+
+    private fun <T> withColumns(base: Set<String>, table: String, picked: List<T>, key: (T) -> String): Set<String> =
+        base.filterNot { it.startsWith("$table:") }.toSet() + "$table:" + picked.map { "$table:${key(it)}" }
+
+    private fun <T> withSort(base: Set<String>, table: String, option: T, ascending: Boolean, key: (T) -> String): Set<String> =
+        base.filterNot { it.startsWith("$table@") }.toSet() + "$table@${key(option)}:${if (ascending) "asc" else "desc"}"
 
     /** [table]'s saved sort ("table@Key:asc" or ":desc"), else [default] and [defaultAscending]. */
     fun <T> sort(table: String, options: List<T>, default: T, defaultAscending: Boolean, key: (T) -> String): Pair<T, Boolean> {
@@ -40,9 +44,8 @@ class TableColumns(val stored: Set<String>, val onChange: (Set<String>) -> Unit)
         return option to (saved.substringAfter(':') == "asc")
     }
 
-    fun <T> setSort(table: String, option: T, ascending: Boolean, key: (T) -> String) {
-        onChange(stored.filterNot { it.startsWith("$table@") }.toSet() + "$table@${key(option)}:${if (ascending) "asc" else "desc"}")
-    }
+    fun <T> setSort(table: String, option: T, ascending: Boolean, key: (T) -> String) =
+        onChange(withSort(stored, table, option, ascending, key))
 
     /**
      * Tapping a heading (or a sort menu entry): sorts by [option], or flips the order if it's
@@ -50,6 +53,24 @@ class TableColumns(val stored: Set<String>, val onChange: (Set<String>) -> Unit)
      */
     fun <T> sortBy(table: String, current: Pair<T, Boolean>, option: T, aToZ: Boolean, key: (T) -> String) =
         setSort(table, option, if (option == current.first) !current.second else aToZ, key)
+
+    /**
+     * [sortBy], and if [option] is one of the table's [columns] but hidden (sorting from the shelf
+     * view's menu), ticks it too, so the list view shows what it's sorted by. One settings change.
+     */
+    fun <T> sortByShowing(
+        table: String,
+        current: Pair<T, Boolean>,
+        option: T,
+        aToZ: Boolean,
+        columns: List<T>,
+        shown: List<T>,
+        key: (T) -> String,
+    ) {
+        val sorted = withSort(stored, table, option, if (option == current.first) !current.second else aToZ, key)
+        val needsColumn = option in columns && option !in shown
+        onChange(if (needsColumn) withColumns(sorted, table, columns.filter { it in shown || it == option }, key) else sorted)
+    }
 }
 
 /** An item list's sort, kept in settings per table so it's the same next time. */
@@ -60,8 +81,9 @@ fun itemSort(table: ItemTable, default: SortKey): ItemSort {
     val columns = LocalTableColumns.current
     val options = listOf(SortKey.Title) + table.options
     val current = columns.sort(table.key, options, default, false) { it.name }
+    val shown = itemColumns(table)
     return ItemSort(current.first, current.second, options) { option ->
-        columns.sortBy(table.key, current, option, option == SortKey.Title) { it.name }
+        columns.sortByShowing(table.key, current, option, option == SortKey.Title, table.options, shown) { it.name }
     }
 }
 
