@@ -230,6 +230,28 @@ class LibraryViewModel(
     /** Tags the next new scan starts with: the last item's, carried over by "Scan another". */
     private val _carriedTagIds = MutableStateFlow<Set<Long>>(emptySet())
 
+    /**
+     * The bin new items go into: set when the camera is opened from a bin's page, cleared when
+     * it's opened anywhere else. Kept through "scan another" and Retake.
+     */
+    private val _addingToBin = MutableStateFlow<Long?>(null)
+    val addingToBin: StateFlow<Long?> = _addingToBin
+
+    fun setAddingToBin(binId: Long?) {
+        _addingToBin.value = binId
+    }
+
+    /** Puts a newly added item in [addingToBin], if there is one. */
+    private suspend fun putInAddingBin(itemId: Long) {
+        val binId = _addingToBin.value ?: return
+        try {
+            tagDao.setItemsBin(listOf(itemId), binId)
+            tagDao.touchBins(listOf(binId), clock())
+        } catch (e: Exception) {
+            DebugLog.e("Couldn't put item $itemId in bin $binId", e)
+        }
+    }
+
     /** Keys of previews that were saved, mapped to their item ids, for lookups that finish late. */
     private val savedDrafts = mutableMapOf<Long, Long>()
     private var nextDraftKey = -1L
@@ -514,6 +536,7 @@ class LibraryViewModel(
                 }
             }
             val latest = shown
+            putInAddingBin(id)
             val tags = linkDraftTags(id, latest?.draftTags ?: scanned.draftTags)
             _status.update { s -> if (s is ScanStatus.Scanned && s.key == scanned.key) s.copy(draftTags = tags) else s }
             // A lookup or edit that landed while saving.
@@ -1687,6 +1710,7 @@ class LibraryViewModel(
             else -> reservedTag(UNCATEGORIZED).id
         }
         (add.tags.ids + setOfNotNull(typeTag)).forEach { tagDao.addLink(id, it) }
+        putInAddingBin(id)
         linkGenres(id, category, genreTags(match?.details?.genres))
         syncKind(id)
         return saved
@@ -1758,6 +1782,8 @@ class LibraryViewModel(
         if (bin != null) return ScanTarget.OpenBin(bin.id)
         val current = settings.value
         if (existing != null) {
+            // Scanned while filling a bin: an item already in the library moves into it (with Undo).
+            _addingToBin.value?.takeIf { it != existing.binId }?.let { moveItemsToBin(setOf(existing.id), it) }
             when {
                 // Already in the library: open it.
                 existing.title != null -> {

@@ -1492,6 +1492,24 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun addingFromABinsPage_putsNewItemsInThatBin() = kotlinx.coroutines.test.runTest(dispatcher) {
+        val binId = tagDao.insertBin(Bin(code = "BIN-001", createdAt = 0))
+        photos.suggestions = listOf(PhotoSuggestion("Lamp"), PhotoSuggestion("Rug"))
+        viewModel.setAnthropicKey("good")
+        viewModel.setAddingToBin(binId)
+        viewModel.identifyPhoto("/item-photos/1.jpg")
+        viewModel.savePhotoAdd {}
+        assertEquals(listOf(binId, binId), dao.items.value.map { it.binId })
+
+        // Opened from anywhere else, the camera adds items to no bin.
+        viewModel.setAddingToBin(null)
+        photos.suggestions = listOf(PhotoSuggestion("Chair"))
+        viewModel.identifyPhoto("/item-photos/2.jpg")
+        viewModel.savePhotoAdd {}
+        assertNull(dao.items.value.single { it.title == "Chair" }.binId)
+    }
+
+    @Test
     fun photo_nothingRecognised_leavesAnEmptyListToTypeInto() = kotlinx.coroutines.test.runTest(dispatcher) {
         photos.suggestions = emptyList()
         viewModel.setAnthropicKey("good")

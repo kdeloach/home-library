@@ -523,6 +523,8 @@ fun BinDetailContent(
     onNotesChange: (String) -> Unit = {},
     /** Prints this bin's QR code with its name under it. */
     onPrint: () -> Unit = {},
+    /** Opens the camera to add items straight into this bin; null hides the button. */
+    onAddClick: (() -> Unit)? = null,
 ) {
     var photoMenu by rememberSaveable { mutableStateOf(false) }
     var showingCode by rememberSaveable { mutableStateOf(false) }
@@ -542,7 +544,8 @@ fun BinDetailContent(
     val columns = itemColumns(table).filter { it != SortKey.Year || items.any { item -> item.year != null } }
     val picking = selection.takeIf { bulk != null }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize()) {
         if (selection.active && bulk != null) {
             BulkTopBar(selection, all = items, shown = shown, actions = bulk)
         } else {
@@ -591,7 +594,7 @@ fun BinDetailContent(
         }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 104.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (onAddClick != null) 88.dp else 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(if (listView) 0.dp else 12.dp),
             modifier = Modifier.fillMaxSize(),
@@ -715,6 +718,10 @@ fun BinDetailContent(
                     }
                 }
             }
+        }
+    }
+        if (onAddClick != null && !selection.active) {
+            AddButton(onClick = onAddClick, modifier = Modifier.align(Alignment.BottomEnd))
         }
     }
 

@@ -259,7 +259,15 @@ private fun App(viewModel: LibraryViewModel) {
         }
     }
     val scan = { cameraMode = CameraMode.Barcode }
-    val openCamera = { cameraMode = lastCameraMode }
+    val openCamera = {
+        viewModel.setAddingToBin(null)
+        cameraMode = lastCameraMode
+    }
+    // From a bin's page: everything scanned (or photographed) goes into that bin.
+    val openCameraForBin = { binId: Long ->
+        viewModel.setAddingToBin(binId)
+        cameraMode = lastCameraMode
+    }
     val leaveScan = {
         viewModel.endScanSession()
         pop()
@@ -705,6 +713,7 @@ private fun App(viewModel: LibraryViewModel) {
                                 bulk = bulkActions,
                                 onBack = ::pop,
                                 onItemClick = { push("$ITEM${it.id}") },
+                                onAddClick = openCameraForBin,
                                 modifier = modifier,
                             )
                             else -> {
@@ -808,6 +817,7 @@ private fun BinRoute(
     bulk: BulkActions,
     onBack: () -> Unit,
     onItemClick: (Item) -> Unit,
+    onAddClick: (binId: Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -829,6 +839,7 @@ private fun BinRoute(
         BinDetailContent(
             bin = shown,
             items = binItems,
+            onAddClick = { onAddClick(id) },
             onBack = onBack,
             onRename = { viewModel.renameBin(id, it) },
             onDelete = {
