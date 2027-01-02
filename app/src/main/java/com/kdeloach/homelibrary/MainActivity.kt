@@ -412,8 +412,6 @@ private fun App(viewModel: LibraryViewModel) {
                 }
                 if (photoAdd != null) {
                     BackHandler(onBack = viewModel::cancelPhotoAdd)
-                    var pickingPhotoTags by rememberSaveable { mutableStateOf(false) }
-                    var editingPhotoTag by remember { mutableStateOf<Tag?>(null) }
                     PhotoAddContent(
                         add = photoAdd,
                         onSave = { another ->
@@ -427,13 +425,8 @@ private fun App(viewModel: LibraryViewModel) {
                             }
                         },
                         allTags = tags.map { it.tag },
-                        sharedTags = photoAdd.tags.chips(tags.map { it.tag }),
                         onRemoveItem = viewModel::removePhotoItem,
                         onEditItem = viewModel::editPhotoItem,
-                        onAddItem = viewModel::addPhotoItem,
-                        onRetry = viewModel::retryPhoto,
-                        onAddTag = { pickingPhotoTags = true },
-                        onTagClick = { editingPhotoTag = it },
                         onRetake = photo,
                         onCancel = viewModel::cancelPhotoAdd,
                         onOpenSettings = {
@@ -442,24 +435,6 @@ private fun App(viewModel: LibraryViewModel) {
                         },
                         modifier = modifier,
                     )
-                    editingPhotoTag?.let { editing ->
-                        DraftTagEditSheet(
-                            tag = editing,
-                            tags = tags,
-                            onSet = viewModel::setPhotoTag,
-                            createTag = { name, parentId, onReady -> viewModel.createTag(name, parentId, onReady) },
-                            onDismiss = { editingPhotoTag = null },
-                        )
-                    }
-                    if (pickingPhotoTags) {
-                        TagPickerSheet(
-                            tags = tags,
-                            selected = photoAdd.tags.ids,
-                            onToggle = viewModel::setPhotoTag,
-                            onCreate = { name, parentId -> viewModel.createTag(name, parentId) { viewModel.setPhotoTag(it, true) } },
-                            onDismiss = { pickingPhotoTags = false },
-                        )
-                    }
                     return@Scaffold
                 }
                 if (artPicker != null) {

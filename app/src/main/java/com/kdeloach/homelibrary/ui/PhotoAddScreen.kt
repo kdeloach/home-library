@@ -56,26 +56,19 @@ import java.io.File
 
 /**
  * "Add from photo": everything Claude found in the photo, filled in from the catalogs,
- * to review before adding. ✕ removes a wrong item, tapping one fixes it, a description
- * asks Claude again, and items can be typed in by name.
+ * to review before adding. ✕ removes a wrong item and tapping one fixes it.
  */
 @Composable
 fun PhotoAddContent(
     add: PhotoAdd,
     /** Every tag, to show each item's type tag in its own color. */
     allTags: List<Tag>,
-    /** The tags for every item. */
-    sharedTags: List<Tag>,
     onSave: (another: Boolean) -> Unit,
     onRetake: () -> Unit,
     onCancel: () -> Unit,
     onOpenSettings: () -> Unit,
     onRemoveItem: (key: Long) -> Unit,
     onEditItem: (key: Long, title: String, author: String?, category: Category) -> Unit,
-    onAddItem: (title: String) -> Unit,
-    onRetry: (description: String) -> Unit,
-    onAddTag: () -> Unit,
-    onTagClick: (Tag) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var editingKey by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -139,12 +132,6 @@ fun PhotoAddContent(
                 )
                 HorizontalDivider()
             }
-            if (!identifying) AddByName(onAddItem)
-
-            SectionLabel("Tags for all")
-            TagChips(sharedTags, onAdd = onAddTag, onClick = onTagClick)
-
-            if (add.state != PhotoAddState.NoKey && !identifying) DescribeAndRetry(onRetry)
             Spacer(Modifier.height(8.dp))
         }
         Column(
@@ -277,45 +264,6 @@ private fun SmallTagLabel(tag: Tag) {
     }
 }
 
-/** A field to add an item Claude missed (or every item, without a key). */
-@Composable
-private fun AddByName(onAdd: (String) -> Unit) {
-    val name = rememberTextFieldState()
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-        OutlinedTextField(
-            state = name,
-            placeholder = { Text("Add an item by name") },
-            lineLimits = TextFieldLineLimits.SingleLine,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(8.dp))
-        OutlinedButton(
-            enabled = name.text.isNotBlank(),
-            onClick = {
-                onAdd(name.text.toString())
-                name.clearText()
-            },
-        ) { Text("Add") }
-    }
-}
-
-/** "Not right? Describe what's in the photo", which asks Claude again. */
-@Composable
-private fun DescribeAndRetry(onRetry: (String) -> Unit) {
-    val description = rememberTextFieldState()
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 16.dp)) {
-        OutlinedTextField(
-            state = description,
-            placeholder = { Text("Describe what's in the photo") },
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(8.dp))
-        OutlinedButton(enabled = description.text.isNotBlank(), onClick = { onRetry(description.text.toString()) }) {
-            Text("Retry")
-        }
-    }
-}
-
 /** Fixes an item's name, author (books) and type. */
 @Composable
 private fun PhotoItemDialog(
@@ -399,17 +347,12 @@ private fun PhotoAddPreview() {
                 ),
             ),
             allTags = tags,
-            sharedTags = listOf(tags[3]),
             onSave = {},
             onRetake = {},
             onCancel = {},
             onOpenSettings = {},
             onRemoveItem = {},
             onEditItem = { _, _, _, _ -> },
-            onAddItem = {},
-            onRetry = {},
-            onAddTag = {},
-            onTagClick = {},
         )
     }
 }

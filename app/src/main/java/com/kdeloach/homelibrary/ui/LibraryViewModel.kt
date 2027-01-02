@@ -1469,9 +1469,9 @@ class LibraryViewModel(
             discardPreview()
             _status.value = null
         }
-        // Retake keeps the tags already picked; new items start with carried tags.
+        // The review screen has no tags section, so none are carried in (they'd be added unseen).
         _photoAdd.value = PhotoAdd(
-            tags = previous?.tags ?: DraftTags(_carriedTagIds.value),
+            tags = previous?.tags ?: DraftTags(),
             scanned = previous?.scanned ?: scanned,
         )
         return previous
@@ -1481,7 +1481,7 @@ class LibraryViewModel(
     internal suspend fun identifyPhoto(path: String, description: String? = null) {
         val key = settings.value.anthropicKey
         val current = _photoAdd.value
-        val tags = current?.tags ?: DraftTags(_carriedTagIds.value)
+        val tags = current?.tags ?: DraftTags()
         // Retrying keeps what the user typed and what they removed.
         val kept = current?.takeIf { it.photoPath == path }?.items.orEmpty().filter { it.manual }
         val removed = current?.takeIf { it.photoPath == path }?.removed.orEmpty()
