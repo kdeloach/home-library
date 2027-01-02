@@ -1,5 +1,8 @@
 package com.kdeloach.homelibrary.ui
 
+import kotlin.math.abs
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -120,6 +123,26 @@ fun LibraryContent(
                 }
             }
 
+            // A swipe left or right over the items moves to the next or previous chip.
+            val swipe = with(LocalDensity.current) { 64.dp.toPx() }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .pointerInput(category, selection.active) {
+                        if (selection.active) return@pointerInput
+                        var dragged = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragged = 0f },
+                            onDragEnd = {
+                                val next = Category.entries.indexOf(category) + if (dragged < 0) 1 else -1
+                                if (abs(dragged) > swipe && next in Category.entries.indices) {
+                                    onCategoryChange(Category.entries[next])
+                                }
+                            },
+                        ) { _, dx -> dragged += dx }
+                    },
+            ) {
             when {
                 items.isEmpty() -> EmptyMessage(
                     when (category) {
@@ -149,6 +172,7 @@ fun LibraryContent(
                     onShown = onItemShown,
                     selection = selection.takeIf { bulk != null },
                 )
+            }
             }
         }
 
