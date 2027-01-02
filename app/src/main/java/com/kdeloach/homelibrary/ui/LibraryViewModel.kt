@@ -209,9 +209,23 @@ class LibraryViewModel(
     val bins: StateFlow<List<BinWithCount>> = tagDao.observeBins()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun observeBin(id: Long): Flow<Bin?> = tagDao.observeBin(id)
+    /*
+     * A tag or bin page's data, kept per id for as long as the app runs: going back to a page
+     * shows its last items at once (not an empty list first), so its scroll position holds.
+     */
+    private val binFlows = mutableMapOf<Long, StateFlow<Bin?>>()
+    private val binItemFlows = mutableMapOf<Long, StateFlow<List<Item>>>()
+    private val tagFlows = mutableMapOf<Long, StateFlow<Tag?>>()
+    private val tagItemFlows = mutableMapOf<Long, StateFlow<List<Item>>>()
+    private val taggedAtFlows = mutableMapOf<Long, StateFlow<Map<Long, Long>>>()
 
-    fun itemsInBin(binId: Long): Flow<List<Item>> = tagDao.observeItemsInBin(binId)
+    private fun <T> Flow<T>.kept(initial: T): StateFlow<T> =
+        stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
+
+    fun observeBin(id: Long): StateFlow<Bin?> = binFlows.getOrPut(id) { tagDao.observeBin(id).kept(null) }
+
+    fun itemsInBin(binId: Long): StateFlow<List<Item>> =
+        binItemFlows.getOrPut(binId) { tagDao.observeItemsInBin(binId).kept(emptyList()) }
 
     /** Tags the next new scan starts with: the last item's, carried over by "Scan another". */
     private val _carriedTagIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -295,13 +309,15 @@ class LibraryViewModel(
     }
 
     fun item(id: Long): Flow<Item?> = dao.observeById(id)
-    fun tag(id: Long): Flow<Tag?> = tagDao.observeTag(id)
+    fun tag(id: Long): StateFlow<Tag?> = tagFlows.getOrPut(id) { tagDao.observeTag(id).kept(null) }
     fun tagsForItem(itemId: Long): Flow<List<Tag>> = tagDao.observeTagsForItem(itemId)
-    fun itemsForTag(tagId: Long): Flow<List<Item>> = tagDao.observeItemsForTag(tagId)
+    fun itemsForTag(tagId: Long): StateFlow<List<Item>> =
+        tagItemFlows.getOrPut(tagId) { tagDao.observeItemsForTag(tagId).kept(emptyList()) }
 
     /** When each of a tag page's items was tagged, by item id. */
-    fun taggedAt(tagId: Long): Flow<Map<Long, Long>> =
-        tagDao.observeTaggedAt(tagId).map { rows -> rows.associate { it.itemId to it.taggedAt } }
+    fun taggedAt(tagId: Long): StateFlow<Map<Long, Long>> = taggedAtFlows.getOrPut(tagId) {
+        tagDao.observeTaggedAt(tagId).map { rows -> rows.associate { it.itemId to it.taggedAt } }.kept(emptyMap())
+    }
 
     fun setItemNotes(itemId: Long, notes: String) = debouncedSave("item-notes-$itemId") {
         updateFresh(itemId) { it.copy(notes = notes.ifBlank { null }) }

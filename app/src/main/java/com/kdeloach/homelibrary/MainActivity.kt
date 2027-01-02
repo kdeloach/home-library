@@ -785,9 +785,10 @@ private fun TagRoute(
     // Opening a tag moves it to the front of its parent's sub-tags.
     LaunchedEffect(id) { viewModel.markTagViewed(id) }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val tag by remember(id) { viewModel.tag(id) }.collectAsStateWithLifecycle(initialValue = null)
-    val items by remember(id) { viewModel.itemsForTag(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val taggedAt by remember(id) { viewModel.taggedAt(id) }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    // Kept by the view model, so coming back shows the last items at once and the scroll position holds.
+    val tag by remember(id) { viewModel.tag(id) }.collectAsStateWithLifecycle()
+    val items by remember(id) { viewModel.itemsForTag(id) }.collectAsStateWithLifecycle()
+    val taggedAt by remember(id) { viewModel.taggedAt(id) }.collectAsStateWithLifecycle()
     val shown = tag ?: return
     // This tag and its sub-tags: the page lists their items too, so removing or moving takes them all off.
     fun subtreeIds(): Set<Long> {
@@ -836,8 +837,8 @@ private fun BinRoute(
 ) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val bin by remember(id) { viewModel.observeBin(id) }.collectAsStateWithLifecycle(initialValue = null)
-    val binItems by remember(id) { viewModel.itemsInBin(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val bin by remember(id) { viewModel.observeBin(id) }.collectAsStateWithLifecycle()
+    val binItems by remember(id) { viewModel.itemsInBin(id) }.collectAsStateWithLifecycle()
     var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val uri = cameraUri
